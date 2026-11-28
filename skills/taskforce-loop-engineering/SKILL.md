@@ -128,7 +128,7 @@ The confirmed Hermes install creates the same Dashboard service and couples it t
 The generated worker uses `hermes -z` (`--oneshot`); the notifier uses `hermes send` without
 an LLM call. Preserve source metadata and pass `--source-target` in Hermes
 `platform:chat_id[:thread_id]` format. The managed systemd scheduler owns wakeups
-so durable queue continuity does not depend on resuming a Hermes Cron session.
+so durable queue continuity does not depend on resuming a Hermes Cron session. After a package upgrade, rerun the Hermes doctor: it warns when a generated dispatcher, wrapper or notifier is out of date or was edited, and names the installer command that regenerates it (`--force` also rewrites the queue config, scheduler units and managed `AGENTS.md` block). Workers receive the dispatch timeout as `LOOP_TURN_TIMEOUT_MS` and should checkpoint and finish or hand off by about 80% of it.
 
 ## Cross-interface Human Gates
 
@@ -166,7 +166,7 @@ Pass the original request faithfully. Preserve source channel, target, account, 
 
 ## Context Budget and Durable Handoff
 
-For OpenClaw workers, follow `references/context-budget.md` before long-running work or recovery. Keep one bounded objective per turn, read bounded file ranges, and save checkpoints instead of replaying transcripts. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
+For OpenClaw workers, follow `references/context-budget.md` before long-running work or recovery. Finish as much of the current milestone per turn as fits, read bounded file ranges, and save checkpoints after verified sub-steps instead of replaying transcripts; splitting work into many tiny turns is slow, because each turn repeats planning, acceptance and scheduling. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
 
 ## Task vs Project Classification
 
@@ -250,7 +250,7 @@ Timeouts must terminate the spawned process group. After instrumentation timeout
 2. Classify task vs project and define the correct contract before execution.
 3. Use `route-message` or the installed conversation wrapper to preserve source metadata and apply immediate/queue-only/amend/supersede semantics.
 4. Run preflight before mutable work.
-5. Execute one bounded tick or the project’s next actionable backlog item.
+5. Execute one tick for the task or the project’s next actionable backlog item, completing that item within the tick where possible.
 6. Emit ordered progress: planning, preflight, worker start, checkpoints, verification, acceptance, final judgement.
 7. Inspect run artifacts; never infer success only from dispatcher exit code.
 8. If acceptance fails, write a revision request with changed diagnosis/tactic/evidence/verification.
@@ -354,7 +354,7 @@ Summaries must cite the latest run/task/project evidence, verification performed
 
 ## Scheduler Policy
 
-Use scheduler ticks only after manual verification. Adaptive schedules may speed up with successful queued work and back off on empty queues, failures, long runs, or human gates.
+Use scheduler ticks only after manual verification. Adaptive schedules may speed up with successful queued work and back off on empty queues, failures, long runs, or human gates. A project milestone that was accepted and continues, or a validated context handoff, is scheduled again the minimum interval after its run ends, without long-run headroom.
 
 `queue-scheduler-tick` is adaptive cadence logic, not a resident daemon. A cron, systemd timer, or equivalent external scheduler must wake it regularly. For project queues that promise automatic continuation, set `scheduler.required=true` and a bounded `scheduler.heartbeatMaxAge`; `doctor` must fail with `scheduler_missing` whenever queued work exists without a fresh scheduler heartbeat.
 

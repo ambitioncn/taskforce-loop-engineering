@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.16.6 - 2026-11-28
+
+Loop speed release: workers complete whole milestones per turn instead of tiny steps, continuations are scheduled right after the run, and workers are told the dispatch timeout. Publication does not upgrade installed CLIs or generated integrations. OpenClaw picks up the new worker instructions with the package upgrade (re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` as usual). Hermes needs its generated files regenerated: run `loop-engineering-hermes-doctor`, which now warns about out-of-date files, then rerun the installer with `--confirm-install --force` and the same `--queue` and `--language`; this also rewrites the queue config, scheduler units and managed `AGENTS.md` block, so back up local changes first. Without that, Hermes still gets the scheduler change but not the new turn-size and time-budget prompt.
+
+- Stop splitting Loop work into needlessly small turns. Worker instructions no longer say "work on one bounded objective this turn" or, without live context telemetry, "finish one small objective and checkpoint"; workers complete as much of the current milestone as the turn allows, checkpoint after verified sub-steps and hand off only when the remaining work will not fit. The deterministic dev plan and the code-project template no longer ask for "the smallest useful change", and the distributed skill says the same.
+- Schedule continuations right after the run: an accepted project milestone that continues (`project_in_progress`) or a validated context handoff is now its own `continuation` scheduler group and runs again the minimum interval after the run ends. Previously it fell into the unknown group, got no speed-up, and long-run headroom delayed the next tick to 1.25× the previous run's duration after its start, idling for a quarter of every long turn. Real runtime interruptions keep their recovery headroom.
+- Tell workers the dispatch timeout. The runner sets `LOOP_TURN_TIMEOUT_MS` and the OpenClaw worker instructions ask for a checkpoint and handoff by about 80% of it, so the larger turns hand off instead of being killed at the timeout, which loses unsaved work and spends one of the default two runtime recovery attempts.
+- The Hermes one-shot dispatcher now asks the worker to complete as much of the task as the turn allows, checkpoint verified sub-steps and finish before about 80% of `LOOP_TURN_TIMEOUT_MS`. Custom dispatchers receive `LOOP_TURN_TIMEOUT_MS` too (documented in the README). Generated Hermes files change only after rerunning the installer with `--confirm-install --force`.
+- `loop-engineering-hermes-doctor` warns when an installed Hermes dispatcher, wrapper or notifier differs from what the current package generates, telling apart a copy from an older version and one edited by hand, and names the installer command that regenerates it. The warnings do not change the doctor's status or exit code. The generated-script sources moved to `scripts/hermes-sources.mjs`, shared by the installer and the doctor.
+
 ## 0.16.5 - 2026-11-02
 
 Security and correctness release for 0.16.1–0.16.4. Publication does not upgrade installed CLIs or generated integrations; re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` (Hermes: rerun the installer with `--confirm-install --force`).

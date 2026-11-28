@@ -284,7 +284,11 @@ loop-engineering-hermes-smoke \
 ```
 
 The doctor checks the Hermes CLI, `hermes send`, generated files, queue wiring,
-and a delivery dry-run. The smoke creates a temporary queue, executes a bounded
+and a delivery dry-run. After a package upgrade, it also warns when a generated
+dispatcher, wrapper or notifier is out of date (or was edited by hand) and prints
+the installer command that regenerates it; rerunning with `--force` also rewrites
+the queue config, scheduler units and managed `AGENTS.md` block, so back up local
+changes first. The smoke creates a temporary queue, executes a bounded
 Hermes worker task, verifies contract/plan/final-judgement artifacts, tests the
 notification return path without sending externally, and removes its artifacts.
 
@@ -729,7 +733,13 @@ LOOP_HUMAN_REVISION_REQUEST_FILE_REL
 LOOP_RUN_ID
 LOOP_ATTEMPT
 LOOP_MAX_ATTEMPTS
+LOOP_TURN_TIMEOUT_MS
 ```
+
+`LOOP_TURN_TIMEOUT_MS` is the dispatch timeout after which the runner kills the
+turn. Custom dispatchers should pass it to the worker so it checkpoints and
+finishes (or hands off) before then; a killed turn loses unsaved work and
+spends a runtime recovery attempt.
 
 Before dispatch, `run-queue` writes planning artifacts under
 `runtime/loops/<queue>/tasks/<task_id>/`: `task_contract.json`,
