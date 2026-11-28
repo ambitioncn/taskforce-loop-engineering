@@ -177,6 +177,9 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
     const instructions = contextWorkerInstructions({});
     assert.doesNotMatch(instructions, /one small objective|one bounded objective this turn/);
     assert.match(instructions, /Complete as much of the current milestone as this turn allows/);
+    // Larger turns are told the dispatch timeout so they hand off before it.
+    assert.doesNotMatch(instructions, /TIME BUDGET/);
+    assert.match(contextWorkerInstructions({ LOOP_TURN_TIMEOUT_MS: '1800000' }), /stopped after about 30 minutes\. By about 24 minutes in/);
 
     const scheduler = { initialIntervalMs: 200, minIntervalMs: 200, maxIntervalMs: 3600000, jitterMs: 0 };
     const tickOnce = async (root, options) => {
@@ -186,7 +189,8 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
     };
     const root = await mkdtemp(path.join(tmpdir(), 'loop-continuation-schedule-')); roots.push(root);
     await enqueueTask(root, { queue: 'regress', title: 'project', task: '开发完整项目并完成整体目标' });
-    const options = await templateWorker(root, `await new Promise((resolve) => setTimeout(resolve, 3000));
+    const options = await templateWorker(root, `if (process.env.LOOP_TURN_TIMEOUT_MS !== '1800000') process.exit(3);
+await new Promise((resolve) => setTimeout(resolve, 3000));
 await write({ status: 'ready_for_acceptance', project_completion: { status: 'in_progress' } });
 if (tick === 1) { console.error('gateway is draining for restart'); process.exit(1); }`);
     const continued = await tickOnce(root, options);

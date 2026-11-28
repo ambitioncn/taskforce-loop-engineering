@@ -4,6 +4,7 @@
 
 - Stop splitting Loop work into needlessly small turns. Worker instructions no longer say "work on one bounded objective this turn" or, without live context telemetry, "finish one small objective and checkpoint"; workers complete as much of the current milestone as the turn allows, checkpoint after verified sub-steps and hand off only when the remaining work will not fit. The deterministic dev plan and the code-project template no longer ask for "the smallest useful change", and the distributed skill says the same.
 - Schedule continuations right after the run: an accepted project milestone that continues (`project_in_progress`) or a validated context handoff is now its own `continuation` scheduler group and runs again the minimum interval after the run ends. Previously it fell into the unknown group, got no speed-up, and long-run headroom delayed the next tick to 1.25× the previous run's duration after its start, idling for a quarter of every long turn. Real runtime interruptions keep their recovery headroom.
+- Tell workers the dispatch timeout. The runner sets `LOOP_TURN_TIMEOUT_MS` and the OpenClaw worker instructions ask for a checkpoint and handoff by about 80% of it, so the larger turns hand off instead of being killed at the timeout, which loses unsaved work and spends one of the default two runtime recovery attempts.
 
 ## 0.16.5 - 2026-11-02
 
