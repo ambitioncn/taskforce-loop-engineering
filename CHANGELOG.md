@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Stop splitting Loop work into needlessly small turns. Worker instructions no longer say "work on one bounded objective this turn" or, without live context telemetry, "finish one small objective and checkpoint"; workers complete as much of the current milestone as the turn allows, checkpoint after verified sub-steps and hand off only when the remaining work will not fit. The deterministic dev plan and the code-project template no longer ask for "the smallest useful change", and the distributed skill says the same.
+- Schedule continuations right after the run: an accepted project milestone that continues (`project_in_progress`) or a validated context handoff is now its own `continuation` scheduler group and runs again the minimum interval after the run ends. Previously it fell into the unknown group, got no speed-up, and long-run headroom delayed the next tick to 1.25× the previous run's duration after its start, idling for a quarter of every long turn. Real runtime interruptions keep their recovery headroom.
+
 ## 0.16.5 - 2026-11-02
 
 Security and correctness release for 0.16.1–0.16.4. Publication does not upgrade installed CLIs or generated integrations; re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` (Hermes: rerun the installer with `--confirm-install --force`).

@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import { buildFinalJudgement, enqueueTask, inferTaskScope, notifyTerminalTasks, queueRequeue, runQueueOnce, writeJson } from '../lib/core.mjs';
+import { buildFinalJudgement, enqueueTask, inferTaskScope, notifyTerminalTasks, queueRequeue, queueSchedulerTick, runQueueOnce, writeJson } from '../lib/core.mjs';
+import { contextWorkerInstructions } from '../lib/context-budget.mjs';
 
 // A worker that follows the dev plan's checkpoint template exactly. `script`
 // receives the tick number and returns { status, exit } decisions.
@@ -167,6 +168,36 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
     await enqueueTask(root, { queue: 'regress', title: 'healthy', task: 'Fix the login redirect bug.' });
     const result = await runQueueOnce(root, { queue: 'regress', dispatcher: 'true', checkpointPollMs: 0, progressHeartbeatMs: 0 });
     assert.equal(result.processed, true);
+  }
+
+  // Work is not split into needlessly small turns: the worker is told to
+  // finish the milestone, and a continuation is scheduled right after the run
+  // instead of idling for a quarter of every long turn.
+  {
+    const instructions = contextWorkerInstructions({});
+    assert.doesNotMatch(instructions, /one small objective|one bounded objective this turn/);
+    assert.match(instructions, /Complete as much of the current milestone as this turn allows/);
+
+    const scheduler = { initialIntervalMs: 200, minIntervalMs: 200, maxIntervalMs: 3600000, jitterMs: 0 };
+    const tickOnce = async (root, options) => {
+      const nowMs = Date.now();
+      const tick = await queueSchedulerTick(root, { ...options, scheduler, nowMs, forceDue: true });
+      return { tick, idleAfterRunMs: Date.parse(tick.nextRunAt) - (nowMs + (tick.run?.run?.durationMs ?? Date.parse(tick.run?.run?.finishedAt) - Date.parse(tick.run?.run?.startedAt))) };
+    };
+    const root = await mkdtemp(path.join(tmpdir(), 'loop-continuation-schedule-')); roots.push(root);
+    await enqueueTask(root, { queue: 'regress', title: 'project', task: '开发完整项目并完成整体目标' });
+    const options = await templateWorker(root, `await new Promise((resolve) => setTimeout(resolve, 3000));
+await write({ status: 'ready_for_acceptance', project_completion: { status: 'in_progress' } });
+if (tick === 1) { console.error('gateway is draining for restart'); process.exit(1); }`);
+    const continued = await tickOnce(root, options);
+    assert.equal(continued.tick.status, 'project_in_progress');
+    assert.equal(continued.tick.outcomeGroup, 'continuation');
+    assert.deepEqual(continued.tick.reasons, ['continuation_after_progress']);
+    assert.ok(continued.idleAfterRunMs >= 150 && continued.idleAfterRunMs < 600, `continuation waits only the minimum interval after the run (${continued.idleAfterRunMs} ms)`);
+    // A real runtime interruption keeps its recovery headroom.
+    const interrupted = await tickOnce(root, options);
+    assert.equal(interrupted.tick.status, 'runtime_interrupted');
+    assert.notEqual(interrupted.tick.outcomeGroup, 'continuation');
   }
 
   console.log('continuation regression self-test passed');
