@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a manually dispatched `Release` workflow (`.github/workflows/release.yml`). It verifies the version, the commit on main and the changelog section, and runs the full test suite. It then creates the tag and GitHub release and publishes to npm (trusted publishing or `NPM_TOKEN`) and ClawHub (`CLAWHUB_TOKEN`) from the `release` environment. Every step skips work that is already done, so a failed run can be dispatched again.
+
 ## 0.16.6 - 2026-11-28
 
 Loop speed release: workers complete whole milestones per turn instead of tiny steps, continuations are scheduled right after the run, and workers are told the dispatch timeout. Publication does not upgrade installed CLIs or generated integrations. OpenClaw picks up the new worker instructions with the package upgrade (re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` as usual). Hermes needs its generated files regenerated: run `loop-engineering-hermes-doctor`, which now warns about out-of-date files, then rerun the installer with `--confirm-install --force` and the same `--queue` and `--language`; this also rewrites the queue config, scheduler units and managed `AGENTS.md` block, so back up local changes first. Without that, Hermes still gets the scheduler change but not the new turn-size and time-budget prompt.
