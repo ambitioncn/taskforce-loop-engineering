@@ -128,7 +128,7 @@ The confirmed Hermes install creates the same Dashboard service and couples it t
 The generated worker uses `hermes -z` (`--oneshot`); the notifier uses `hermes send` without
 an LLM call. Preserve source metadata and pass `--source-target` in Hermes
 `platform:chat_id[:thread_id]` format. The managed systemd scheduler owns wakeups
-so durable queue continuity does not depend on resuming a Hermes Cron session.
+so durable queue continuity does not depend on resuming a Hermes Cron session. After a package upgrade, rerun the Hermes doctor: it warns when a generated dispatcher, wrapper or notifier is out of date or was edited, and names the installer command that regenerates it (`--force` also rewrites the queue config, scheduler units and managed `AGENTS.md` block). Workers receive the dispatch timeout as `LOOP_TURN_TIMEOUT_MS` and should checkpoint and finish or hand off by about 80% of it.
 
 ## Cross-interface Human Gates
 
