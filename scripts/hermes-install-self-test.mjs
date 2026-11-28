@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -49,6 +50,21 @@ const serviceFile = path.join(process.env.XDG_CONFIG_HOME, 'systemd/user/hermes-
 const dashboardServiceFile = path.join(process.env.XDG_CONFIG_HOME, 'systemd/user/loop-engineering-dashboard.service'); const dashboardDropIn = path.join(process.env.XDG_CONFIG_HOME, 'systemd/user/hermes-gateway.service.d/loop-engineering-dashboard.conf'); if (!(await readFile(dashboardServiceFile, 'utf8')).includes('dashboard-serve') || !(await readFile(dashboardDropIn, 'utf8')).includes('Wants=loop-engineering-dashboard.service')) throw new Error('Hermes installer did not install Dashboard gateway autostart');
 const verify = await run('systemd-analyze', ['verify', serviceFile, timerFile]); if (verify.code !== 0) throw new Error(`Hermes systemd units invalid: ${verify.stderr || verify.stdout}`);
 const doctorResult = await run(process.execPath, [doctor, '--root', root, '--queue', 'hermes-tasks', '--hermes-bin', mockHermes, '--json']); if (doctorResult.code !== 0 || JSON.parse(doctorResult.stdout).status !== 'ok') throw new Error(`Hermes doctor failed: ${doctorResult.stderr || doctorResult.stdout}`);
+{
+  // The doctor warns, without failing, when a generated script is out of date or was edited.
+  if (JSON.parse(doctorResult.stdout).warnings?.length !== 0) throw new Error(`fresh Hermes install reports warnings: ${doctorResult.stdout}`);
+  const dispatcherFile = path.join(root, 'scripts/loops/hermes-loop-dispatch.mjs'); const manifestFile = path.join(root, 'runtime/loop-engineering-hermes-install.json');
+  const current = await readFile(dispatcherFile, 'utf8'); const manifestText = await readFile(manifestFile, 'utf8');
+  const doctorWarnings = async () => { const result = await run(process.execPath, [doctor, '--root', root, '--queue', 'hermes-tasks', '--hermes-bin', mockHermes, '--json']); if (result.code !== 0 || JSON.parse(result.stdout).status !== 'ok') throw new Error(`Hermes doctor failed on a stale file: ${result.stdout}`); return JSON.parse(result.stdout).warnings; };
+  const older = current.replace('Do not route or enqueue this task again.', 'Do not route this task again.');
+  await writeFile(dispatcherFile, older);
+  const manifest = JSON.parse(manifestText); manifest.files.find((file) => file.kind === 'dispatcher').sha256 = createHash('sha256').update(older).digest('hex'); await writeFile(manifestFile, JSON.stringify(manifest));
+  const outdated = await doctorWarnings(); if (outdated.length !== 1 || outdated[0].id !== 'generated_file_outdated:scripts/loops/hermes-loop-dispatch.mjs' || !outdated[0].detail.includes('--queue hermes-tasks --language en --confirm-install --force')) throw new Error(`Hermes doctor missed an outdated dispatcher: ${JSON.stringify(outdated)}`);
+  await writeFile(manifestFile, manifestText);
+  const edited = await doctorWarnings(); if (edited.length !== 1 || edited[0].id !== 'generated_file_edited:scripts/loops/hermes-loop-dispatch.mjs') throw new Error(`Hermes doctor missed an edited dispatcher: ${JSON.stringify(edited)}`);
+  await writeFile(dispatcherFile, current);
+  if ((await doctorWarnings()).length !== 0) throw new Error('Hermes doctor still warns after the dispatcher is restored');
+}
 const smokeResult = await run(process.execPath, [smoke, '--root', root, '--queue', 'hermes-tasks', '--hermes-bin', mockHermes, '--loop-bin', loopBin, '--json']); if (smokeResult.code !== 0 || JSON.parse(smokeResult.stdout).status !== 'ok') throw new Error(`Hermes smoke failed: ${smokeResult.stderr || smokeResult.stdout}`);
 const calls = await readFile(systemctlCapture, 'utf8'); if (!calls.includes('["--user","enable","--now","hermes-loop-hermes-tasks-scheduler.timer"]')) throw new Error('Hermes scheduler timer was not enabled');
 // Reinstalling in another language replaces the managed AGENTS.md block.

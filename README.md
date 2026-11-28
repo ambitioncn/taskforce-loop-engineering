@@ -284,7 +284,11 @@ loop-engineering-hermes-smoke \
 ```
 
 The doctor checks the Hermes CLI, `hermes send`, generated files, queue wiring,
-and a delivery dry-run. The smoke creates a temporary queue, executes a bounded
+and a delivery dry-run. After a package upgrade, it also warns when a generated
+dispatcher, wrapper or notifier is out of date (or was edited by hand) and prints
+the installer command that regenerates it; rerunning with `--force` also rewrites
+the queue config, scheduler units and managed `AGENTS.md` block, so back up local
+changes first. The smoke creates a temporary queue, executes a bounded
 Hermes worker task, verifies contract/plan/final-judgement artifacts, tests the
 notification return path without sending externally, and removes its artifacts.
 
