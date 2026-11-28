@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move GitHub Actions to `actions/checkout@v5`, `actions/setup-node@v5` and `actions/upload-artifact@v5` (Node 24), in this repository's workflows and in the generated production-trust workflow template; the v4 actions run on the deprecated Node 20.
 - Add a manually dispatched `Release` workflow (`.github/workflows/release.yml`). It verifies the version, the commit on main and the changelog section, and runs the full test suite. It then creates the tag and GitHub release and publishes to npm (trusted publishing or `NPM_TOKEN`) and ClawHub (`CLAWHUB_TOKEN`) from the `release` environment. Every step skips work that is already done, so a failed run can be dispatched again.
 
 ## 0.16.6 - 2026-11-28

@@ -2887,8 +2887,8 @@ function buildRevisionCiWorkflowTemplate(options = {}) {
   lines.push('    permissions:');
   lines.push('      contents: read');
   lines.push('    steps:');
-  lines.push('      - uses: actions/checkout@v4');
-  lines.push('      - uses: actions/setup-node@v4');
+  lines.push('      - uses: actions/checkout@v5');
+  lines.push('      - uses: actions/setup-node@v5');
   lines.push('        with:');
   lines.push("          node-version: '22'");
   lines.push('      - name: Build revision CI artifacts');
@@ -2921,7 +2921,7 @@ function buildRevisionCiWorkflowTemplate(options = {}) {
   lines.push('            --output "$ARTIFACT_DIR/audit-chain.json" \\');
   lines.push('            --drift-report "$ARTIFACT_DIR/drift-report.md" \\');
   lines.push('            --force');
-  lines.push('      - uses: actions/upload-artifact@v4');
+  lines.push('      - uses: actions/upload-artifact@v5');
   lines.push('        if: always()');
   lines.push('        with:');
   lines.push('          name: loop-revision-ci-${{ github.run_id }}');
