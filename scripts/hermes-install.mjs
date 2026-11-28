@@ -81,6 +81,9 @@ function formatConfirmationSummary(summary, language) {
 
 function dispatcherSource({ hermesBin, language }) {
   const intro = language === 'zh' ? ['你收到的是一个已经由 Loop Engineering 管理的任务。', '不要再次路由或入队。', '实施前阅读任务合同、开发计划、验收计划和实时补充要求。'] : ['You are receiving an already loop-managed task.', 'Do not route or enqueue this task again.', 'Read the task contract, development plan, acceptance plan, and live amendments before implementation.'];
+  // The runner kills a turn at its dispatch timeout; a one-shot Hermes turn
+  // that runs into it loses unsaved work and spends a recovery attempt.
+  const timeBudget = text(language, 'Complete as much of the task as this turn allows and checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, write a checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤写一次检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，写好包含剩余工作的检查点后结束。');
   const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action.', '每次写检查点和最终完成前都重新读取实时补充要求文件。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。');
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
@@ -95,6 +98,7 @@ const prompt = [
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
   '', task.body, '',
+  ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
   ${JSON.stringify(finish)}
 ].join('\\n');
 const child = spawn(${JSON.stringify(hermesBin)}, ['-z', prompt], { cwd: process.cwd(), env: process.env, stdio: 'inherit' });

@@ -16,6 +16,7 @@ if (args[0] === '--version') console.log('Hermes Agent v0.20.0');
 else if (args[0] === 'send' && args.includes('--help')) console.log('hermes send --to TARGET MESSAGE');
 else if (args[0] === 'send') { if (process.env.HERMES_SEND_CAPTURE) await writeFile(process.env.HERMES_SEND_CAPTURE, JSON.stringify(args)); console.log('sent'); }
 else if (args.includes('-z')) {
+  if (process.env.HERMES_PROMPT_CAPTURE) await writeFile(process.env.HERMES_PROMPT_CAPTURE, args[args.indexOf('-z') + 1]);
   if (process.env.LOOP_CHECKPOINTS_DIR) { const dir = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR); await mkdir(dir, { recursive: true }); await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: process.env.LOOP_TASK_ID, checkpoint_id: 'cp1', status: 'ready_for_acceptance', summary: 'Hermes read-only smoke completed.', files_changed: [], verification: [{ command: 'mock hermes smoke', outcome: 'passed' }], blockers: [], risks: [], next_action: 'acceptance_review' })); }
   console.log('SMOKE_OK');
 } else process.exitCode = 2;
@@ -35,6 +36,13 @@ const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8'); if (!
 const wrapper = await readFile(path.join(root, 'scripts/loops/hermes-loop.mjs'), 'utf8'); if (!wrapper.includes('queue') || !wrapper.includes('continue') || /只入队|只排队|继续当前/.test(wrapper)) throw new Error('Hermes English wrapper routing was not fully localized');
 if (!wrapper.includes('process.exitCode = tickCode;') || wrapper.includes('process.exitCode = tickCode || humanCode || terminalCode;')) throw new Error('Hermes scheduler health still depends on notification delivery');
 const dispatcher = await readFile(path.join(root, 'scripts/loops/hermes-loop-dispatch.mjs'), 'utf8'); if (!dispatcher.includes("'-z', prompt")) throw new Error('Hermes one-shot dispatcher missing');
+{
+  // The one-shot worker is told the dispatch timeout so it checkpoints and finishes before the runner kills it.
+  const taskFile = path.join(root, 'prompt-task.json'); const promptCapture = path.join(root, 'prompt.txt'); await writeFile(taskFile, JSON.stringify({ id: 'prompt-task', body: 'Do the work.' }));
+  const dispatch = (extra) => run(process.execPath, [path.join(root, 'scripts/loops/hermes-loop-dispatch.mjs')], { env: { ...process.env, LOOP_TASK_FILE: taskFile, HERMES_PROMPT_CAPTURE: promptCapture, ...extra } });
+  if ((await dispatch({ LOOP_TURN_TIMEOUT_MS: '1800000' })).code !== 0 || !/stopped after about 30 minutes: by about 24 minutes in/.test(await readFile(promptCapture, 'utf8'))) throw new Error('Hermes dispatcher does not pass the turn time budget');
+  if ((await dispatch({ LOOP_TURN_TIMEOUT_MS: '' })).code !== 0 || /stopped after about/.test(await readFile(promptCapture, 'utf8'))) throw new Error('Hermes dispatcher invents a time budget without LOOP_TURN_TIMEOUT_MS');
+}
 const notifier = path.join(root, 'scripts/loops/hermes-loop-notify.mjs'); const notify = await run(process.execPath, [notifier, 'hello from loop'], { env: { ...process.env, HERMES_SEND_CAPTURE: sendCapture, LOOP_NOTIFICATION_SOURCE: JSON.stringify({ channel: 'telegram', target: 'telegram:12345' }) } }); if (notify.code !== 0) throw new Error(`Hermes notifier failed: ${notify.stderr}`);
 const sent = JSON.parse(await readFile(sendCapture, 'utf8')); if (!sent.includes('telegram:12345') || !sent.includes('hello from loop')) throw new Error('Hermes notifier did not preserve delivery target/message');
 const serviceFile = path.join(process.env.XDG_CONFIG_HOME, 'systemd/user/hermes-loop-hermes-tasks-scheduler.service'); const timerFile = path.join(process.env.XDG_CONFIG_HOME, 'systemd/user/hermes-loop-hermes-tasks-scheduler.timer'); const service = await readFile(serviceFile, 'utf8'); if (service.includes('WorkingDirectory="') || !service.includes('\\x20') || !service.includes('\\xe5\\xae\\x89\\xe8\\xa3\\x85')) throw new Error('Hermes systemd paths were not escaped'); if (service.match(/^WorkingDirectory=(.*)$/m)?.[1] !== root) throw new Error('WorkingDirectory must be the literal workspace path');

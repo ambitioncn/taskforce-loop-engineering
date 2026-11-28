@@ -729,7 +729,13 @@ LOOP_HUMAN_REVISION_REQUEST_FILE_REL
 LOOP_RUN_ID
 LOOP_ATTEMPT
 LOOP_MAX_ATTEMPTS
+LOOP_TURN_TIMEOUT_MS
 ```
+
+`LOOP_TURN_TIMEOUT_MS` is the dispatch timeout after which the runner kills the
+turn. Custom dispatchers should pass it to the worker so it checkpoints and
+finishes (or hands off) before then; a killed turn loses unsaved work and
+spends a runtime recovery attempt.
 
 Before dispatch, `run-queue` writes planning artifacts under
 `runtime/loops/<queue>/tasks/<task_id>/`: `task_contract.json`,
