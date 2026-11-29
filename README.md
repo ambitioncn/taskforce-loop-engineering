@@ -1465,3 +1465,7 @@ format. Targets are synthetic by default and notification probes always use
 dry-run; success does not prove real delivery. Missing/invalid inventories and
 unmatched explicit selections fail rather than silently falling back to Feishu.
 Smoke still executes a real isolated worker task and cleans its temporary queue.
+
+### Stable business outcomes (opt-in)
+
+For projects whose checkpoints must prove user-visible results rather than additional test activity, see [business outcome contracts and runner-owned verification](docs/business-outcomes.md). Existing tasks remain unenrolled by default.

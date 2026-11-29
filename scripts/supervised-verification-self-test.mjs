@@ -1,0 +1,146 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { createHash } from "node:crypto";
+import {
+  supervisedStatus,
+  loadSupervisedConfig,
+  executeSupervisedVerification,
+} from "../lib/supervised-verification.mjs";
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+async function fixture(exit = 0) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "owned-suite-"));
+  for (const d of [
+    "configs/loops/verifications",
+    "app",
+    "runtime/loops/verifications/fixture/attempt",
+  ])
+    await mkdir(path.join(root, d), { recursive: true });
+  await writeFile(path.join(root, "app/source.js"), "input");
+  await writeFile(
+    path.join(root, "app/check.mjs"),
+    `import{writeFile}from'node:fs/promises';await writeFile(process.env.LOOP_VERIFICATION_DIR+'/artifact.txt','real artifact');await writeFile(process.env.LOOP_VERIFICATION_OUTPUT,JSON.stringify({checks:{'suite.full':true},artifacts:['artifact.txt']}));console.log('EXIT=0');process.exit(${exit});`,
+  );
+  const config = {
+    task_id: "fixture",
+    cwd: "app",
+    argv: ["$NODE", "check.mjs"],
+    script: "app/check.mjs",
+    script_sha256: sha(await readFile(path.join(root, "app/check.mjs"))),
+    inputs: ["app"],
+    batches: ["flow"],
+    criteria: ["suite.full"],
+    timeout_ms: 1000,
+  };
+  const cfg = path.join(root, "configs/loops/verifications/fixture.json");
+  await writeFile(cfg, JSON.stringify(config));
+  const receipt = path.join(
+    root,
+    "runtime/loops/verifications/fixture/attempt/receipt.json",
+  );
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      root,
+      task_id: "fixture",
+      unit: "fixture-not-started",
+      config,
+      config_sha256: sha(await readFile(cfg)),
+      dir: path.dirname(receipt),
+      receipt,
+      status: "running",
+    }),
+  );
+  await writeFile(
+    path.join(root, "runtime/loops/verifications/fixture/latest.json"),
+    JSON.stringify({ receipt: path.relative(root, receipt) }),
+  );
+  return { root, receipt };
+}
+test("missing/running is never success; unrelated tasks opt out", async () => {
+  const { root } = await fixture();
+  assert.equal((await supervisedStatus(root, "fixture")).ok, false);
+  assert.equal((await supervisedStatus(root, "fixture")).status, "running");
+  assert.equal((await supervisedStatus(root, "other")).enabled, false);
+});
+test("actual nonzero exit defeats printed green output", async () => {
+  const { root, receipt } = await fixture(7);
+  const r = await executeSupervisedVerification(receipt);
+  assert.equal(r.exit_code, 7);
+  assert.equal(r.status, "failed");
+  assert.equal((await supervisedStatus(root, "fixture")).ok, false);
+  assert.match(
+    await readFile(path.join(path.dirname(receipt), "stdout.log"), "utf8"),
+    /EXIT=7\s*$/,
+  );
+});
+test("real successful execution bound to source and artifacts", async () => {
+  const { root, receipt } = await fixture();
+  const r = await executeSupervisedVerification(receipt);
+  assert.equal(r.exit_code, 0);
+  assert.equal(r.argv[0], process.execPath);
+  assert.equal((await supervisedStatus(root, "fixture")).ok, true);
+  await writeFile(path.join(root, "app/source.js"), "new input");
+  assert.equal((await supervisedStatus(root, "fixture")).ok, false);
+});
+test("artifact mutation and policy changes invalidate pass", async () => {
+  const { root, receipt } = await fixture();
+  assert.ok((await loadSupervisedConfig(root, "fixture")).sha256);
+  const r = await executeSupervisedVerification(receipt);
+  await writeFile(path.join(root, r.artifacts[0].path), "EXIT=0");
+  assert.equal((await supervisedStatus(root, "fixture")).ok, false);
+  assert.equal(
+    (await supervisedStatus(root, "fixture", { expectedPolicySha256: "wrong" }))
+      .status,
+    "policy_changed",
+  );
+});
+async function repin(root, receipt) {
+  const cfile = path.join(root, "configs/loops/verifications/fixture.json"),
+    req = JSON.parse(await readFile(receipt));
+  req.config.script_sha256 = sha(
+    await readFile(path.join(root, req.config.script)),
+  );
+  await writeFile(cfile, JSON.stringify(req.config));
+  req.config_sha256 = sha(await readFile(cfile));
+  await writeFile(receipt, JSON.stringify(req));
+}
+test("zero exit without report fails and keeps actual exit code", async () => {
+  const { root, receipt } = await fixture();
+  await writeFile(path.join(root, "app/check.mjs"), "console.log('passed')");
+  await repin(root, receipt);
+  const r = await executeSupervisedVerification(receipt);
+  assert.equal(r.status, "failed");
+  assert.equal(r.exit_code, 0);
+  assert.equal((await supervisedStatus(root, "fixture")).ok, false);
+});
+test("bounded timeout is not success", async () => {
+  const { receipt } = await fixture();
+  const req = JSON.parse(await readFile(receipt));
+  await writeFile(
+    path.join(req.root, "app/check.mjs"),
+    "setInterval(()=>{},1000)",
+  );
+  const cfile = path.join(req.root, "configs/loops/verifications/fixture.json");
+  req.config.timeout_ms = 50;
+  await writeFile(cfile, JSON.stringify(req.config));
+  req.config_sha256 = sha(await readFile(cfile));
+  await writeFile(receipt, JSON.stringify(req));
+  await repin(req.root, receipt);
+  const r = await executeSupervisedVerification(receipt);
+  assert.equal(r.status, "failed");
+  assert.equal(r.timed_out, true);
+});
+
+test("execution uses pinned registered policy rather than a changed request copy", async () => {
+  const { root, receipt } = await fixture();
+  const req = JSON.parse(await readFile(receipt));
+  req.config.argv = ["$NODE", "-e", "process.exit(7)"];
+  await writeFile(receipt, JSON.stringify(req));
+  const r = await executeSupervisedVerification(receipt);
+  assert.equal(r.status, "passed");
+  assert.equal(r.argv[1], "check.mjs");
+  assert.equal((await supervisedStatus(root, "fixture")).ok, true);
+});
