@@ -71,7 +71,9 @@ Run `--confirm-install`, `--force`, `loop-engineering-dashboard-autostart-instal
 To remove the integration:
 
 - OpenClaw: run `loop-engineering-openclaw-manage --root /path/to/openclaw/workspace --action uninstall-plan`, review it, then run the same command with `--action uninstall --confirm-uninstall`.
-- Hermes has no uninstaller. Run `systemctl --user disable --now hermes-loop-<queue>-scheduler.timer`, delete both `hermes-loop-<queue>-scheduler` unit files from `~/.config/systemd/user/`, then run `systemctl --user daemon-reload`. Stop and remove `loop-engineering-dashboard.service` the same way unless another integration still uses it.
+- Hermes: run `loop-engineering-hermes-manage --root /path/to/hermes/workspace --action uninstall-plan`, review it, then run the same command with `--action uninstall --confirm-uninstall`.
+
+Both remove only the files, units, Dashboard and `AGENTS.md` block recorded in the install manifest, refuse while any of them was edited after install, keep queue runtime and evidence under `runtime/loops/<queue>/`, and leave a Dashboard service that another workspace now owns.
 
 ### OpenClaw Integration
 

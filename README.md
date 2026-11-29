@@ -292,6 +292,22 @@ changes first. The smoke creates a temporary queue, executes a bounded
 Hermes worker task, verifies contract/plan/final-judgement artifacts, tests the
 notification return path without sending externally, and removes its artifacts.
 
+Remove the integration with the plan-first manager:
+
+```bash
+loop-engineering-hermes-manage --root /path/to/hermes/workspace --action uninstall-plan
+loop-engineering-hermes-manage --root /path/to/hermes/workspace --action uninstall --confirm-uninstall
+```
+
+Like the OpenClaw manager, it reads `runtime/loop-engineering-hermes-install.json`,
+refuses while a generated file, scheduler unit or the managed `AGENTS.md` block
+was edited after install, disables the scheduler timer, removes the generated
+files, units and managed block, and stops and removes the Dashboard service and
+`hermes-gateway.service` drop-in only while they are still what this install
+wrote. Queue runtime and evidence under `runtime/loops/<queue>/` and
+`configs/loops/workspace-health.json` are kept. Upgrade by rerunning the
+installer with `--confirm-install --force`.
+
 ## Commands
 
 ```bash

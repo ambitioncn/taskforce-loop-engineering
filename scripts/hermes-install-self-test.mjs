@@ -74,4 +74,46 @@ const hermesInstructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
 if (hermesInstructions.split('<!-- loop-engineering:hermes:start -->').length !== 2 || !hermesInstructions.includes('Loop Engineering 会话路由（Hermes）') || hermesInstructions.includes('conversation routing (Hermes)')) throw new Error('Hermes reinstall did not replace the managed AGENTS.md block');
 const hermesManifest = JSON.parse(await readFile(path.join(root, 'runtime/loop-engineering-hermes-install.json'), 'utf8'));
 if ((hermesManifest.status !== 'installed' || hermesManifest.managedInstructions?.content !== hermesInstructions.slice(hermesInstructions.indexOf('\n<!-- loop-engineering:hermes:start -->')))) throw new Error('Hermes manifest does not record the managed block');
+{
+  // Uninstall: plan first, refuse drifted content, remove only what the
+  // manifest records, keep queue runtime, and leave a Dashboard it no longer owns.
+  const manager = new URL('./hermes-manage.mjs', import.meta.url).pathname;
+  const manage = (extra) => run(process.execPath, [manager, '--root', root, ...extra, '--json']);
+  const present = (file) => readFile(file, 'utf8').then(() => true).catch(() => false);
+  const manifestFile = path.join(root, 'runtime/loop-engineering-hermes-install.json');
+  const wrapperFile = path.join(root, 'scripts/loops/hermes-loop.mjs');
+  const managed = ['scripts/loops/hermes-loop.mjs', 'scripts/loops/hermes-loop-dispatch.mjs', 'scripts/loops/hermes-loop-notify.mjs', 'configs/loops/queues/hermes-tasks.json'].map((file) => path.join(root, file));
+  const evidence = path.join(root, 'runtime/loops/hermes-tasks/evidence-keep.json'); await writeFile(evidence, '{"keep":true}\n');
+  if (JSON.parse(await readFile(manifestFile, 'utf8')).systemctlBin !== mockSystemctl) throw new Error('Hermes manifest does not record the systemctl binary used for install');
+
+  if ((await manage(['--action', 'uninstall'])).code === 0) throw new Error('Hermes uninstall ran without --confirm-uninstall');
+  const plan = await manage(['--action', 'uninstall-plan']); const planReport = JSON.parse(plan.stdout);
+  if (plan.code !== 0 || planReport.status !== 'ready' || planReport.readOnly !== true || !planReport.retained.includes('runtime/loops/hermes-tasks')) throw new Error(`Hermes uninstall plan failed: ${plan.stderr || plan.stdout}`);
+  for (const file of [...managed, serviceFile, timerFile, manifestFile]) if (!await present(file)) throw new Error(`Hermes uninstall plan removed ${file}`);
+
+  const wrapperText = await readFile(wrapperFile, 'utf8'); await writeFile(wrapperFile, `${wrapperText}// local edit\n`);
+  const drifted = JSON.parse((await manage(['--action', 'uninstall-plan'])).stdout);
+  if (drifted.status !== 'review_required' || !drifted.modified.includes('scripts/loops/hermes-loop.mjs')) throw new Error(`Hermes uninstall plan missed an edited wrapper: ${JSON.stringify(drifted.modified)}`);
+  if ((await manage(['--action', 'uninstall', '--confirm-uninstall'])).code === 0 || !await present(timerFile) || !await present(manifestFile)) throw new Error('Hermes uninstall removed an installation with edited managed content');
+  await writeFile(wrapperFile, wrapperText);
+
+  const callsBefore = (await readFile(systemctlCapture, 'utf8')).length;
+  const dashboardInstalled = JSON.parse(await readFile(manifestFile, 'utf8')).dashboard?.installed === true;
+  const removed = await manage(['--action', 'uninstall', '--confirm-uninstall']);
+  if (removed.code !== 0 || JSON.parse(removed.stdout).status !== 'uninstalled') throw new Error(`Hermes uninstall failed: ${removed.stderr || removed.stdout}`);
+  for (const file of [...managed, serviceFile, timerFile, manifestFile]) if (await present(file)) throw new Error(`Hermes uninstall left ${file}`);
+  if (!await present(evidence)) throw new Error('Hermes uninstall removed queue runtime evidence');
+  const afterAgents = await readFile(path.join(root, 'AGENTS.md'), 'utf8'); if (afterAgents.includes('loop-engineering:hermes') || !afterAgents.includes('# Test workspace')) throw new Error('Hermes uninstall did not remove only the managed AGENTS.md block');
+  const uninstallCalls = (await readFile(systemctlCapture, 'utf8')).slice(callsBefore);
+  if (!uninstallCalls.includes('["--user","disable","--now","hermes-loop-hermes-tasks-scheduler.timer"]') || !uninstallCalls.includes('["--user","daemon-reload"]')) throw new Error(`Hermes uninstall did not disable the scheduler timer: ${uninstallCalls}`);
+  if (!dashboardInstalled) throw new Error('Hermes manifest does not record the Dashboard it installed');
+  if (await present(dashboardServiceFile) || await present(dashboardDropIn) || !uninstallCalls.includes('["--user","stop","loop-engineering-dashboard.service"]')) throw new Error('Hermes uninstall left its Dashboard service or gateway drop-in behind');
+  if ((await manage(['--action', 'uninstall-plan'])).code === 0) throw new Error('Hermes uninstall plan accepted a workspace without a manifest');
+
+  // A Dashboard that changed after install belongs to someone else and stays.
+  const again = await run(process.execPath, [installer, ...base, '--confirm-install', '--force', '--json']); if (again.code !== 0) throw new Error(`Hermes reinstall after uninstall failed: ${again.stderr}`);
+  const foreignService = `${await readFile(dashboardServiceFile, 'utf8')}# owned by another workspace\n`; await writeFile(dashboardServiceFile, foreignService);
+  const keepDashboard = await manage(['--action', 'uninstall', '--confirm-uninstall']);
+  if (keepDashboard.code !== 0 || JSON.parse(keepDashboard.stdout).dashboardRemoved !== false || await readFile(dashboardServiceFile, 'utf8') !== foreignService || await present(timerFile)) throw new Error(`Hermes uninstall touched a Dashboard it no longer owns: ${keepDashboard.stderr || keepDashboard.stdout}`);
+}
 console.log('hermes installer self-test passed');

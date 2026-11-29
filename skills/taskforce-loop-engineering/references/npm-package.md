@@ -23,6 +23,8 @@ loop-engineering-hermes-install --root /path/to/hermes/workspace --queue agent-t
 loop-engineering-hermes-install --root /path/to/hermes/workspace --queue agent-tasks --confirm-install
 loop-engineering-hermes-doctor --root /path/to/hermes/workspace --queue agent-tasks
 loop-engineering-hermes-smoke --root /path/to/hermes/workspace --queue agent-tasks
+loop-engineering-hermes-manage --root /path/to/hermes/workspace --action uninstall-plan
+loop-engineering-hermes-manage --root /path/to/hermes/workspace --action uninstall --confirm-uninstall
 ```
 
 Installed commands:
