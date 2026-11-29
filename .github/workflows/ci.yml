@@ -20,3 +20,5 @@ jobs:
       - run: npm run check:adapters
       - run: npm run check:production-trust
       - run: npm run pack:dry
+      - name: Install and upgrade the packed release
+        run: npm run check:release-install

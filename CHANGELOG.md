@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a release install check, `npm run check:release-install` (`scripts/release-install-e2e.mjs`). It packs the package as npm would ship it, installs it and the previous npm release, and checks fresh install, upgrade from the previous release, doctor, smoke and uninstall for OpenClaw and Hermes. Platform CLIs and `systemctl` are mocks; generated units must pass `systemd-analyze verify` without diagnostics. CI runs it on every push and pull request, and the Release workflow runs it before anything is tagged or published.
+
 ## 0.16.8 - 2026-11-29
 
 Skill consent and Hermes uninstall release.
