@@ -12,6 +12,7 @@ export function dispatcherSource({ hermesBin, language }) {
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { checkpointClockInstructions } from ${JSON.stringify(new URL('../lib/checkpoint-clocks.mjs', import.meta.url).href)};
 const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const prompt = [
   ${intro.map((line) => JSON.stringify(line)).join(',\n  ')},
@@ -23,6 +24,7 @@ const prompt = [
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
   '', task.body, '',
   ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
+  checkpointClockInstructions(),
   ${JSON.stringify(finish)}
 ].join('\\n');
 const child = spawn(${JSON.stringify(hermesBin)}, ['-z', prompt], { cwd: process.cwd(), env: process.env, stdio: 'inherit' });
