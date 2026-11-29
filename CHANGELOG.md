@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.16.7 - 2026-11-29
+
+Skill hardening release. The CLI behaves the same as 0.16.6; the distributed skill now pins every install command to this exact version, so ClawHub can review a fixed package instead of whatever npm serves.
+
 - Pin every npm and npx install command in the distributed skill, its npm reference and the README to the exact package version (`taskforce-loop-engineering@<version>`), and pin the source clone to the matching `v<version>` tag. Unpinned `npx -p taskforce-loop-engineering` downloads and runs whatever version is newest, which is why ClawHub's security scan flagged the skill as suspicious. The skill now names the release tag to review before installing, and `scripts/distribution-skill-self-test.mjs` (part of `npm run check`) fails when a pin differs from `package.json`, so bumping the version without updating the docs fails CI and release verification.
 - Add a manually dispatched `Release` workflow (`.github/workflows/release.yml`). It verifies the version, the commit on main and the changelog section, and runs the full test suite. It then creates the tag and GitHub release and publishes to npm (trusted publishing or `NPM_TOKEN`) and ClawHub (`CLAWHUB_TOKEN`) from the `release` environment. Every step skips work that is already done, so a failed run can be dispatched again.
 
