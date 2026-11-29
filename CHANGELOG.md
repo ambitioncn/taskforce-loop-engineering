@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+## 0.16.9 - 2026-11-29
+
+Checkpoint clock preflight and release install check. Publication does not upgrade installed CLIs or generated integrations. OpenClaw picks up the new worker instruction with the package upgrade (re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` as usual). Hermes needs its generated dispatcher regenerated: run `loop-engineering-hermes-doctor`, which reports it as out of date, then rerun the installer with `--confirm-install --force` and the same `--queue` and `--language`; this also rewrites the queue config, scheduler units and managed `AGENTS.md` block, so back up local changes first.
+
 - Add a read-only checkpoint clock preflight and shared OpenClaw/Hermes worker instructions to catch contradictory sequence/timestamp ordering before submission. Validate only the current run, including progress handoffs, preserve historical evidence, and keep clock validation distinct from acceptance. A record from an earlier run dated in the future is reported as `needsHuman` (exit 3) instead of failing every new record, and a missing checkpoints directory reports `checked: 0`. Installed Hermes dispatchers receive the instruction only after rerunning the installer with `--confirm-install --force`; until then `loop-engineering-hermes-doctor` reports them as out of date. OpenClaw picks it up with the package upgrade.
 - Add a release install check, `npm run check:release-install` (`scripts/release-install-e2e.mjs`). It packs the package as npm would ship it, installs it and the previous npm release, and checks fresh install, upgrade from the previous release, doctor, smoke and uninstall for OpenClaw and Hermes. Platform CLIs and `systemctl` are mocks; generated units must pass `systemd-analyze verify` without diagnostics. CI runs it on every push and pull request, and the Release workflow runs it before anything is tagged or published.
+- Pin install commands to 0.16.9.
 
 ## 0.16.8 - 2026-11-29
 
