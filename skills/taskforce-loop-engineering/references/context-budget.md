@@ -28,6 +28,14 @@ It never rewrites old checkpoints or changes review status. A new truthful
 same-milestone revision can close older conflicting snapshots after verification;
 never invent or normalize historical timestamps. Passing this preflight is not
 business acceptance; `checked=0` is not evidence of progress. Custom adapters can
-call `checkCheckpointClocks` from `lib/checkpoint-clocks.mjs`. Legacy acceptance
+call `checkCheckpointClocks` from `lib/checkpoint-clocks.mjs`.
+
+Exit codes: `0` clocks are consistent (a missing checkpoints directory reports
+`checked: 0`), `1` fix the current run's own new records, `2` usage or read
+error, `3` `needsHuman`: an earlier run's record is dated in the future, for
+example from clock skew on another host. No truthful new clock can come after
+it, so the check skips ordering against it instead of failing every new record.
+Do not retry or edit that record; stop and report it as a blocker needing human
+repair. Legacy acceptance
 semantics and existing human/authority gates are unchanged. Hermes users must
 regenerate their installed dispatcher to receive the new instruction.

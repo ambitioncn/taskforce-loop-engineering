@@ -8,7 +8,8 @@ if (!dir || !runId) {
   try {
     const result = await checkCheckpointClocks(dir, runId);
     console.log(JSON.stringify(result, null, 2));
-    process.exitCode = result.ok ? 0 : 1;
+    // 1: fix your own new records; 3: an earlier record needs human repair.
+    process.exitCode = result.needsHuman.length ? 3 : result.ok ? 0 : 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;

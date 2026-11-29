@@ -73,9 +73,36 @@ try {
   assert.equal((await check()).ok, false);
   await rm(path.join(root, 'bad.json'));
 
+  // A missing checkpoints directory has nothing to check, and that is not progress.
+  assert.deepEqual(await checkCheckpointClocks(path.join(root, 'not-created-yet'), 'current', { nowMs }), { ok: true, checked: 0, errors: [], needsHuman: [] });
+  const missingCli = spawnSync(process.execPath, [cli, path.join(root, 'not-created-yet'), 'current'], { encoding: 'utf8' });
+  assert.equal(missingCli.status, 0, missingCli.stderr);
+  assert.equal(JSON.parse(missingCli.stdout).checked, 0);
+
+  // A historical record dated in the future cannot be exceeded by a truthful
+  // clock: report it once as needing human repair instead of failing every
+  // new record, keep its bytes, and keep checking the current run's own clocks.
+  const skewed = { ...old, checkpoint_id: 'skewed', loop_run_id: 'skewed-host', sequence: 3, created_at: new Date(Date.now() + 86_400_000).toISOString() };
+  await put('skewed.json', skewed);
+  const skewedBytes = await readFile(path.join(root, 'skewed.json'));
+  report = await check();
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.needsHuman.map(item => item.file), ['skewed.json']);
+  assert.deepEqual(report.errors, [], JSON.stringify(report.errors));
+  const skewedCli = spawnSync(process.execPath, [cli, root, 'current'], { encoding: 'utf8' });
+  assert.equal(skewedCli.status, 3, skewedCli.stdout);
+  await put('same-turn.json', { ...repair, checkpoint_id: 'later', sequence: 10, created_at: repair.created_at });
+  report = await check();
+  assert(report.errors.some(entry => entry.file === 'same-turn.json'), 'own-run clock errors are still reported next to needsHuman');
+  await put('same-turn.json', { ...repair, checkpoint_id: 'later', sequence: 10, created_at: '2024-06-01T11:01:00Z' });
+  assert.deepEqual(await readFile(path.join(root, 'skewed.json')), skewedBytes);
+  await rm(path.join(root, 'skewed.json'));
+  assert.equal((await check()).ok, true);
+
   const instructions = checkpointClockInstructions({ LOOP_CHECKPOINTS_DIR: root, LOOP_RUN_ID: 'current' });
   assert.match(instructions, /actual machine clock/);
   assert.match(instructions, /passing is not business acceptance/);
+  assert.match(instructions, /needsHuman/);
   const command = instructions.split('records: ')[1].split('. This validates')[0];
   const green = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
   assert.equal(green.status, 0, green.stderr); // paths with spaces, apostrophes and $ stay literal
