@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.16.8 - 2026-11-29
+
+Skill consent and Hermes uninstall release.
+
+- Add `loop-engineering-hermes-manage --action uninstall-plan|uninstall`. Hermes integrations could be installed and upgraded but not removed; the 0.16.0 note that a failed Hermes install "is still uninstallable" had no tool behind it. Like the OpenClaw manager, it reads the install manifest and requires `--confirm-uninstall`. It refuses while a generated file, scheduler unit or the managed `AGENTS.md` block was edited after install. It disables the scheduler timer, removes the generated files, units and managed block, removes the Dashboard service and gateway drop-in only while they are unchanged since install, and keeps queue runtime and evidence. The Hermes installer now records the `systemctl` binary in its manifest. Installs from earlier versions do not record it, so the manager falls back to `systemctl`; pass `--systemctl-bin` to override.
+- Add a "Persistent Changes Require Explicit User Consent" section to the distributed skill. It lists what `--confirm-install` creates and keeps across sessions and reboots: the systemd user scheduler service and timer, the Dashboard service, the generated scripts, the queue config, the managed `AGENTS.md` block and the install manifest. Agents may run confirmed installs, `--force` or Dashboard autostart only after the user explicitly approves in the current conversation. The section also explains how to remove the OpenClaw integration (`openclaw-manage --action uninstall`) and the Hermes integration (manual timer and unit removal). This addresses ClawHub's skillspector RA2 "Session Persistence" finding on the Hermes install paragraph.
+- Pin install commands to 0.16.8.
+
 ## 0.16.7 - 2026-11-29
 
 Skill hardening release. The CLI behaves the same as 0.16.6; the distributed skill now pins every install command to this exact version, so ClawHub can review a fixed package instead of whatever npm serves.
