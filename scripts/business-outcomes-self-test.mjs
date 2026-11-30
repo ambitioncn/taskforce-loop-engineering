@@ -461,7 +461,7 @@ test("actual queue dispatch independently re-executes worker self-check before a
  const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema,batch=JSON.parse(process.env.LOOP_BUSINESS_BATCH_JSON);
  if(batch.id!=='flow'||!process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS)throw Error('missing actual dispatch selection');
  const self=await verifyOutcomes(process.cwd(),process.env.LOOP_TASK_ID,'flow');if(!self.ok)throw Error('self check failed');
- await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`,
+ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`,
   );
   const result = await runQueueOnce(root, {
     queue: "outcomes",
@@ -478,6 +478,14 @@ test("actual queue dispatch independently re-executes worker self-check before a
     r = JSON.parse(await readFile(path.join(root, status.receipt), "utf8"));
   assert.equal(r.binding.owner, "runner-post-dispatch");
   assert.equal(r.binding.run_id, result.run.runId);
+  assert.equal(result.run.status, 'project_in_progress');
+  const exhausted = await runQueueOnce(root, {queue:'outcomes', dispatcher:'must-not-dispatch-after-exhaustion', checkpointPollMs:0, progressHeartbeatMs:0});
+  assert.equal(exhausted.run.status, 'needs_human_input', JSON.stringify(exhausted.run.finalJudgement));
+  assert.equal(exhausted.run.dispatch, null, 'operator replan is not a failed model attempt');
+  assert.equal(exhausted.run.dispatchAttempts.length, 0);
+  assert.equal(exhausted.run.dispatchFailureClassification.category, 'business_replan_required');
+  assert.equal(exhausted.run.acceptanceReviews.accepted, 1, 'accepted business history remains accepted');
+  assert.ok(exhausted.run.finalJudgement.reasons.some(r=>r.includes('operator replanning')));
 });
 
 test("local criterion proof cannot promote a project with original unmet scope to complete", async () => {
@@ -556,4 +564,10 @@ test("preparation output cannot impersonate the result of a silent checker", asy
     JSON.stringify(config),
   );
   assert.equal((await verifyOutcomes(root, id, "flow")).ok, false);
+});
+
+
+test("private preparation cannot hide a source change by rebasing the digest", async()=>{
+ const {root,config}=await fixture();const code=`import{writeFile}from'node:fs/promises';await writeFile('src/app.js','changed during build');`;
+ await writeFile(path.join(root,'prepare.mjs'),code);config.batches[0].steps.unshift({id:'build',prepare:true,script:'prepare.mjs',script_sha256:createHash('sha256').update(code).digest('hex'),argv:['$NODE','prepare.mjs'],cwd:'.',timeout_ms:1000});await writeFile(path.join(root,'configs/loops/outcomes/fixture.json'),JSON.stringify(config));const result=await verifyOutcomes(root,id,'flow');assert.equal(result.ok,false);const receipt=JSON.parse(await readFile(path.join(root,result.receipt)));assert.equal(receipt.input_stable,false);
 });

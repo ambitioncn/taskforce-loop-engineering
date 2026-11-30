@@ -86,7 +86,7 @@ Use `loop-engineering-outcomes verify TASK BATCH` for worker self-check and
 captures resolved argv, executable/runtime, exit code, signal, timeout, source modes
 and content digests, checker digest, and artifact hashes. Printed `EXIT=0`, a zero
 exit without the registered checks/artifacts, modified inputs, or changed policy are
-not accepted. `prepare: true` steps run before the input snapshot; build into private
+not accepted. `prepare: true` steps are included in source stability checks; do not rebase changed inputs after a private build. Build into private
 receipt output when another verifier may be reading a shared dist. Avoid concurrent
 shared-build mutation.
 
@@ -127,6 +127,7 @@ Optionally register `configs/loops/verifications/<task-id>.json`:
   "script": "checks/full-suite.mjs",
   "script_sha256": "REPLACE_WITH_ACTUAL_SHA256_OF_CHECKER",
   "inputs": ["src", "checks", "dist", "package-lock.json"],
+  "source_inputs": ["src", "checks", "package-lock.json"],
   "prepare_argv": ["npm", "run", "build"],
   "argv": ["$NODE", "checks/full-suite.mjs"],
   "criteria": ["suite.full"],
@@ -153,7 +154,7 @@ duplicate concurrent launches; after an interrupted launch inspect `launch.lock`
 actual units before removing the stale lock. Handoffs retain its exact receipt/unit,
 never kill it or restart from zero just to fit a fresh worker turn.
 
-The unit performs optional bounded preparation, snapshots inputs, executes the suite,
+The unit checks source stability across optional bounded preparation, snapshots inputs, executes the suite,
 and captures the actual child exit. Its receipt is reusable only with unchanged
 policy/input/artifact digests and all registered checks true. A ready checkpoint for
 that batch also requires the passed receipt. Historical receipt files remain intact.
@@ -171,3 +172,28 @@ models, paid services or background agents are added by this feature's installat
 To unenroll, wait for a safe worker boundary, preserve configs/receipts and restore the
 operator-reviewed prior policy. Do not disable a pinned policy mid-turn. Keep the
 original full-scope contract, backlog, source/amendments, checkpoints and reviews.
+
+## Exhausted batch registration is an operator replan, not a failed worker
+
+If every enrolled batch has been accepted, or the consecutive-support budget is
+reached, queue execution enters `needs_human_input` with classification
+`business_replan_required`. No child was dispatched, so it must not fabricate a
+failed development attempt, consume a retry, erase accepted reviews, or claim that
+the original project is complete. The reason explicitly asks for operator selection
+from the unchanged original business scope, not a new risk-driven support milestone.
+The existing human-input notification/gate lifecycle remains responsible for delivery.
+
+At a safe boundary, the operator can register the next source-reviewed business flow
+and independent result contract in the same policy, preserving all prior batch IDs,
+receipts, task identity, original scope and real external blockers. Project adapters
+may implement a bounded approved successor catalog; this generic package does not
+invent successor requirements or automatically trust worker-authored checkers.
+
+
+For suites that deliberately regenerate declared build outputs, `source_inputs` is an
+explicit nonempty subset of `inputs` that must remain unchanged during preparation;
+it defaults to all inputs. The checker script is always included. Generated output
+paths may be excluded from this source subset, but remain bound by the suite's full
+post-build input snapshot and artifact digests. A source change during preparation
+fails before any suite is run. Private outcome preparation must not modify declared
+source inputs; put generated output in its receipt directory instead.

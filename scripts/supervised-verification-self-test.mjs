@@ -144,3 +144,11 @@ test("execution uses pinned registered policy rather than a changed request copy
   assert.equal(r.argv[1], "check.mjs");
   assert.equal((await supervisedStatus(root, "fixture")).ok, true);
 });
+
+
+test("source changes during preparation abort before any suite execution",async()=>{
+ const {root,receipt}=await fixture();const request=JSON.parse(await readFile(receipt)),cfg=path.join(root,'configs/loops/verifications/fixture.json');request.config.prepare_argv=['$NODE','-e',"require('fs').writeFileSync('source.js','changed during preparation')"];await writeFile(cfg,JSON.stringify(request.config));request.config_sha256=sha(await readFile(cfg));await writeFile(receipt,JSON.stringify(request));const r=await executeSupervisedVerification(receipt);assert.equal(r.status,'failed');assert.equal(r.preparation_input_stable,false);assert.match(r.error,/source inputs changed/);await assert.rejects(readFile(path.join(path.dirname(receipt),'stdout.log')));
+});
+test("explicit generated outputs do not excuse writes to declared source inputs",async()=>{
+ const {root,receipt}=await fixture();const request=JSON.parse(await readFile(receipt)),cfg=path.join(root,'configs/loops/verifications/fixture.json');await writeFile(path.join(root,'app/dist.js'),'old build');request.config.inputs=['app/source.js','app/check.mjs','app/dist.js'];request.config.source_inputs=['app/source.js','app/check.mjs'];request.config.prepare_argv=['$NODE','-e',"require('fs').writeFileSync('dist.js','fresh build')"];await writeFile(cfg,JSON.stringify(request.config));request.config_sha256=sha(await readFile(cfg));await writeFile(receipt,JSON.stringify(request));const r=await executeSupervisedVerification(receipt);assert.equal(r.status,'passed');assert.equal(r.preparation_input_stable,true);request.config.source_inputs=['not-declared'];await writeFile(cfg,JSON.stringify(request.config));await assert.rejects(loadSupervisedConfig(root,'fixture'),/subset/);
+});
