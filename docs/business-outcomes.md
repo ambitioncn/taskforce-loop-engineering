@@ -197,3 +197,68 @@ paths may be excluded from this source subset, but remain bound by the suite's f
 post-build input snapshot and artifact digests. A source change during preparation
 fails before any suite is run. Private outcome preparation must not modify declared
 source inputs; put generated output in its receipt directory instead.
+
+## Source-impact obligations and stable milestone identity
+
+Optional `verification_scopes` registers **operator-selected** source roots and the
+existing full-suite verification task for each side. It contains no generated command:
+
+```json
+"verification_scopes": {
+  "console": {
+    "inputs": ["packages/console/src"],
+    "verification_task_id": "example-console-full"
+  },
+  "client": {
+    "inputs": ["packages/client/src"],
+    "verification_task_id": "example-client-full"
+  }
+}
+```
+
+Each referenced `configs/loops/verifications/<verification_task_id>.json` must be
+operator-registered and its `inputs` must cover that scope. A fresh receipt for an
+unrelated source tree cannot satisfy it. The ordinary full-suite batch gate remains
+in force; scope receipts are additional obligations, never a replacement.
+
+Core snapshots these source roots before dispatch and binds the runner-owned record
+under `runtime/loops/source-impact/<task>/<batch>.json`. A changed side requires its
+full suite even if the original batch omitted it. Obligations are monotonic for that
+batch: source reversion, a later turn, or a failed worker does not erase them. Workers
+receive `LOOP_SOURCE_IMPACT_JSON`. Missing/running/failed/stale or disabled suites do
+not pass. Referenced suite-policy hashes are captured before dispatch; replacing a
+scope suite during the worker turn cannot turn that turn into a pass. Changes to an enrolled scope mapping require explicit operator migration;
+silently resetting the baseline or deleting enrollment is not supported. The core
+records changes at the normal post-dispatch boundary before independent checking.
+As with the existing receipts, this is cooperative same-user reliability, not a
+security sandbox against a hostile process with filesystem ownership.
+
+A batch may declare `milestone_id`. Distinct registered batches cannot reuse that ID;
+use `source_batch` to reference a shared original section instead. The worker must
+preserve the registered identity in checkpoints. A committed development plan has one
+entry per stable milestone: revisions update that entry and retain checkpoint files
+and explicit revision links, rather than appending aliases as more required business
+units. Enrolled plans with duplicate milestone identities fail closed; operators must
+reconcile those aliases while retaining the complete backlog and historical evidence.
+This change does not rewrite existing plans or retrospectively approve old work.
+
+## Bounded preparation failure handoff (adapter opt-in)
+
+The generic engine already owns finite technical runtime recovery. An adapter that
+prepares a contract should not label exhausted *technical* checker/reviewer attempts
+as `requires human action`. The exported `preparation-round` helper binds attempts to
+`taskId`, trusted runner `runId`, stable `businessId`, `sourceDigest` and a finite cap
+(default two). Claims are file-mutex protected. An exhausted round can be marked
+deferred with its exact critique; the same bound round cannot replay consumed attempts.
+The next engine dispatch gets a new bound round; the adapter must carry the same
+business and concrete critique forward, not select a new risks/meta-test task.
+
+Adapters may emit `PREPARATION_DEFERRED_MARKER` with a **nonzero actual process exit**
+and explicitly enroll that marker in `retry.recoverableRuntimePatterns` with category
+`contract_preparation` and `nonZeroOnly: true`. Keep existing default patterns when
+merging a custom list. The helper does not emit, dispatch, requeue, clear counters,
+increase budgets, or implement an automatic planner. Engine recovery limits still
+apply; exhaustion ends at `runtime_blocked`. A successful exit quoting the marker is
+not a deferral, and actual authorization/provider/human gates take precedence. Never
+convert genuine authority errors or a failed business test into a preparation marker.
+Critique persistence is not verification success or project progress.
