@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { access, appendFile, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -227,12 +227,21 @@ function parseArgs(argv) {
     else if (a === '--outcome') args.outcome = value();
     else if (a === '--evidence') args.evidence = value();
     else if (a === '--recovery-signal') args.recoverySignal = value();
-    else if (a === '--now') args.now = value();
+    else if (a === '--now') {
+      // ISO timestamp or epoch milliseconds; normalized to ISO for every consumer.
+      const raw = value();
+      const ms = /^\d+$/.test(raw.trim()) ? Number(raw) : Date.parse(raw);
+      if (!Number.isFinite(ms) || !Number.isFinite(new Date(ms).getTime())) {
+        throw new Error(`--now must be an ISO timestamp or epoch milliseconds, received ${JSON.stringify(raw)}.`);
+      }
+      args.now = new Date(ms).toISOString();
+    }
     else if (a === '--reminder-interval-ms') args.reminderIntervalMs = positive();
     else if (a === '--escalation-interval-ms') args.escalationIntervalMs = positive();
     else if (a === '--wait-timeout-ms') args.waitTimeoutMs = positive();
     else if (a === '--max-reminders') args.maxReminders = nonNegative();
     else if (a === '--decision') args.decision = value();
+    else if (a === '--revision') args.revision = nonNegative();
     else if (a === '--comment') args.comment = value();
     else if (a === '--reviewer') args.reviewer = value();
     else if (a === '--limit') args.limit = positive();
@@ -243,6 +252,8 @@ function parseArgs(argv) {
     else if (a === '--notify-command') args.notifyCommand = value();
     else if (a === '--gate-id') args.gateId = value();
     else if (a === '--input') args.input = value();
+    else if (a === '--input-file') args.inputFile = value();
+    else if (a === '--input-stdin') args.inputStdin = true;
     else if (a === '--secret-input') args.secretInput = true;
     else if (a === '--non-secret-input') args.nonSecretInput = true;
     else if (a === '--source-channel') args.sourceChannel = value();
@@ -284,6 +295,12 @@ function parseArgs(argv) {
     else if (a === '--json') args.json = true;
     else if (a === '--force') args.force = true;
     else if (a === '--help' || a === '-h') args.help = true;
+    // A mistyped flag used to become an unread positional, so the command ran
+    // with its default (e.g. `--max-task 1` drained every task).
+    else if (a.startsWith('--')) {
+      const hint = a.includes('=') ? ` Pass the value as a separate argument: ${a.slice(0, a.indexOf('='))} <value>.` : '';
+      throw new Error(`Unknown flag: ${a}.${hint} Run loop-engineering --help for usage.`);
+    }
     else args._.push(a);
   }
   return args;
@@ -1643,7 +1660,7 @@ Usage:
   loop-engineering init --id goal-id --goal "Terminal goal" [--root <workspace>] [--json]
   loop-engineering run --id goal-id [--root <workspace>] [--json]
   loop-engineering status --id goal-id [--root <workspace>] [--json]
-  loop-engineering review --id goal-id --decision accept|revise|wait [--reason text] [--root <workspace>] [--json]
+  loop-engineering review --id goal-id --decision accept|revise|wait [--reason text] [--revision N] [--root <workspace>] [--json]
   loop-engineering doctor [--id goal-id] [--root <workspace>] [--json]
 
 Advanced compatibility commands:
@@ -1708,6 +1725,9 @@ Advanced compatibility commands:
   loop-engineering queue-revision-drift-allow-template --type finding_type[,finding_type] --output drift-allow.json [--owner name] [--reason "..."] [--expires-at iso | --ttl 24h] [--root <workspace>] [--json] [--force]
   loop-engineering queue-revision-next --queue name --task-id id [--title "Title"] [--task "Body"] [--strategy "Changed strategy" | --strategy-file file.md] [--force] [--root <workspace>] [--json]
   loop-engineering queue-lineage --queue name --task-id id [--root <workspace>] [--json]
+  loop-engineering queue-human-input-notify --queue name (--notify-command "command" | --dry-run) [--root <workspace>] [--json]
+  loop-engineering queue-human-input-resolve --queue name --gate-id task:checkpoint (--input "response" | --input-file file | --input-stdin) [--secret-input | --non-secret-input] [--source-message-id id] [--root <workspace>] [--json]
+    (for secrets prefer --input-stdin or --input-file with mode 600: --input is visible in ps and shell history)
   loop-engineering queue-lineage-bundle --queue name --task-id id [--output review.md] [--force] [--root <workspace>] [--json]
   loop-engineering queue-human-decision --queue name --task-id id --decision approve|request_changes|reject [--comment "..."] [--enqueue-revision] [--strategy "Changed strategy" | --strategy-file file.md] [--force] [--root <workspace>] [--json]
   loop-engineering workflow-metrics --queue name [--limit 100] [--root <workspace>] [--json]
@@ -1730,9 +1750,11 @@ Advanced compatibility commands:
   loop-engineering code-worktree-cleanup --queue name --confirm-cleanup [--limit 50] [--include-orphans] [--root <workspace>] [--json]
 
 Exit codes:
-  0 success/report-only
-  2 breaker escalation or paused loop
-  1 invalid spec, command error outside a check, or runtime failure`;
+  0 success/report-only (run --config: a failed check below the breaker threshold is recorded in the run artifact and exits 0)
+  2 breaker escalation or paused loop; todo-*/action-* operation refused (claimed/settled/released false, expired handoff)
+  1 invalid spec, unknown flag, command error outside a check, or runtime failure
+
+--now accepts an ISO timestamp or epoch milliseconds.`;
 
 async function runCommand(args) {
   if (args.id && !args.config) {
@@ -1968,7 +1990,7 @@ async function reviewCommand(args) {
   const result = await reviewGoal(args.root, args.id, {
     decision: args.decision,
     reason: args.reason ?? args.comment ?? '',
-    revision: args.revision ?? 0
+    revision: args.revision
   });
   console.log(JSON.stringify(result, null, 2));
   return 0;
@@ -2159,9 +2181,31 @@ async function queueHumanInputNotifyCommand(args) {
   return result.failed > 0 ? 1 : 0;
 }
 
+// --input puts the response in argv (visible in ps and shell history); a
+// secret can come from stdin or from a file only its owner can read instead.
+async function humanInputFromArgs(args) {
+  const sources = [args.input !== undefined, args.inputFile !== undefined, args.inputStdin === true].filter(Boolean).length;
+  if (sources > 1) throw new Error('Use only one of --input, --input-file and --input-stdin.');
+  if (args.inputFile !== undefined) {
+    const file = path.resolve(args.inputFile);
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error(`--input-file is not a regular file: ${args.inputFile}`);
+    if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
+      throw new Error(`--input-file ${args.inputFile} is accessible by group or others (mode ${(info.mode & 0o777).toString(8)}); run chmod 600 on it first.`);
+    }
+    return readFile(file, 'utf8');
+  }
+  if (args.inputStdin) {
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    return Buffer.concat(chunks).toString('utf8');
+  }
+  return args.input;
+}
+
 async function queueHumanInputResolveCommand(args) {
   if (!args.queue) throw new Error('queue-human-input-resolve requires --queue.');
-  const result = await resolveHumanInput(args.root, args);
+  const result = await resolveHumanInput(args.root, { ...args, input: await humanInputFromArgs(args) });
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else console.log(`${result.gate.gate_id}: ${result.outcome}${result.outcome === 'gate_not_waiting' ? ` (gate is ${result.gate_status})` : ''}`);
   return result.outcome === 'gate_not_waiting' ? 1 : 0;
@@ -2195,12 +2239,19 @@ async function queueWaitResumeCommand(args) {
   return 0;
 }
 
-async function queueSchedulerTickCommand(args) {
+// --config wins; otherwise use configs/loops/queues/<queue>.json when it
+// exists so the queue's own policy (revisionPolicy, retry, scheduler) applies.
+async function queueConfigPathFromArgs(args) {
+  if (args.config) return args.config;
   const inferredConfig = args.queue ? `configs/loops/queues/${args.queue}.json` : undefined;
   const inferredConfigExists = inferredConfig
     ? await fileExists(path.resolve(args.root, safeRelativePath(inferredConfig, 'queue config')))
     : false;
-  const configPath = args.config ?? (inferredConfigExists ? inferredConfig : undefined);
+  return inferredConfigExists ? inferredConfig : undefined;
+}
+
+async function queueSchedulerTickCommand(args) {
+  const configPath = await queueConfigPathFromArgs(args);
   const config = await loadQueueConfig(args.root, configPath);
   const options = mergeQueueOptions(config, {
     ...args,
@@ -2279,7 +2330,7 @@ async function revisionStrategyFromArgs(args) {
 
 async function queueRevisionNextCommand(args) {
   if (!args.taskId) throw new Error('queue-revision-next requires --task-id.');
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPathFromArgs(args));
   const options = mergeQueueOptions(config, args);
   const strategy = await revisionStrategyFromArgs(args);
   const result = await queueRevisionNext(args.root, options.queue, args.taskId, {
@@ -2314,7 +2365,7 @@ async function queueRevisionPlanCommand(args) {
   if (args.output !== undefined && args.outputDir !== undefined) {
     throw new Error('Use either --output or --output-dir, not both.');
   }
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPathFromArgs(args));
   const options = mergeQueueOptions(config, args);
   const strategy = await revisionStrategyFromArgs(args);
   const result = await queueRevisionPlan(args.root, options.queue, args.taskId, {
@@ -2866,6 +2917,12 @@ function shellSingleQuote(value) {
   return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
 }
 
+// The generated workflow runs in the consumer's repository, where this
+// package's source tree is not checked out: pin the published package that
+// generated it (same pinned-version policy as the skill docs).
+const PACKAGE_MANIFEST = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const REVISION_CI_CLI = `npx --yes -p ${PACKAGE_MANIFEST.name}@${PACKAGE_MANIFEST.version} loop-engineering`;
+
 function buildRevisionCiWorkflowTemplate(options = {}) {
   const queue = String(options.queue ?? '').trim();
   if (!queue) throw new Error('queue-revision-ci-workflow-template requires --queue or --config.');
@@ -2875,7 +2932,7 @@ function buildRevisionCiWorkflowTemplate(options = {}) {
   const baseline = options.baselineOutput
     ? safeRelativePath(options.baselineOutput, 'revision CI workflow baseline output')
     : path.join('runtime', 'loops', queue, 'ci-baseline', 'previous-audit.json');
-  const cli = 'node packages/loop-engineering/bin/loop-engineering.mjs';
+  const cli = REVISION_CI_CLI;
   const q = shellSingleQuote(queue);
   const artifacts = shellSingleQuote(artifactDir);
   const baselineFile = shellSingleQuote(baseline);
@@ -5819,7 +5876,19 @@ async function todoControlPlaneCommand(command, args) {
   else if (command === 'team-workbench') result = await teamWorkbench(args.root, args);
   else throw new Error(`Unknown command: ${command}`);
   console.log(JSON.stringify(result, null, 2));
-  return result === null ? 1 : 0;
+  return controlPlaneExitCode(result);
+}
+
+// null: nothing found (1). A refused mutation (claim not granted, settle or
+// release not applied, handoff decision on an expired packet) exits 2 so
+// scripts do not mistake it for success; idempotent duplicates stay 0.
+function controlPlaneExitCode(result) {
+  if (result === null) return 1;
+  if (!result || typeof result !== 'object') return 0;
+  if (result.claimed === false) return 2;
+  if ((result.settled === false || result.released === false) && result.duplicate !== true) return 2;
+  if (result.outcome === 'expired' && result.handoff) return 2;
+  return 0;
 }
 
 async function actionReservationCommand(command, args) {
@@ -5839,7 +5908,7 @@ async function actionReservationCommand(command, args) {
   else if (command === 'action-reconcile') result = await reconcileAction(args.root, { idempotencyKey: args.idempotencyKey, outcome: args.outcome, evidence: args.evidence });
   else throw new Error(`Unknown command: ${command}`);
   console.log(JSON.stringify(result, null, 2));
-  return result === null ? 1 : 0;
+  return controlPlaneExitCode(result);
 }
 
 main()

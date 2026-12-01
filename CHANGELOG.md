@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- CLI behaviour:
+  - Unknown flags (including `--flag=value`) are rejected with exit 1 instead of being ignored; a typo such as `run-queue-drain --max-task 1` used to drain every task. Upgrade note: scripts that passed misspelled or unsupported flags now fail.
+  - `queue-revision-plan` and `queue-revision-next` apply `configs/loops/queues/<queue>.json` when `--config` is omitted, so the queue's `revisionPolicy` (e.g. `maxRevisionRounds`) is no longer replaced by defaults.
+  - `review` accepts `--revision N`; without it, a decision that differs from the previous one gets a new revision and receipt instead of silently replaying an older one, and an exact repeat stays idempotent.
+  - `todo-*` and `action-*` commands exit 2 when the operation is refused (claim not granted, settle or release not applied, expired handoff); idempotent duplicates and queries still exit 0. Upgrade note: scripts that treated exit 0 from `todo-claim`, `action-claim`, `action-settle` or `action-release` as success must handle exit 2.
+  - `--now` accepts ISO timestamps or epoch milliseconds for every command; `todo-recover` and `team-workbench` no longer crash on ISO values or treat every lease as expired.
+  - The generated revision CI workflow runs `npx --yes -p taskforce-loop-engineering@<version> loop-engineering` instead of a nonexistent `packages/loop-engineering/...` path. Upgrade note: regenerate existing workflows with `queue-revision-ci-workflow-template --force`.
+  - `queue-human-input-resolve` accepts `--input-stdin` and `--input-file` (owner-only files) so secrets stay out of `ps` and shell history.
 - Library module safety:
   - Redaction masks more credential key names (`pwd`, `auth`, `*_pat`, `token_value`, `refreshTokens`, `openAIKey`) and scans string values for secret shapes: URL userinfo, token/secret/password query parameters, Authorization/Bearer headers, well-known token formats (`ghp_`, `github_pat_`, `glpat-`, `xox?-`, `sk-`, `sk_live_`, `npm_`, `AIza`, `AKIA`) and PEM private keys. Prose, git SHAs and checksums are left alone. Upgrade note: ledgers, evidence and telemetry may now show `[REDACTED]` inside strings that used to appear in clear.
   - Runtime adapter SDK: continuation tokens reach the transport and come back from `heartbeat` intact; telemetry still masks them. Before, continuation could never work against a real transport.

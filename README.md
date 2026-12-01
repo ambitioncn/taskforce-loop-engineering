@@ -613,7 +613,10 @@ OTP, password, token, credential, and verification-code gates are inferred as
 one-time secrets and destroyed after consumption. Review decisions, approvals,
 assignments, and attestations remain available in the gate event as durable
 non-sensitive evidence. Use `--secret-input` or `--non-secret-input` to override
-the inference when gate wording is ambiguous.
+the inference when gate wording is ambiguous. `--input` is visible in `ps` and
+shell history; pass a secret with `--input-stdin` (read from standard input) or
+`--input-file <file>` (refused unless only its owner can read it, e.g. mode 600)
+instead.
 
 Goal-directed controllers can use the exported `normalizeGoalDecision`,
 `goalLoopTransition`, and `goalStrategyFingerprint` helpers. They distinguish

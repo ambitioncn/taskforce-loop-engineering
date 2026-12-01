@@ -26,7 +26,7 @@ todo-renew --todo-id ID --agent-id AGENT --fencing-token N [--lease-ms N]
 todo-release --todo-id ID --agent-id AGENT --fencing-token N [--completed] [--evidence TEXT]
 todo-handoff --todo-id ID --agent-id AGENT --target-agent-id AGENT --fencing-token N [--handoff-id ID]
 todo-accept|todo-reject --handoff-id ID --agent-id AGENT
-todo-recover [--now EPOCH_MS]
+todo-recover [--now EPOCH_MS|ISO]
 todo-import-legacy
 todo-match [--todo-id ID]
 agent-wake --payload-json JSON
@@ -36,4 +36,4 @@ todo-conflict-resolve --payload-json JSON
 team-workbench
 ```
 
-`--todo-json` and `--agent-json` accept either an inline JSON object or a file path. All commands accept `--root` and emit JSON.
+`--todo-json` and `--agent-json` accept either an inline JSON object or a file path. All commands accept `--root` and emit JSON. A refused operation (`todo-claim` with `claimed: false`, a `todo-accept`/`todo-reject` on an expired handoff) exits 2; a missing todo or match exits 1. `team-workbench` also accepts `--now EPOCH_MS|ISO`.
