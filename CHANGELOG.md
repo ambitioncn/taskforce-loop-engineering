@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add opt-in stable business outcomes with finite operator-registered batches, runner-executed verification receipts, exact input/validator/artifact digests, and independent post-dispatch acceptance bound to checkpoint bytes and run identity. Full terminal/backlog requirements and human gates remain authoritative; milestone renames and test counts do not advance registered business selection.
+- Add optional runner-owned finite long verification under a separate systemd user unit. Startup/running is never success; completed receipts can survive worker handoffs and are invalidated by input, policy or artifact changes. No services are installed or started merely by upgrading or importing the package. See [business outcomes](docs/business-outcomes.md).
+- Hermes workers receive the business outcome contract only from a regenerated dispatcher. After upgrading, `loop-engineering-hermes-doctor` reports the dispatcher as out of date; rerun the installer with `--confirm-install --force` and the same `--queue` and `--language` before enrolling a Hermes task in `enforce` mode, or its checkpoints will lack `delivery` and fail post-dispatch verification. OpenClaw picks up the contract with the package upgrade.
+- Business outcome enforcement does not support worktree queues: verification reads the main workspace. An enrolled task on a worktree queue stops with `needs_human_input` (`business_outcome_unsupported`) before dispatch.
+- Terminal notifications are deduplicated per terminal event (run), so a task that recovers and stops again with the same status is notified again.
+
 ## 0.16.9 - 2026-11-29
 
 Checkpoint clock preflight and release install check. Publication does not upgrade installed CLIs or generated integrations. OpenClaw picks up the new worker instruction with the package upgrade (re-run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` as usual). Hermes needs its generated dispatcher regenerated: run `loop-engineering-hermes-doctor`, which reports it as out of date, then rerun the installer with `--confirm-install --force` and the same `--queue` and `--language`; this also rewrites the queue config, scheduler units and managed `AGENTS.md` block, so back up local changes first.
