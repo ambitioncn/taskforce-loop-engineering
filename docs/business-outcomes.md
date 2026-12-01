@@ -262,3 +262,26 @@ apply; exhaustion ends at `runtime_blocked`. A successful exit quoting the marke
 not a deferral, and actual authorization/provider/human gates take precedence. Never
 convert genuine authority errors or a failed business test into a preparation marker.
 Critique persistence is not verification success or project progress.
+
+## Repeated terminal events on a durable task
+
+A durable task can recover and later stop in the same terminal state. Terminal
+notification deduplication is scoped to the task, terminal status and stable run
+identity, not to the task's entire lifetime. Without a run identity, a recorded
+terminal timestamp is used; old tasks without either remain legacy singletons.
+Repeated polling of the same terminal event does not send another notice. A new
+run that stops in the same state gets its own receipt. A failed send or a dry run
+must not be recorded as successful delivery.
+
+Existing task/status-only notification receipts are preserved. A successful old
+receipt is respected when it demonstrably covers the current terminal event;
+an older receipt cannot suppress a later stop. Runtime-blocked notices describe
+the current runtime judgement rather than presenting an older accepted business
+checkpoint as the result of the failure. This changes notification bookkeeping,
+not task acceptance, human gates, recovery caps, budgets or scheduler policy.
+
+Regression coverage: `node scripts/terminal-notification-events-self-test.mjs`
+(included in `npm test`) exercises repeated stops, same-event deduplication,
+legacy compatibility, failed-send retries, dry runs, source routing and failure
+message context. This is local receipt/delivery-command coverage, not a claim of
+exactly-once transport across process crashes or proof that a human read a notice.
