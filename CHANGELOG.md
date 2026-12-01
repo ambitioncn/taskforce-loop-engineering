@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hermes wrapper: `route` retries `run-queue` only while the queue lock refuses it (`status: locked`, `processed: false`), like the OpenClaw wrapper. Exit code 2 also means a preflight or gate failure, and retrying that for five minutes moved queued task after task to `blocked_preflight`. Existing Hermes installs get the fix only after rerunning `loop-engineering-hermes-install --confirm-install --force` with the same `--queue` and `--language`; `loop-engineering-hermes-doctor` reports the wrapper as out of date until then.
+- CLI numeric flags are range-checked like queue config files: `--timeout-ms`, `--lease-ms`, `--stale-active-ms`, `--max-attempts`, `--max-tasks`, the reminder/escalation/wait intervals, `--limit` and `--max-age-seconds` must be at least 1; `--retry-delay-ms`, `--max-reminders` and `--fencing-token` at least 0; `--port` 0-65535. A zero or negative value previously failed tasks without running them, expired the queue lock immediately, or killed the worker at once.
 - Business outcome gate: a `ready_for_acceptance` checkpoint must have a nonnegative integer `sequence`. Values such as `null`, `"0"`, `[]`, `false` or negatives compared as "at or below the baseline" and skipped the gate and post-dispatch verification.
 - Production evidence seal: when an HMAC key is available (`key` option or `LOOP_EVIDENCE_HMAC_KEY`), `verifyEvidence` requires an `hmac-sha256` seal, so a tampered report can no longer be relabelled as plain `sha256`. Unknown algorithms and malformed digests are reported invalid instead of being accepted or throwing. Evidence is always evaluated when sealed; scenario or compatibility lists of another shape cannot be sealed as passed.
 - Final judgement and human gates:

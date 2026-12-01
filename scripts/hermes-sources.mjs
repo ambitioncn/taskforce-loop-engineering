@@ -39,9 +39,11 @@ export function wrapperSource({ queue, loopBin, language }) {
   return `#!/usr/bin/env node
 import { spawn } from 'node:child_process';
 const [command, ...rest] = process.argv.slice(2);
-function run(args) { return new Promise((resolve) => { const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: 'inherit' }); child.on('close', (code, signal) => resolve(code ?? (signal ? 128 : 1))); }); }
+function run(args, inspectLock = false) { return new Promise((resolve) => { const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: inspectLock ? ['ignore', 'pipe', 'inherit'] : 'inherit' }); let stdout = ''; let overflow = false; if (inspectLock) child.stdout.on('data', (chunk) => { process.stdout.write(chunk); if (!overflow && stdout.length + chunk.length <= 1024 * 1024) stdout += chunk; else { stdout = ''; overflow = true; } }); child.on('error', (error) => { console.error(error.message); resolve(inspectLock ? { code: 1, locked: false } : 1); }); child.on('close', (code, signal) => { code = code ?? (signal ? 128 : 1); let result; if (inspectLock && !overflow) { try { result = JSON.parse(stdout); } catch {} } resolve(inspectLock ? { code, locked: code === 2 && result?.status === 'locked' && result?.processed === false } : code); }); }); }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function runWhenUnlocked(args, waitMs = 300000) { const deadline = Date.now() + waitMs; while (true) { const code = await run(args); if (code !== 2 || Date.now() >= deadline) return code; await wait(250); } }
+// Exit 2 also means a preflight or gate failure. Retry only a run that the
+// queue lock refused; retrying a preflight failure would block task after task.
+async function runWhenUnlocked(args, waitMs = 300000) { const deadline = Date.now() + waitMs; while (true) { const result = await run([...args, '--json'], true); if (!result.locked || Date.now() >= deadline) return result.code; await wait(250); } }
 if (command === 'route') {
   const messageIndex = rest.indexOf('--message'); const message = messageIndex >= 0 ? String(rest[messageIndex + 1] || '') : '';
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);

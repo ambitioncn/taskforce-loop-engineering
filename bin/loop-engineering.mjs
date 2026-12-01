@@ -121,10 +121,18 @@ function parseArgs(argv) {
       if (next === undefined || /^--[a-z][a-z0-9-]*$/.test(next)) throw new Error(`${a} requires a value.`);
       return next;
     };
-    const integer = (raw = value()) => {
+    const integer = (raw = value(), { min = -Infinity, max = Infinity } = {}) => {
       if (!/^-?\d+$/.test(String(raw).trim())) throw new Error(`${a} must be an integer, received ${JSON.stringify(raw)}.`);
-      return Number(raw);
+      const number = Number(raw);
+      if (!Number.isSafeInteger(number) || number < min || number > max) {
+        throw new Error(`${a} must be ${max === Infinity ? `at least ${min}` : `between ${min} and ${max}`}, received ${JSON.stringify(raw)}.`);
+      }
+      return number;
     };
+    // Same lower bounds that queue config files already enforce: a zero or
+    // negative timeout, lease or attempt count disables the safeguard.
+    const positive = () => integer(value(), { min: 1 });
+    const nonNegative = () => integer(value(), { min: 0 });
     if (a === '--root') args.root = path.resolve(value());
     else if (a === '--config') args.config = value();
     else if (a === '--queue') args.queue = value();
@@ -141,18 +149,18 @@ function parseArgs(argv) {
     else if (a === '--file') args.file = value();
     else if (a === '--dispatcher') args.dispatcher = value();
     else if (a === '--preflight-config') args.preflightConfig = value();
-    else if (a === '--timeout-ms') args.timeoutMs = integer();
-    else if (a === '--lease-ms') args.leaseMs = integer();
-    else if (a === '--stale-active-ms') args.staleActiveMs = integer();
+    else if (a === '--timeout-ms') args.timeoutMs = positive();
+    else if (a === '--lease-ms') args.leaseMs = positive();
+    else if (a === '--stale-active-ms') args.staleActiveMs = positive();
     else if (a === '--initial-interval') args.initialIntervalMs = value();
     else if (a === '--min-interval') args.minIntervalMs = value();
     else if (a === '--max-interval') args.maxIntervalMs = value();
     else if (a === '--jitter') args.jitterMs = value();
     else if (a === '--progress-report-interval') args.progressReportIntervalMs = value();
     else if (a === '--progress-report-idle-interval') args.progressReportIdleIntervalMs = value();
-    else if (a === '--max-attempts') args.maxAttempts = integer();
-    else if (a === '--max-tasks') args.maxTasks = integer();
-    else if (a === '--retry-delay-ms') args.retryDelayMs = integer();
+    else if (a === '--max-attempts') args.maxAttempts = positive();
+    else if (a === '--max-tasks') args.maxTasks = positive();
+    else if (a === '--retry-delay-ms') args.retryDelayMs = nonNegative();
     else if (a === '--retry-exit-codes') args.retryExitCodes = value().split(',').filter(Boolean).map((v) => integer(v));
     else if (a === '--check') {
       if (!args.checks) args.checks = [];
@@ -214,24 +222,24 @@ function parseArgs(argv) {
     else if (a === '--kind') args.kind = value();
     else if (a === '--authorization-scope') args.authorizationScope = value();
     else if (a === '--request-json') args.requestJson = value();
-    else if (a === '--fencing-token') args.fencingToken = integer();
+    else if (a === '--fencing-token') args.fencingToken = nonNegative();
     else if (a === '--completed') args.completed = true;
     else if (a === '--outcome') args.outcome = value();
     else if (a === '--evidence') args.evidence = value();
     else if (a === '--recovery-signal') args.recoverySignal = value();
     else if (a === '--now') args.now = value();
-    else if (a === '--reminder-interval-ms') args.reminderIntervalMs = integer();
-    else if (a === '--escalation-interval-ms') args.escalationIntervalMs = integer();
-    else if (a === '--wait-timeout-ms') args.waitTimeoutMs = integer();
-    else if (a === '--max-reminders') args.maxReminders = integer();
+    else if (a === '--reminder-interval-ms') args.reminderIntervalMs = positive();
+    else if (a === '--escalation-interval-ms') args.escalationIntervalMs = positive();
+    else if (a === '--wait-timeout-ms') args.waitTimeoutMs = positive();
+    else if (a === '--max-reminders') args.maxReminders = nonNegative();
     else if (a === '--decision') args.decision = value();
     else if (a === '--comment') args.comment = value();
     else if (a === '--reviewer') args.reviewer = value();
-    else if (a === '--limit') args.limit = integer();
+    else if (a === '--limit') args.limit = positive();
     else if (a === '--host') args.host = value();
-    else if (a === '--port') args.port = integer();
+    else if (a === '--port') args.port = integer(value(), { min: 0, max: 65535 }); // 0: any free port
     else if (a === '--query') args.query = value();
-    else if (a === '--max-age-seconds') args.maxAgeSeconds = integer();
+    else if (a === '--max-age-seconds') args.maxAgeSeconds = positive();
     else if (a === '--notify-command') args.notifyCommand = value();
     else if (a === '--gate-id') args.gateId = value();
     else if (a === '--input') args.input = value();
