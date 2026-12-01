@@ -2135,9 +2135,9 @@ async function queueTerminalNotifyCommand(args) {
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`${result.queue}: inspected=${result.inspected} sent=${result.sent} failed=${result.failed}`);
+    console.log(`${result.queue}: inspected=${result.inspected} sent=${result.sent} failed=${result.failed}${result.busy ? ' (another notification pass is running)' : ''}`);
     for (const item of result.results) {
-      console.log(`  ${item.taskId} ${item.status}: ${item.outcome}`);
+      console.log(`  ${item.taskId ?? item.file} ${item.status ?? ''}: ${item.outcome}${item.error ? ` (${item.error})` : ''}`);
     }
   }
   return result.failed > 0 ? 1 : 0;
