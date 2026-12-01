@@ -43,8 +43,23 @@ function systemdWorkingDirectory(value) {
   return text.replace(/%/g, '%%');
 }
 
-function systemdEscapePath(value) {
-  return [...Buffer.from(String(value))].map((byte) => /[A-Za-z0-9/_.:-]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, '0')}`).join('');
+// ExecStart= words are C-unescaped, then % specifiers are expanded in each
+// word, and at run time $VAR/${VAR} are expanded in the arguments (not in the
+// executable path). So escape every byte of the UTF-8 encoding outside a safe
+// set as \xNN (a code point above 0xff is not a single \x escape), except that
+// '%' is written '%%' (a decoded \x25 would still start a specifier) and '$'
+// in an argument is written '$$' (a decoded \x24 would still be expanded).
+// Pass { executable: true } for the program path, where '$' is literal.
+function systemdEscapePath(value, { executable = false } = {}) {
+  return [...Buffer.from(String(value))]
+    .map((byte) => {
+      const char = String.fromCharCode(byte);
+      if (/[A-Za-z0-9/_.:-]/.test(char)) return char;
+      if (char === '%') return '%%';
+      if (char === '$' && !executable) return '$$';
+      return `\\x${byte.toString(16).padStart(2, '0')}`;
+    })
+    .join('');
 }
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -79,7 +94,7 @@ function formatConfirmationSummary(summary, language) {
   ].join('\n');
 }
 
-function schedulerServiceSource({ root, queue }) { return `[Unit]\nDescription=Taskforce Loop Engineering Hermes scheduler for ${queue}\nAfter=default.target\n\n[Service]\nType=oneshot\nWorkingDirectory=${systemdWorkingDirectory(root)}\nExecStart=${systemdEscapePath(process.execPath)} ${systemdEscapePath(path.join(root, 'scripts', 'loops', 'hermes-loop.mjs'))} scheduler-tick --json\n`; }
+function schedulerServiceSource({ root, queue }) { return `[Unit]\nDescription=Taskforce Loop Engineering Hermes scheduler for ${queue}\nAfter=default.target\n\n[Service]\nType=oneshot\nWorkingDirectory=${systemdWorkingDirectory(root)}\nExecStart=${systemdEscapePath(process.execPath, { executable: true })} ${systemdEscapePath(path.join(root, 'scripts', 'loops', 'hermes-loop.mjs'))} scheduler-tick --json\n`; }
 function schedulerTimerSource({ queue }) { return `[Unit]\nDescription=Wake Taskforce Loop Engineering Hermes scheduler for ${queue}\n\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=1min\nAccuracySec=10s\nPersistent=true\nUnit=hermes-loop-${queue}-scheduler.service\n\n[Install]\nWantedBy=timers.target\n`; }
 function instructionsBlock({ queue, language }) {
   if (language === 'zh') return `\n<!-- loop-engineering:hermes:start -->\n## Loop Engineering 会话路由（Hermes）\n\n- 仅路由明确的 Loop Engineering 请求。已管理的任务不能再次路由。\n- 运行 \`node scripts/loops/hermes-loop.mjs route --message "<完整用户消息>"\` 并传入来源 channel 和 target，使通知返回原始 Hermes 会话。\n- \`走 loop\` 立即执行；只有 \`只入队\` 或 \`只排队\` 才不立即执行。高风险动作仍需单独门禁。\n- 队列：\`${queue}\`。\n<!-- loop-engineering:hermes:end -->\n`;
