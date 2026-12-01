@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Scheduling and failure classification:
+  - A continuing project task or a runtime-interrupted task no longer runs ahead of tasks already queued: a requeued continuation records `queueOrderAt` and the runner picks the inbox task with the oldest `queueOrderAt` (or `enqueuedAt`). Task ids and files are unchanged.
+  - A worker that timed out is classified as a recoverable `timeout` even if its log mentions a human-action word such as "Unauthorized", "offline" or "Permission denied".
+  - Structured runtime trailers are recognised whatever their JSON spacing, so a compact `"kind":"incomplete_turn"` with exit 0 is no longer accepted as a successful turn.
+  - `runtime_blocked` and `orphan_recovery_exhausted` count as scheduler failures, with failure backoff and an immediate failure report.
+  - `staleActiveMs` no longer has any effect (in practice it already had none: orphan recovery handles every task left in `active/`, bounded by `retry.orphanRecoveryMaxAttempts`). Existing configs that set it keep working.
 - Hermes wrapper: `route` retries `run-queue` only while the queue lock refuses it (`status: locked`, `processed: false`), like the OpenClaw wrapper. Exit code 2 also means a preflight or gate failure, and retrying that for five minutes moved queued task after task to `blocked_preflight`. Existing Hermes installs get the fix only after rerunning `loop-engineering-hermes-install --confirm-install --force` with the same `--queue` and `--language`; `loop-engineering-hermes-doctor` reports the wrapper as out of date until then.
 - CLI numeric flags are range-checked like queue config files: `--timeout-ms`, `--lease-ms`, `--stale-active-ms`, `--max-attempts`, `--max-tasks`, the reminder/escalation/wait intervals, `--limit` and `--max-age-seconds` must be at least 1; `--retry-delay-ms`, `--max-reminders` and `--fencing-token` at least 0; `--port` 0-65535. A zero or negative value previously failed tasks without running them, expired the queue lock immediately, or killed the worker at once.
 - Business outcome gate: a `ready_for_acceptance` checkpoint must have a nonnegative integer `sequence`. Values such as `null`, `"0"`, `[]`, `false` or negatives compared as "at or below the baseline" and skipped the gate and post-dispatch verification.

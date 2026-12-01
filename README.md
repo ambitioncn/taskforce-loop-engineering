@@ -1085,8 +1085,11 @@ loop with this amendment: ...` uses the amendment path instead: it keeps the sam
 writes `amendments/NNNN.json`, increments `amendment_version` in the task
 contract, acceptance plan, and dev plan, and requires the worker to reread the
 latest amendment before each checkpoint and final completion. Both commands use a lease lock so overlapping ticks do not process the same
-task. `staleActiveMs` moves abandoned active tasks to `failed/` before the next
-task is processed. `retry.maxAttempts` retries dispatcher failures whose exit
+task. A task left in `active/` by a runner that died is requeued when the next
+runner takes the lock, up to `retry.orphanRecoveryMaxAttempts` (default 3)
+times, then moved to `failed/` as `orphan_recovery_exhausted`. `staleActiveMs`
+is still accepted but no longer has an effect: orphan recovery already handles
+every abandoned active task. `retry.maxAttempts` retries dispatcher failures whose exit
 code is listed in `retry.retryExitCodes`.
 
 Pass `--progress-notify-command` from a conversation wrapper to keep the source
