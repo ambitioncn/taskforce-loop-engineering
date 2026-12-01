@@ -175,9 +175,9 @@ workspace, so an enrolled task on a worktree queue stops with `needs_human_input
 (`business_outcome_unsupported`) before dispatch. Source-impact changes are recorded
 after every dispatched run, including failed, interrupted and timed-out ones and runs
 where the runner itself fails after dispatch, so a later revert does not drop the
-full-suite obligation. The snapshot is taken once per run, after its last retry
-attempt: an edit made by one attempt and reverted by a retry inside the same run is
-not observed. An accepted checkpoint's proof is
+full-suite obligation. Scopes are also observed after each dispatch attempt and saved
+before any retry starts, so an edit made by one attempt and reverted by a retry inside
+the same run still counts, even if the runner stops before the run finishes. An accepted checkpoint's proof is
 bound to its batch registration and checkpoint bytes; adding shared `inputs` or
 `source_refs` while replanning does not revoke batches that were already accepted,
 but editing a batch's own registration does.

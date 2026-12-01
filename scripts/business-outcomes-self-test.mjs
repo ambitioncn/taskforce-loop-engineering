@@ -630,8 +630,8 @@ test("a failed turn's edit to a registered scope is recorded as an obligation", 
   assert.notEqual(result.run.status, "completed");
   const impact = JSON.parse(await readFile(path.join(root, "runtime/loops/source-impact", task.id, "flow.json"), "utf8"));
   assert.deepEqual(impact.required, ["ui"], "the edit survives even though the turn failed");
-  assert.equal(impact.observations.length, 1);
-  assert.deepEqual(impact.observations[0].changed, ["ui"]);
+  assert.ok(impact.observations.length >= 1);
+  assert.ok(impact.observations.every((o) => o.changed.includes("ui")), JSON.stringify(impact.observations));
   // Reverting later does not drop the obligation.
   await writeFile(path.join(root, "src/app.js"), "version1");
   const { beginSourceImpact } = await import("../lib/source-impact.mjs");
@@ -667,4 +667,24 @@ test("receipts written with the previous config digest stay valid; a forged dige
   assert.equal(await receiptValid(root, config, config.batches[0], { ...receipt, config_digest: sha({ forged: true }) }, { fresh: false }), false);
   const edited = { ...config.batches[0], criteria: [...config.batches[0].criteria, "new.criterion"] };
   assert.equal(await receiptValid(root, config, edited, legacy, { fresh: false }), false, "editing the batch still invalidates it");
+});
+
+test("an edit made by one dispatch attempt and reverted by a retry in the same run stays an obligation", async () => {
+  const { root, task } = await enrolled("retry-revert", (c) => { c.verification_scopes = { ui: { inputs: ["src"], verification_task_id: "required-full-suite" } }; });
+  const worker = path.join(root, "retry-worker.mjs");
+  await writeFile(worker, `import{readFile,writeFile,access}from'node:fs/promises';import path from'node:path';
+ const marker=path.join(process.env.LOOP_CHECKPOINTS_DIR,'..','attempt-1.marker');
+ if(!(await access(marker).then(()=>true,()=>false))){await writeFile(marker,'1');await writeFile('src/app.js','edited by attempt 1');process.exit(1);}
+ await writeFile('src/app.js','version1');
+ const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema;
+ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Reverted and resubmitted',files_changed:[],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
+  const result = await runQueueOnce(root, { ...runOpts("retry-revert", worker), retry: { maxAttempts: 2, retryExitCodes: [1] } });
+  assert.equal(result.run.dispatchAttempts.length, 2, "the retry ran inside the same run");
+  assert.equal(await readFile(path.join(root, "src/app.js"), "utf8"), "version1", "the retry reverted the edit");
+  const impact = JSON.parse(await readFile(path.join(root, "runtime/loops/source-impact", task.id, "flow.json"), "utf8"));
+  assert.deepEqual(impact.required, ["ui"], "attempt 1's edit is still an obligation");
+  assert.deepEqual(impact.observations.filter((o) => o.attempt === 1).map((o) => o.changed), [["ui"]]);
+  assert.equal(result.run.status, "verify_failed", JSON.stringify(result.run.finalJudgement));
+  assert.match(JSON.stringify(result.run.verification), /source-impact suite does not cover/);
+  assert.equal(result.run.acceptanceReviews.accepted, 0);
 });
