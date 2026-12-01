@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Code queues:
+  - `code-worktree-cleanup` takes the queue lock and never removes the worktree of a running, active or queued task; while a runner holds the lock, orphans are skipped with `queue_locked`.
+  - Code worktrees record `baseHead`. Dirtiness, diff, export and cleanup measure from it, so work the agent committed inside its worktree is exported and never cleaned up as if the worktree were clean. A clean worktree whose HEAD moved now shows as `export_before_cleanup`. Upgrade note: runs recorded before this change fall back to their recorded `head`; re-export after the next run.
+  - `code-patch-apply`, `code-patch-apply-plan` and `code-patch-verify` run git from the repository top level, so a subdirectory `--root` no longer silently drops files outside it while reporting success.
+  - `code-*` commands read `configs/loops/queues/<queue>.json` when only `--queue` is given, so `worktree.baseDir` and other queue settings apply.
 - Installers, managers, doctors and dashboard:
   - Security: the OpenClaw installer validates an automatically selected worker agent id and embeds agent ids in the generated dispatcher as JSON strings, so an agent id cannot inject code.
   - Security: `openclaw-manage` and `hermes-manage` no longer trust paths or binaries from the workspace install manifest. They act only on units in your own systemd user directory and run `systemctl`/`openclaw`/`tailscale` from `PATH`; pass `--systemctl-bin`, `--openclaw-bin` or `--tailscale-bin` if you installed with other binaries. `openclaw-manage` no longer crashes on a missing binary.
