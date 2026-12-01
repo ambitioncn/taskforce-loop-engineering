@@ -169,6 +169,16 @@ production approval, automatic full dependency capture, or guarantee against all
 Only explicitly enrolled tasks/batches/checkers are covered. No timers, accounts,
 models, paid services or background agents are added by this feature's installation.
 
+Every step needs a relative `cwd` inside the workspace. Enforcement does not support
+worktree queues: verification, input digests and source impact read the main
+workspace, so an enrolled task on a worktree queue stops with `needs_human_input`
+(`business_outcome_unsupported`) before dispatch. Source-impact changes are recorded
+after every dispatched turn, including failed, interrupted and timed-out ones, so a
+later revert does not drop the full-suite obligation. An accepted checkpoint's proof is
+bound to its batch registration and checkpoint bytes; adding shared `inputs` or
+`source_refs` while replanning does not revoke batches that were already accepted,
+but editing a batch's own registration does.
+
 To unenroll, wait for a safe worker boundary, preserve configs/receipts and restore the
 operator-reviewed prior policy. Do not disable a pinned policy mid-turn. Keep the
 original full-scope contract, backlog, source/amendments, checkpoints and reviews.

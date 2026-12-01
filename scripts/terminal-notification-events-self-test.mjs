@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { notifyTerminalTasks, writeJson, readJson } from '../lib/core.mjs';
@@ -65,4 +65,23 @@ r=await notifyTerminalTasks(root,{queue,dryRun:true});
 assert.match(r.results[0].message,/automatic progress stopped/);
 assert.match(r.results[0].message,/Retry allowance exhausted/);
 assert.doesNotMatch(r.results[0].message,/Previous business completed/);
-console.log('terminal notification event regression passed: history, repeat, recovery, dry-run, failure retry, legacy, fallback, source, message');
+{
+  // A damaged run file for one task must not block notifications for others,
+  // and a legacy receipt linked from its run file covers that run even when
+  // no terminal timestamp was recorded.
+  const q='terminal-events-guard';
+  const qdir=path.join(root,'runtime/loops',q);
+  const source={channel:'test',target:'owner'};
+  await writeJson(path.join(qdir,'failed/damaged.json'),{id:'damaged',title:'damaged run file',status:'runtime_blocked',source,runPath:'runs/damaged.json'});
+  await mkdir(path.join(root,'runs'),{recursive:true});
+  await writeFile(path.join(root,'runs/damaged.json'),'{"truncated":');
+  const legacyLinked=path.join(qdir,'notifications/linked.runtime_blocked.json');
+  await writeJson(legacyLinked,{version:1,task_id:'linked',task_status:'runtime_blocked',notified_at:'2026-01-01T00:00:00Z',result:{exitCode:0}});
+  await writeJson(path.join(qdir,'failed/linked.json'),{id:'linked',title:'linked legacy receipt',status:'runtime_blocked',source,runPath:'runs/linked.json'});
+  await writeJson(path.join(root,'runs/linked.json'),{runId:'linked',terminalNotification:{outcome:'sent',ledger:path.relative(root,legacyLinked),notifiedAt:'2026-01-01T00:00:00Z'}});
+  const out=await notifyTerminalTasks(root,{queue:q,notifyCommand:'/bin/true'});
+  const byId=Object.fromEntries(out.results.map(x=>[x.taskId,x.outcome]));
+  assert.equal(byId.damaged,'sent','a damaged run file falls back to another event identity');
+  assert.equal(byId.linked,'already_notified','the run file proves the legacy receipt covered this run');
+}
+console.log('terminal notification event regression passed: history, repeat, recovery, dry-run, failure retry, legacy, fallback, source, message, damaged run file, linked legacy receipt');

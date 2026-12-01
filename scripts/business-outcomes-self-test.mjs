@@ -579,3 +579,78 @@ test('actual core dispatch records an undeclared source-side change and cannot a
  const {root,config}=await fixture();const {task}=await enqueueTask(root,{queue:'impact',title:'Fix source-backed user action',task:'Fix a local source-backed user action and verify it.'});config.task_id=task.id;config.mode='enforce';config.verification_scopes={ui:{inputs:['src'],verification_task_id:'required-full-suite'}};await writeFile(path.join(root,'configs/loops/outcomes',task.id+'.json'),JSON.stringify(config));const worker=path.join(root,'impact-worker.mjs');await writeFile(worker,`import{readFile,writeFile}from'node:fs/promises';import path from'node:path';const e=process.env,p=JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE,'utf8')),s=p.checkpoint_schema;if(!JSON.parse(e.LOOP_SOURCE_IMPACT_JSON).scopes.ui)throw Error('missing impact instructions');await writeFile('src/app.js','actual frontend edit');await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.json'),JSON.stringify({task_id:e.LOOP_TASK_ID,loop_run_id:e.LOOP_RUN_ID,checkpoint_id:s.checkpoint_id,milestone_id:s.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Real user-visible change',files_changed:['src/app.js'],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
  const result=await runQueueOnce(root,{queue:'impact',dispatcher:'"'+process.execPath+'" "'+worker+'"',checkpointPollMs:0,progressHeartbeatMs:0});assert.equal(result.run.status,'verify_failed');assert.match(JSON.stringify(result.run.verification),/source-impact suite does not cover/);assert.equal(result.run.acceptanceReviews.accepted,0);const impact=JSON.parse(await readFile(path.join(root,'runtime/loops/source-impact',task.id,'flow.json'),'utf8'));assert.deepEqual(impact.required,['ui']);
 });
+
+// Review fixes: real file names, replans, failed turns, worktrees and cwd.
+const realWorker = (fileName) => `import{readFile,writeFile}from'node:fs/promises';import path from'node:path';
+ const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema;
+ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,${JSON.stringify(fileName)}),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`;
+async function enrolled(queue, mutate = () => {}) {
+  const { root, config } = await fixture();
+  const { task } = await enqueueTask(root, { queue, title: "Fix label download", task: "Fix the label download bug." });
+  Object.assign(config, { task_id: task.id, mode: "enforce", baseline_sequence: 0 });
+  mutate(config);
+  const file = path.join(root, "configs/loops/outcomes", task.id + ".json");
+  await writeFile(file, JSON.stringify(config));
+  return { root, config, task, file };
+}
+const runOpts = (queue, worker) => ({ queue, dispatcher: worker ? '"' + process.execPath + '" "' + worker + '"' : "must-not-dispatch", checkpointPollMs: 0, progressHeartbeatMs: 0 });
+
+test("accepted checkpoint whose file name differs from checkpoint_id still drives selection", async () => {
+  const { root } = await enrolled("renamed");
+  const worker = path.join(root, "worker.mjs");
+  await writeFile(worker, realWorker("renamed-evidence.json"));
+  const first = await runQueueOnce(root, runOpts("renamed", worker));
+  assert.equal(first.run.acceptanceReviews.accepted, 1, JSON.stringify(first.run.finalJudgement));
+  const next = await runQueueOnce(root, runOpts("renamed"));
+  assert.equal(next.run.status, "needs_human_input", JSON.stringify(next.run.finalJudgement));
+  assert.equal(next.run.dispatchFailureClassification?.category, "business_replan_required");
+});
+
+test("adding a shared input or source ref while replanning does not revoke accepted batches", async () => {
+  const { root, config, file } = await enrolled("replan");
+  const worker = path.join(root, "worker.mjs");
+  await writeFile(worker, realWorker("cp-flow.json"));
+  assert.equal((await runQueueOnce(root, runOpts("replan", worker))).run.acceptanceReviews.accepted, 1);
+  await mkdir(path.join(root, "assets"), { recursive: true });
+  await writeFile(path.join(root, "assets/logo.svg"), "<svg/>");
+  config.inputs = [...config.inputs, "assets"];
+  config.source_refs = { ...config.source_refs, notes: "sources/backlog.json" };
+  await writeFile(file, JSON.stringify(config));
+  const next = await runQueueOnce(root, runOpts("replan"));
+  assert.equal(next.run.acceptanceReviews.accepted, 1, "earlier accepted batch stays accepted");
+  assert.equal(next.run.dispatchFailureClassification?.category, "business_replan_required", JSON.stringify(next.run.finalJudgement));
+  assert.equal(next.run.dispatchAttempts.length, 0, "an accepted batch is not redelivered");
+});
+
+test("a failed turn's edit to a registered scope is recorded as an obligation", async () => {
+  const { root, task } = await enrolled("failed-turn", (c) => { c.verification_scopes = { ui: { inputs: ["src"], verification_task_id: "required-full-suite" } }; });
+  const worker = path.join(root, "failing-worker.mjs");
+  await writeFile(worker, `import{writeFile}from'node:fs/promises';await writeFile('src/app.js','edited in a failing turn');process.exit(1);`);
+  const result = await runQueueOnce(root, runOpts("failed-turn", worker));
+  assert.notEqual(result.run.status, "completed");
+  const impact = JSON.parse(await readFile(path.join(root, "runtime/loops/source-impact", task.id, "flow.json"), "utf8"));
+  assert.deepEqual(impact.required, ["ui"], "the edit survives even though the turn failed");
+  assert.equal(impact.observations.length, 1);
+  assert.deepEqual(impact.observations[0].changed, ["ui"]);
+  // Reverting later does not drop the obligation.
+  await writeFile(path.join(root, "src/app.js"), "version1");
+  const { beginSourceImpact } = await import("../lib/source-impact.mjs");
+  const again = await beginSourceImpact(root, task.id, "flow", "later-run", impact.scopes);
+  assert.deepEqual(again.state.required, ["ui"]);
+});
+
+test("enforcement on a worktree queue stops for the operator before dispatch", async () => {
+  const { root } = await enrolled("worktree");
+  const result = await runQueueOnce(root, { ...runOpts("worktree"), worktree: { enabled: true, baseDir: "runtime/loops/worktree/worktrees", branchPrefix: "loop/worktree" } });
+  assert.equal(result.run.status, "needs_human_input", JSON.stringify(result.run.finalJudgement));
+  assert.equal(result.run.dispatchFailureClassification?.category, "business_outcome_unsupported");
+  assert.equal(result.run.dispatchAttempts.length, 0);
+  assert.ok(result.run.finalJudgement.reasons.some((r) => r.includes("worktree")));
+});
+
+test("a step without cwd is rejected with a clear validation error", async () => {
+  const { root, config } = await fixture();
+  delete config.batches[0].steps[0].cwd;
+  await writeFile(path.join(root, "configs/loops/outcomes/fixture.json"), JSON.stringify(config));
+  await assert.rejects(loadOutcomeConfig(root, id), /invalid outcome command, cwd or timeout/);
+});
