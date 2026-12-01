@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Business outcome gate: a `ready_for_acceptance` checkpoint must have a nonnegative integer `sequence`. Values such as `null`, `"0"`, `[]`, `false` or negatives compared as "at or below the baseline" and skipped the gate and post-dispatch verification.
+- Production evidence seal: when an HMAC key is available (`key` option or `LOOP_EVIDENCE_HMAC_KEY`), `verifyEvidence` requires an `hmac-sha256` seal, so a tampered report can no longer be relabelled as plain `sha256`. Unknown algorithms and malformed digests are reported invalid instead of being accepted or throwing. Evidence is always evaluated when sealed; scenario or compatibility lists of another shape cannot be sealed as passed.
 - Final judgement and human gates:
   - A project completion claim settles the project only when it is uncontested. If another effective review (another milestone, or one whose clocks are missing or conflicting) still says `in_progress`, or an authorization needed now is still missing, the outcome is `project_in_progress` instead of `ready_to_apply`. A review that the completion claim explicitly revises (`revises_checkpoint_id`) does not contest it.
   - A checkpoint with real blockers raises a `human_input` gate even when it also lists deferred authorizations. Reconciliation re-reads the checkpoint and never supersedes a gate that has real blockers or whose checkpoint cannot be read, including gates labelled `deferred_authorization` by earlier versions.
