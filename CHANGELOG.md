@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Queue, gate and installer edge cases:
+  - `queue-peek` lists queued tasks in the order the runner takes them (requeued continuations wait behind tasks queued earlier).
+  - `code-task-finish` removes the worktree under the queue lock: it refuses an active task before applying, and keeps the worktree of a queued task while another runner holds the lock (`task_in_progress`).
+  - Goal `review` without `--key` or a revision picks its revision under the writer lease, so concurrent reviews no longer collide and get replayed.
+  - Chat replies to a Human Gate must name the generation (`/approve gate_x@N`), as documented; an event-level `expected_generation` is no longer used, so a reply without one returns `generation_required`. Upgrade note: channel integrations that put `expected_generation` on a reply event instead of the reply text must include `@<generation>` in the text.
+  - Systemd units from the OpenClaw, Hermes and dashboard installers keep `$` and `%` in paths literal (`$$`, `%%`); before, a path containing `$HOME` or `%h` could resolve to a different path. Upgrade note: only if a workspace, package or node path contains `$` or `%`, rerun the installers (`--force`) and `systemctl --user daemon-reload`.
+  - Documented the trust boundary for business-outcome receipts and acceptance proofs: they are unsigned and provide same-user cooperative reliability only; the worker must not be able to write the runner's runtime directories.
 - Code queues:
   - `code-worktree-cleanup` takes the queue lock and never removes the worktree of a running, active or queued task; while a runner holds the lock, orphans are skipped with `queue_locked`.
   - Code worktrees record `baseHead`. Dirtiness, diff, export and cleanup measure from it, so work the agent committed inside its worktree is exported and never cleaned up as if the worktree were clean. A clean worktree whose HEAD moved now shows as `export_before_cleanup`. Upgrade note: runs recorded before this change fall back to their recorded `head`; re-export after the next run.
