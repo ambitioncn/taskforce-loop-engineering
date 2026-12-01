@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Human gates and revisions:
+  - A late reply to a canceled or superseded human-input gate no longer resolves it or requeues its canceled or failed task: `queue-human-input-resolve` reports `gate_not_waiting` and exits 1.
+  - A checkpoint that declared `revision_coverage` but failed its own review no longer blocks its milestone forever: a later valid revision supersedes it, and invalid coverage still never closes the records it names.
+  - A Human Gate command lock left by a crashed process (same host, owner pid gone) is recovered; locks held by live processes, or by other hosts, are still respected.
+  - Human Gates must name at least one `allowed_actors` entry; an empty list now authorizes nobody instead of everybody. Upgrade note: gates already created with an empty list can no longer be approved — add the approver ids to the gate file or recreate the gate. Lock files written by earlier versions have no owner and are not recovered automatically; delete such a lock by hand once no gate command is running.
 - Scheduling and failure classification:
   - A continuing project task or a runtime-interrupted task no longer runs ahead of tasks already queued: a requeued continuation records `queueOrderAt` and the runner picks the inbox task with the oldest `queueOrderAt` (or `enqueuedAt`). Task ids and files are unchanged.
   - A worker that timed out is classified as a recoverable `timeout` even if its log mentions a human-action word such as "Unauthorized", "offline" or "Permission denied".
