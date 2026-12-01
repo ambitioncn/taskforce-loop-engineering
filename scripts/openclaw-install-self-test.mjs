@@ -393,7 +393,8 @@ if (conflict.code === 0) throw new Error('installer overwrote existing files wit
 const manager = new URL('./openclaw-manage.mjs', import.meta.url).pathname;
 async function manage(args) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [manager, '--root', root, ...args, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // The manifest is workspace data, so non-default binaries are named explicitly.
+    const child = spawn(process.execPath, [manager, '--root', root, '--systemctl-bin', mockSystemctl, '--openclaw-bin', mockOpenClaw, ...args, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = ''; child.stdout.on('data', (c) => { stdout += c; }); child.stderr.on('data', (c) => { stderr += c; });
     child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
@@ -491,6 +492,6 @@ await writeFile(mockTailscale, `#!/usr/bin/env node\nconsole.log('100.64.10.20')
 await chmod(mockTailscale, 0o755);
 const tailnetInstall = await run([...installBase, '--worker-agent', 'builder', '--dashboard-listen', 'tailscale', '--tailscale-bin', mockTailscale, '--confirm-install', '--json']);
 if (tailnetInstall.code !== 0) throw new Error(`Tailnet install failed: ${tailnetInstall.stderr}`);
-const tailnetUpgrade = await manage(['--action', 'upgrade', '--confirm-upgrade']);
+const tailnetUpgrade = await manage(['--action', 'upgrade', '--confirm-upgrade', '--tailscale-bin', mockTailscale]);
 if (tailnetUpgrade.code !== 0 || !(await readFile(dashboardService, 'utf8')).includes('--host 100.64.10.20')) throw new Error(`upgrade did not keep the Tailnet dashboard: ${tailnetUpgrade.stderr}`);
 console.log('openclaw installer self-test passed');

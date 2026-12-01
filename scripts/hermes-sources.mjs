@@ -22,14 +22,19 @@ const prompt = [
   \`Acceptance plan: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || 'not provided'}\`,
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
-  '', task.body, '',
+  // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.
+  '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
   ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
   checkpointClockInstructions(),
   ${JSON.stringify(finish)}
 ].join('\\n');
-const child = spawn(${JSON.stringify(hermesBin)}, ['-z', prompt], { cwd: process.cwd(), env: process.env, stdio: 'inherit' });
-child.on('close', (code, signal) => { process.exitCode = code ?? (signal ? 128 : 1); });
+let child;
+try { child = spawn(${JSON.stringify(hermesBin)}, ['-z', prompt], { cwd: process.cwd(), env: process.env, stdio: 'inherit' }); }
+catch (error) { console.error('Cannot start Hermes: ' + error.message); process.exit(127); }
+let failed = false;
+child.on('error', (error) => { failed = true; console.error('Cannot start Hermes: ' + error.message); process.exitCode = 127; });
+child.on('close', (code, signal) => { if (!failed) process.exitCode = code ?? (signal ? 128 : 1); });
 `;
 }
 

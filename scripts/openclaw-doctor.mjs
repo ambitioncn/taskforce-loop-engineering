@@ -56,10 +56,15 @@ async function main() {
   const systemdUserDir = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'systemd', 'user');
   required.push(
     path.relative(args.root, path.join(systemdUserDir, 'loop-engineering-dashboard.service')),
-    path.relative(args.root, path.join(systemdUserDir, 'openclaw-gateway.service.d', 'loop-engineering-dashboard.conf'))
+    path.relative(args.root, path.join(systemdUserDir, 'openclaw-gateway.service.d', 'loop-engineering-dashboard.conf')),
+    path.relative(args.root, path.join(systemdUserDir, `openclaw-loop-${args.queue}-scheduler.service`)),
+    path.relative(args.root, path.join(systemdUserDir, `openclaw-loop-${args.queue}-scheduler.timer`))
   );
   const checks = [];
   for (const relative of required) checks.push({ id: `file:${relative}`, ok: await present(path.join(args.root, relative)) });
+  const agentsText = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => '');
+  const blockStart = agentsText.indexOf('<!-- loop-engineering:openclaw:start -->');
+  checks.push({ id: 'managed_instructions', ok: blockStart !== -1 && agentsText.indexOf('<!-- loop-engineering:openclaw:end -->', blockStart) !== -1, detail: 'AGENTS.md managed Loop Engineering block' });
   let runtimeVerified = false;
   try {
     const executable = await verifyDiagnosticRuntime(args);

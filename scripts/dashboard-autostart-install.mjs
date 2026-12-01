@@ -76,7 +76,8 @@ const host = args.listen === 'localhost' ? (args.host || '127.0.0.1') : await (a
   if (addresses.length !== 1 || !/^100\.(?:\d{1,3}\.){2}\d{1,3}$/.test(addresses[0])) throw new Error(`Expected exactly one Tailscale IPv4 address, received: ${addresses.join(', ') || 'none'}`);
   return addresses[0];
 })();
-const nonLoopback = args.listen === 'tailscale' ? ' --allow-non-loopback' : '';
+// A non-loopback dashboard answers only Host headers it is told about.
+const nonLoopback = args.listen === 'tailscale' ? ` --allow-non-loopback --allowed-host ${host}:${args.port}` : '';
 const service = `[Unit]\nDescription=Taskforce Loop Engineering project workspace\nAfter=network.target\n\n[Service]\nType=simple\nWorkingDirectory=${systemdWorkingDirectory(args.root)}\nExecStart=${systemdEscapePath(process.execPath)} ${systemdEscapePath(cli)} dashboard-serve --root ${systemdEscapePath(args.root)} --host ${host} --port ${args.port}${nonLoopback}\nRestart=on-failure\nRestartSec=3s\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n`;
 const dropIn = `[Unit]\nWants=${dashboardUnit}\nAfter=${dashboardUnit}\n`;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');

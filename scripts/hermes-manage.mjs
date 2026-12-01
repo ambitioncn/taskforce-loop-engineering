@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -44,37 +45,49 @@ async function main() {
   if (!await exists(manifestFile)) throw new Error('Hermes integration manifest not found; refusing unmanaged removal.');
   const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
   if (manifest.platform !== 'hermes') throw new Error(`Manifest ${path.relative(args.root, manifestFile)} is not a Hermes install manifest.`);
-  const systemctlBin = args.systemctlBin || manifest.systemctlBin || 'systemctl';
   const display = (file) => (path.relative(args.root, file).startsWith('..') ? file : path.relative(args.root, file));
+  // The manifest lives in the workspace, so the paths it records are not
+  // trusted: each kind maps to where the installer writes it, computed here.
+  const queue = String(manifest.queue ?? '');
+  if (!/^[a-zA-Z0-9._-]+$/.test(queue)) throw new Error('The install manifest records an invalid queue; refusing.');
+  const systemdDir = userSystemdDir();
+  const expected = {
+    queueConfig: path.join(args.root, 'configs/loops/queues', `${queue}.json`),
+    dispatcher: path.join(args.root, 'scripts/loops/hermes-loop-dispatch.mjs'),
+    wrapper: path.join(args.root, 'scripts/loops/hermes-loop.mjs'),
+    notifier: path.join(args.root, 'scripts/loops/hermes-loop-notify.mjs'),
+    schedulerService: path.join(systemdDir, `hermes-loop-${queue}-scheduler.service`),
+    schedulerTimer: path.join(systemdDir, `hermes-loop-${queue}-scheduler.timer`)
+  };
 
   const files = []; const units = [];
   for (const entry of manifest.files || []) {
-    const file = path.resolve(args.root, entry.path);
+    if (!Object.hasOwn(expected, entry.kind)) throw new Error(`The install manifest lists an unknown file kind ${JSON.stringify(entry.kind)}; refusing.`);
+    const file = expected[entry.kind];
+    if (unitKinds.has(entry.kind) && path.resolve(args.root, String(entry.path ?? '')) !== file) throw new Error(`The install manifest records ${entry.kind} at ${entry.path}, not ${file} in this user's systemd directory; run as the installing user or remove it by hand.`);
     const present = await exists(file);
     const current = present ? await readFile(file, 'utf8') : '';
     (unitKinds.has(entry.kind) ? units : files).push({ kind: entry.kind, path: file, present, clean: present && sha256(current) === entry.sha256 });
   }
-  const agentsFile = path.join(args.root, manifest.managedInstructions?.path || 'AGENTS.md');
+  if ((manifest.managedInstructions?.path ?? 'AGENTS.md') !== 'AGENTS.md') throw new Error('The install manifest records managed instructions outside AGENTS.md; refusing.');
+  const agentsFile = path.join(args.root, 'AGENTS.md');
   const agentsText = await exists(agentsFile) ? await readFile(agentsFile, 'utf8') : '';
   const block = manifest.managedInstructions?.content || '';
   const instructionsClean = Boolean(block) && sha256(block) === manifest.managedInstructions?.sha256 && agentsText.includes(block);
   const modified = [...files, ...units].filter((item) => item.present && !item.clean).map((item) => display(item.path));
   // The per-user Dashboard is removed only while it is exactly what this
-  // installation wrote; otherwise another workspace or a person now owns it.
-  const dashboardFiles = [];
-  if (manifest.dashboard?.installed && manifest.dashboard.service) {
-    const service = await readFile(manifest.dashboard.service, 'utf8').catch(() => null);
-    dashboardFiles.push({ path: manifest.dashboard.service, present: service !== null, clean: service !== null && sha256(service) === manifest.dashboard.serviceSha256 });
-    for (const dropIn of manifest.dashboard.dropIns ?? []) {
-      const content = await readFile(dropIn, 'utf8').catch(() => null);
-      dashboardFiles.push({ path: dropIn, present: content !== null, clean: content !== null && sha256(content) === manifest.dashboard.dropInSha256 });
-    }
-  }
-  const dashboardOwned = dashboardFiles.length > 0 && dashboardFiles[0].clean;
+  // installation wrote and no other integration in this workspace still uses
+  // it; otherwise another workspace or a person now owns it, or only this
+  // integration's gateway drop-in goes.
+  const dashboard = await dashboardRemoval({ root: args.root, platform: 'hermes', manifest, systemdDir, sha256 });
+  const dashboardFiles = dashboard.files;
+  const dashboardOwned = dashboard.owned;
+  const dashboardShared = dashboardOwned && dashboard.sharedWith.length > 0;
   const retained = [
-    `runtime/loops/${manifest.queue}`,
+    `runtime/loops/${queue}`,
     'configs/loops/workspace-health.json',
-    ...(dashboardFiles.length && !dashboardOwned ? [`${manifest.dashboard.service} (changed since install)`] : []),
+    ...(dashboardFiles.length && !dashboardOwned ? [`${dashboardFiles[0].path} (changed since install)`] : []),
+    ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : []),
     ...(manifest.dashboard?.skipped ? ['loop-engineering-dashboard.service (not installed by this integration)'] : [])
   ];
   const plan = {
@@ -88,7 +101,7 @@ async function main() {
     files: files.map((item) => ({ ...item, path: display(item.path) })),
     units,
     dashboard: dashboardFiles,
-    dashboardRemoved: dashboardOwned,
+    dashboardRemoved: dashboardOwned && !dashboardShared,
     instructionsClean,
     modified,
     retained,
@@ -97,14 +110,17 @@ async function main() {
 
   if (args.action === 'uninstall') {
     if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
-    const timer = manifest.scheduler?.timer;
+    const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
+    const timer = path.basename(expected.schedulerTimer);
     if (timer && units.some((item) => item.present)) {
       const stopped = await run(systemctlBin, ['--user', 'disable', '--now', timer], args.root);
       if (stopped.code !== 0) throw new Error(`Cannot disable Hermes Loop scheduler timer ${timer}: ${stopped.stderr || stopped.stdout}`);
     }
     for (const item of [...files, ...units]) if (item.present && item.clean) await rm(item.path, { force: true });
-    if (dashboardOwned) {
-      const stopped = await run(systemctlBin, ['--user', 'stop', manifest.dashboard.unit || 'loop-engineering-dashboard.service'], args.root);
+    if (dashboardShared) {
+      for (const item of dashboardFiles) if (item.gateway === 'hermes' && item.present && item.clean) await rm(item.path, { force: true });
+    } else if (dashboardOwned) {
+      const stopped = await run(systemctlBin, ['--user', 'stop', 'loop-engineering-dashboard.service'], args.root);
       if (stopped.code !== 0) throw new Error(`Cannot stop the Dashboard service: ${stopped.stderr || stopped.stdout}`);
       for (const item of dashboardFiles) if (item.present && item.clean) await rm(item.path, { force: true });
     }
@@ -115,6 +131,6 @@ async function main() {
     plan.status = 'uninstalled'; plan.readOnly = false;
   } else plan.status = plan.ready ? 'ready' : 'review_required';
 
-  console.log(args.json ? JSON.stringify(plan, null, 2) : `Hermes integration ${args.action}: ${plan.status}\nremoves: ${[...files, ...units].filter((item) => item.present).map((item) => display(item.path)).join(', ') || 'none'}${dashboardOwned ? ', loop-engineering-dashboard.service' : ''}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${retained.join(', ')}`);
+  console.log(args.json ? JSON.stringify(plan, null, 2) : `Hermes integration ${args.action}: ${plan.status}\nremoves: ${[...files, ...units].filter((item) => item.present).map((item) => display(item.path)).join(', ') || 'none'}${plan.dashboardRemoved ? ', loop-engineering-dashboard.service' : ''}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${retained.join(', ')}`);
 }
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

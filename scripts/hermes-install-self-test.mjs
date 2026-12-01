@@ -78,7 +78,8 @@ if ((hermesManifest.status !== 'installed' || hermesManifest.managedInstructions
   // Uninstall: plan first, refuse drifted content, remove only what the
   // manifest records, keep queue runtime, and leave a Dashboard it no longer owns.
   const manager = new URL('./hermes-manage.mjs', import.meta.url).pathname;
-  const manage = (extra) => run(process.execPath, [manager, '--root', root, ...extra, '--json']);
+  // The manifest is workspace data, so a non-default systemctl is named explicitly.
+  const manage = (extra) => run(process.execPath, [manager, '--root', root, '--systemctl-bin', mockSystemctl, ...extra, '--json']);
   const present = (file) => readFile(file, 'utf8').then(() => true).catch(() => false);
   const manifestFile = path.join(root, 'runtime/loop-engineering-hermes-install.json');
   const wrapperFile = path.join(root, 'scripts/loops/hermes-loop.mjs');
