@@ -79,9 +79,16 @@ assert.doesNotMatch(r.results[0].message,/Previous business completed/);
   await writeJson(legacyLinked,{version:1,task_id:'linked',task_status:'runtime_blocked',notified_at:'2026-01-01T00:00:00Z',result:{exitCode:0}});
   await writeJson(path.join(qdir,'failed/linked.json'),{id:'linked',title:'linked legacy receipt',status:'runtime_blocked',source,runPath:'runs/linked.json'});
   await writeJson(path.join(root,'runs/linked.json'),{runId:'linked',terminalNotification:{outcome:'sent',ledger:path.relative(root,legacyLinked),notifiedAt:'2026-01-01T00:00:00Z'}});
+  // 0.16.9 linked an old receipt into a later run it never notified (its
+  // "already notified" path). That link must not silence the later stop.
+  const legacyMislinked=path.join(qdir,'notifications/mislinked.runtime_blocked.json');
+  await writeJson(legacyMislinked,{version:1,task_id:'mislinked',task_status:'runtime_blocked',notified_at:'2026-01-01T00:00:00Z',result:{exitCode:0}});
+  await writeJson(path.join(qdir,'failed/mislinked.json'),{id:'mislinked',title:'later stop, mislinked by 0.16.9',status:'runtime_blocked',source,runPath:'runs/mislinked.json',finishedAt:'2026-02-01T00:00:00Z'});
+  await writeJson(path.join(root,'runs/mislinked.json'),{runId:'mislinked',finishedAt:'2026-02-01T00:00:00Z',terminalNotification:{outcome:'sent',ledger:path.relative(root,legacyMislinked),notifiedAt:'2026-01-01T00:00:00Z'}});
   const out=await notifyTerminalTasks(root,{queue:q,notifyCommand:'/bin/true'});
   const byId=Object.fromEntries(out.results.map(x=>[x.taskId,x.outcome]));
   assert.equal(byId.damaged,'sent','a damaged run file falls back to another event identity');
   assert.equal(byId.linked,'already_notified','the run file proves the legacy receipt covered this run');
+  assert.equal(byId.mislinked,'sent','a receipt older than the stop does not cover it, even when 0.16.9 linked it');
 }
 console.log('terminal notification event regression passed: history, repeat, recovery, dry-run, failure retry, legacy, fallback, source, message, damaged run file, linked legacy receipt');

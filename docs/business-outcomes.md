@@ -173,8 +173,11 @@ Every step needs a relative `cwd` inside the workspace. Enforcement does not sup
 worktree queues: verification, input digests and source impact read the main
 workspace, so an enrolled task on a worktree queue stops with `needs_human_input`
 (`business_outcome_unsupported`) before dispatch. Source-impact changes are recorded
-after every dispatched turn, including failed, interrupted and timed-out ones, so a
-later revert does not drop the full-suite obligation. An accepted checkpoint's proof is
+after every dispatched run, including failed, interrupted and timed-out ones and runs
+where the runner itself fails after dispatch, so a later revert does not drop the
+full-suite obligation. The snapshot is taken once per run, after its last retry
+attempt: an edit made by one attempt and reverted by a retry inside the same run is
+not observed. An accepted checkpoint's proof is
 bound to its batch registration and checkpoint bytes; adding shared `inputs` or
 `source_refs` while replanning does not revoke batches that were already accepted,
 but editing a batch's own registration does.
