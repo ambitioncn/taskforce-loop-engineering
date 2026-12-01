@@ -2163,8 +2163,8 @@ async function queueHumanInputResolveCommand(args) {
   if (!args.queue) throw new Error('queue-human-input-resolve requires --queue.');
   const result = await resolveHumanInput(args.root, args);
   if (args.json) console.log(JSON.stringify(result, null, 2));
-  else console.log(`${result.gate.gate_id}: ${result.outcome}`);
-  return 0;
+  else console.log(`${result.gate.gate_id}: ${result.outcome}${result.outcome === 'gate_not_waiting' ? ` (gate is ${result.gate_status})` : ''}`);
+  return result.outcome === 'gate_not_waiting' ? 1 : 0;
 }
 
 async function queueParkCommand(args) {
