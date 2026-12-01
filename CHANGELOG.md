@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- State, locks and notifications:
+  - The shared file mutex (durable journal, action reservations, execution ledger, quota ledger, todo control plane) is no longer taken from a live owner after `staleMs` (30 s): on the same host only a dead owner's lock is reclaimed, so a slow journal append can no longer fork the checksum chain. Holders on another host refresh a heartbeat and are bounded by `staleMs`.
+  - Transactional writer leases record the owner's pid and host, so a crashed writer with a custom owner name, or a crash that left an empty lock file, no longer blocks the kernel forever. Upgrade note: a lease written before this version with a custom owner and no pid still cannot be checked; delete `writer.lock` by hand if a crashed writer left one.
+  - `queue-terminal-notify` skips and reports an unreadable task file or an invalid task id or status instead of aborting the whole pass, runs one pass per queue at a time (an overlapping pass reports `busy` instead of sending duplicates), and never rewrites a `runPath` outside the workspace.
+  - Orphan recovery attempts reset when a project makes accepted progress, and an invalid `retry.orphanRecoveryMaxAttempts` falls back to the default (3) instead of allowing unlimited recovery.
+  - A failed live progress notification no longer silences that milestone; it is retried the next time the milestone occurs.
 - Human gates and revisions:
   - A late reply to a canceled or superseded human-input gate no longer resolves it or requeues its canceled or failed task: `queue-human-input-resolve` reports `gate_not_waiting` and exits 1.
   - A checkpoint that declared `revision_coverage` but failed its own review no longer blocks its milestone forever: a later valid revision supersedes it, and invalid coverage still never closes the records it names.
