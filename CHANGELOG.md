@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Library module safety:
+  - Redaction masks more credential key names (`pwd`, `auth`, `*_pat`, `token_value`, `refreshTokens`, `openAIKey`) and scans string values for secret shapes: URL userinfo, token/secret/password query parameters, Authorization/Bearer headers, well-known token formats (`ghp_`, `github_pat_`, `glpat-`, `xox?-`, `sk-`, `sk_live_`, `npm_`, `AIza`, `AKIA`) and PEM private keys. Prose, git SHAs and checksums are left alone. Upgrade note: ledgers, evidence and telemetry may now show `[REDACTED]` inside strings that used to appear in clear.
+  - Runtime adapter SDK: continuation tokens reach the transport and come back from `heartbeat` intact; telemetry still masks them. Before, continuation could never work against a real transport.
+  - Todo control plane: ids such as `constructor`, `toString` or `hasOwnProperty` are ordinary ids, including in state loaded from disk.
+  - Source impact: deleting the record of an enrolled task/batch fails closed instead of silently taking a new baseline from already-edited sources. To re-baseline on purpose, remove `runtime/loops/source-impact-enrollments/<task>/<batch>.json` with the record.
+  - Business outcomes: no process from a validator step outlives the step, its timeout, or the runner being stopped.
+  - Supervised verification: `RuntimeMaxSec` leaves 300 s of headroom for the executor, and a `running` receipt whose unit has ended or whose deadline has passed reports `failed_or_stale` instead of running forever.
 - State, locks and notifications:
   - The shared file mutex (durable journal, action reservations, execution ledger, quota ledger, todo control plane) is no longer taken from a live owner after `staleMs` (30 s): on the same host only a dead owner's lock is reclaimed, so a slow journal append can no longer fork the checksum chain. Holders on another host refresh a heartbeat and are bounded by `staleMs`.
   - Transactional writer leases record the owner's pid and host, so a crashed writer with a custom owner name, or a crash that left an empty lock file, no longer blocks the kernel forever. Upgrade note: a lease written before this version with a custom owner and no pid still cannot be checked; delete `writer.lock` by hand if a crashed writer left one.
