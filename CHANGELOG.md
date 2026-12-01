@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Final judgement and human gates:
+  - A project completion claim settles the project only when it is uncontested. If another effective review (another milestone, or one whose clocks are missing or conflicting) still says `in_progress`, or an authorization needed now is still missing, the outcome is `project_in_progress` instead of `ready_to_apply`. A review that the completion claim explicitly revises (`revises_checkpoint_id`) does not contest it.
+  - A checkpoint with real blockers raises a `human_input` gate even when it also lists deferred authorizations. Reconciliation re-reads the checkpoint and never supersedes a gate that has real blockers or whose checkpoint cannot be read, including gates labelled `deferred_authorization` by earlier versions.
+  - The item a deferred gate is blocked on no longer counts as "other safe actionable work", so a deferred-only gate for the current item is raised and is not cleared by that item alone.
+  - Gate reconciliation and `doctor` read requirements from `backlogSource` files as well as an embedded backlog. Previously every gate naming a requirement in a `backlogSource` project was superseded as `requirement_not_found` and its task canceled. An unreadable backlog no longer counts as a removed requirement.
+  - Human-input gates are raised when a checkpoint's file name differs from its `checkpoint_id` (the gate records `checkpoint_file`). One unreadable checkpoint or an unsafe `checkpoint_id` no longer stops gates and notifications for every other task.
 - Runner safety:
   - A worker-written `checkpoint_id` that is not a plain identifier is rejected (the checkpoint goes to revision) and no longer names the review file, so `../` or a NUL byte cannot write outside the reviews directory or crash the runner.
   - An error while writing post-dispatch evidence now fails the task with its run recorded (`runtime_error`, `evidenceError`) instead of leaving it in `active/` for orphan recovery to dispatch the worker again.
