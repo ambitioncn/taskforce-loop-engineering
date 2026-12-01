@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Runner safety:
+  - A worker-written `checkpoint_id` that is not a plain identifier is rejected (the checkpoint goes to revision) and no longer names the review file, so `../` or a NUL byte cannot write outside the reviews directory or crash the runner.
+  - An error while writing post-dispatch evidence now fails the task with its run recorded (`runtime_error`, `evidenceError`) instead of leaving it in `active/` for orphan recovery to dispatch the worker again.
+  - A readable queued file without a valid task id is quarantined instead of being recovered as an orphan four times.
+  - `runCommand` now returns when a detached descendant (`setsid`, a daemon, a dev server) keeps stdout/stderr open: after the command exits, or is stopped at its timeout, it waits `exitGraceMs` (2 s) for the pipes, then stops the remaining process group and reports (`outputHeldOpen`). Output is capped at 16 MiB per stream, keeping the tail.
+  - A runner whose queue lock is taken by another runner stops its worker, does not retry, writes reviews, judgements or task moves, and records a `lease_lost` run, so the same task is not executed twice at once.
 - Add opt-in stable business outcomes with finite operator-registered batches, runner-executed verification receipts, exact input/validator/artifact digests, and independent post-dispatch acceptance bound to checkpoint bytes and run identity. Full terminal/backlog requirements and human gates remain authoritative; milestone renames and test counts do not advance registered business selection.
 - Add optional runner-owned finite long verification under a separate systemd user unit. Startup/running is never success; completed receipts can survive worker handoffs and are invalidated by input, policy or artifact changes. No services are installed or started merely by upgrading or importing the package. See [business outcomes](docs/business-outcomes.md).
 - Hermes workers receive the business outcome contract only from a regenerated dispatcher. After upgrading, `loop-engineering-hermes-doctor` reports the dispatcher as out of date; rerun the installer with `--confirm-install --force` and the same `--queue` and `--language` before enrolling a Hermes task in `enforce` mode, or its checkpoints will lack `delivery` and fail post-dispatch verification. OpenClaw picks up the contract with the package upgrade.
