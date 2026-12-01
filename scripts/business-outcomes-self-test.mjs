@@ -654,3 +654,17 @@ test("a step without cwd is rejected with a clear validation error", async () =>
   await writeFile(path.join(root, "configs/loops/outcomes/fixture.json"), JSON.stringify(config));
   await assert.rejects(loadOutcomeConfig(root, id), /invalid outcome command, cwd or timeout/);
 });
+
+test("receipts written with the previous config digest stay valid; a forged digest does not", async () => {
+  const { receiptValid } = await import("../lib/business-outcomes.mjs");
+  const { root, config } = await fixture();
+  const made = await verifyOutcomes(root, id, "flow");
+  assert.equal(made.ok, true);
+  const receipt = JSON.parse(await readFile(path.join(root, made.receipt), "utf8"));
+  const sha = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+  const legacy = { ...receipt, config_digest: sha({ task_id: config.task_id, source_refs: config.source_refs, inputs: config.inputs, batch: config.batches[0] }) };
+  assert.equal(await receiptValid(root, config, config.batches[0], legacy, { fresh: false }), true, "pre-upgrade receipt still accepted");
+  assert.equal(await receiptValid(root, config, config.batches[0], { ...receipt, config_digest: sha({ forged: true }) }, { fresh: false }), false);
+  const edited = { ...config.batches[0], criteria: [...config.batches[0].criteria, "new.criterion"] };
+  assert.equal(await receiptValid(root, config, edited, legacy, { fresh: false }), false, "editing the batch still invalidates it");
+});
