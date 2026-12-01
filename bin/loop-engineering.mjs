@@ -5211,7 +5211,7 @@ async function workflowTunePlanCommand(args) {
 }
 
 async function codeWorktreeListCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeList(args.root, options.queue, { limit: args.limit });
   if (args.json) {
@@ -5232,7 +5232,7 @@ async function codeWorktreeListCommand(args) {
 }
 
 async function codeWorktreeInspectCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeInspect(args.root, options.queue, {
     taskId: args.taskId,
@@ -5259,7 +5259,7 @@ async function codeWorktreeInspectCommand(args) {
 }
 
 async function codeWorktreeDiffCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeDiff(args.root, options.queue, {
     taskId: args.taskId,
@@ -5283,7 +5283,7 @@ async function codeWorktreeDiffCommand(args) {
 }
 
 async function codeWorktreeExportCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeExport(args.root, options.queue, {
     taskId: args.taskId,
@@ -5372,7 +5372,7 @@ async function codePatchApplyCommand(args) {
 }
 
 async function codeReviewBundleCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeReviewBundle(args.root, options.queue, {
     taskId: args.taskId,
@@ -5402,7 +5402,7 @@ async function codeReviewBundleCommand(args) {
 }
 
 async function codeTaskCloseoutCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeTaskCloseout(args.root, options.queue, {
     config: options,
@@ -5438,7 +5438,7 @@ async function codeTaskCloseoutCommand(args) {
 }
 
 async function codeTaskAutoflowCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const flowOptions = {
     config: options,
@@ -5496,7 +5496,7 @@ async function codeTaskAutoflowCommand(args) {
 }
 
 async function codeTaskFinishCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeTaskFinish(args.root, options.queue, {
     config: options,
@@ -5531,6 +5531,15 @@ async function codeTaskFinishCommand(args) {
     }
   }
   return result.ok ? 0 : 1;
+}
+
+// Code-queue commands given only --queue read configs/loops/queues/<queue>.json
+// when it exists, so its worktree.baseDir and other settings apply.
+async function queueConfigPath(args) {
+  if (args.config) return args.config;
+  if (!args.queue) return undefined;
+  const inferred = `configs/loops/queues/${args.queue}.json`;
+  return await fileExists(path.resolve(args.root, safeRelativePath(inferred, 'queue config'))) ? inferred : undefined;
 }
 
 async function codeTaskRunCommand(args) {
@@ -5574,7 +5583,7 @@ async function codeTaskRunCommand(args) {
 }
 
 async function codeTaskStatusCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeTaskStatus(args.root, options.queue, {
     config: options,
@@ -5611,7 +5620,7 @@ async function codeTaskStatusCommand(args) {
 }
 
 async function codeTaskDashboardCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeTaskDashboard(args.root, options.queue, {
     config: options,
@@ -5646,7 +5655,7 @@ async function codeTaskDashboardCommand(args) {
 }
 
 async function codeWorktreeCleanupPlanCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeCleanupPlan(args.root, options.queue, {
     config: options,
@@ -5677,7 +5686,7 @@ async function codeWorktreeCleanupPlanCommand(args) {
 }
 
 async function codeWorktreeCleanupCommand(args) {
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
   const options = mergeQueueOptions(config, args);
   const result = await codeWorktreeCleanup(args.root, options.queue, {
     config: options,
