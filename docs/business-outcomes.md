@@ -241,7 +241,11 @@ batch: source reversion, a later turn, or a failed worker does not erase them. W
 receive `LOOP_SOURCE_IMPACT_JSON`. Missing/running/failed/stale or disabled suites do
 not pass. Referenced suite-policy hashes are captured before dispatch; replacing a
 scope suite during the worker turn cannot turn that turn into a pass. Changes to an enrolled scope mapping require explicit operator migration;
-silently resetting the baseline or deleting enrollment is not supported. The core
+silently resetting the baseline or deleting enrollment is not supported. First
+enrollment also writes `runtime/loops/source-impact-enrollments/<task>/<batch>.json`;
+if the record later disappears, the next run fails closed instead of taking a new
+baseline from already-edited sources. An operator re-baselines by reviewing the
+sources and removing that marker. The core
 records changes at the normal post-dispatch boundary before independent checking.
 As with the existing receipts, this is cooperative same-user reliability, not a
 security sandbox against a hostile process with filesystem ownership.
