@@ -12,7 +12,7 @@ loop-engineering dashboard-export --output-dir /tmp/loop-dashboard --root /path/
 loop-engineering dashboard-serve --root /path/to/workspace
 ```
 
-`dashboard-serve` binds to `127.0.0.1` and an ephemeral port by default. A wider bind is rejected unless `--allow-non-loopback` is explicit. Read endpoints have no login and are intended for trusted local or Tailnet use. On a loopback bind the server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its port, so a DNS-rebinding web page cannot read or drive it; add other names with `--allowed-host name:port`.
+`dashboard-serve` binds to `127.0.0.1` and an ephemeral port by default. A wider bind is rejected unless `--allow-non-loopback` is explicit. Read endpoints have no login and are intended for trusted local or Tailnet use. On a loopback bind the server answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]` with its port, and on any other bind only requests whose `Host` is the bound address with its port, so a DNS-rebinding web page cannot read or drive it; add other names with `--allowed-host name:port` (a wildcard bind such as `0.0.0.0` needs them).
 
 ### Human Gate commands
 

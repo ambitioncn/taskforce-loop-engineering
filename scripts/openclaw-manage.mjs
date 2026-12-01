@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -11,16 +12,20 @@ function run(command, args, cwd) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = ''; child.stdout.on('data', (c) => { stdout += c; }); child.stderr.on('data', (c) => { stderr += c; });
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.on('error', (error) => resolve({ code: 127, stdout, stderr: `${stderr}${error.message}` }));
+    child.on('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : 1), stdout, stderr }));
   });
 }
 function parseArgs(argv) {
-  const out = { root: process.cwd(), action: 'uninstall-plan', json: false, confirm: false };
+  const out = { root: process.cwd(), action: 'uninstall-plan', json: false, confirm: false, systemctlBin: null, openclawBin: null, tailscaleBin: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
     else if (arg === '--action') out.action = argv[++i];
     else if (arg === '--confirm-uninstall' || arg === '--confirm-upgrade') out.confirm = true;
+    else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
+    else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
+    else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
     else if (arg === '--json') out.json = true;
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
@@ -30,72 +35,89 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--json]'); return; }
   if (!['upgrade-plan', 'upgrade', 'uninstall-plan', 'uninstall'].includes(args.action)) throw new Error('Unsupported action.');
   if (args.action === 'uninstall' && !args.confirm) throw new Error('uninstall requires --confirm-uninstall.');
   if (args.action === 'upgrade' && !args.confirm) throw new Error('upgrade requires --confirm-upgrade.');
   const manifestFile = path.join(args.root, 'runtime', 'loop-engineering-openclaw-install.json');
   if (!await exists(manifestFile)) throw new Error('OpenClaw integration manifest not found; refusing unmanaged removal.');
   const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  // The manifest lives in the workspace, so every path it names is checked
+  // against where the installer writes, computed here.
+  const queue = String(manifest.queue ?? '');
+  if (!/^[a-zA-Z0-9._-]+$/.test(queue)) throw new Error('The install manifest records an invalid queue; refusing.');
+  const systemdDir = userSystemdDir();
+  const expectedFiles = new Set([`configs/loops/queues/${queue}.json`, 'scripts/loops/openclaw-loop-dispatch.mjs', 'scripts/loops/openclaw-loop.mjs', 'scripts/loops/openclaw-loop-notify.mjs', 'scripts/loops/openclaw-loop-gate.mjs']);
   const files = [];
   for (const entry of manifest.managedFiles || []) {
-    const file = path.join(args.root, entry.path);
+    const relative = path.posix.normalize(String(entry.path ?? '').split(path.sep).join('/'));
+    if (!expectedFiles.has(relative)) throw new Error(`The install manifest lists ${JSON.stringify(entry.path)}, which the OpenClaw installer does not write; refusing.`);
+    const file = path.join(args.root, relative);
     const present = await exists(file);
     const current = present ? await readFile(file, 'utf8') : '';
-    files.push({ path: entry.path, present, clean: present && sha256(current) === entry.sha256 });
+    files.push({ path: relative, present, clean: present && sha256(current) === entry.sha256 });
   }
+  const expectedUnits = new Set([`openclaw-loop-${queue}-scheduler.service`, `openclaw-loop-${queue}-scheduler.timer`]);
   const units = [];
   for (const entry of manifest.managedUnits || []) {
-    const present = await exists(entry.path);
-    const current = present ? await readFile(entry.path, 'utf8') : '';
-    units.push({ ...entry, present, clean: present && sha256(current) === entry.sha256 });
+    if (!expectedUnits.has(entry.unit)) throw new Error(`The install manifest lists unit ${JSON.stringify(entry.unit)}, which the OpenClaw installer does not write for queue ${queue}; refusing.`);
+    const file = path.join(systemdDir, entry.unit);
+    if (entry.path !== undefined && path.resolve(String(entry.path)) !== file) throw new Error(`The install manifest records ${entry.unit} at ${entry.path}, not in this user's systemd directory ${systemdDir}; run as the installing user or remove it by hand.`);
+    const present = await exists(file);
+    const current = present ? await readFile(file, 'utf8') : '';
+    units.push({ path: file, unit: entry.unit, sha256: entry.sha256, present, clean: present && sha256(current) === entry.sha256 });
   }
-  const agentsFile = path.join(args.root, manifest.managedInstructions?.path || 'AGENTS.md');
+  if ((manifest.managedInstructions?.path ?? 'AGENTS.md') !== 'AGENTS.md') throw new Error('The install manifest records managed instructions outside AGENTS.md; refusing.');
+  const agentsFile = path.join(args.root, 'AGENTS.md');
   const agentsText = await exists(agentsFile) ? await readFile(agentsFile, 'utf8') : '';
   const block = manifest.managedInstructions?.content || '';
   const instructionsClean = Boolean(block) && sha256(block) === manifest.managedInstructions?.sha256 && agentsText.includes(block);
   const modified = [...files.filter((item) => item.present && !item.clean).map((item) => item.path), ...units.filter((item) => item.present && !item.clean).map((item) => item.path)];
   // The per-user dashboard is removed only while it is exactly what this
-  // installation wrote; otherwise another workspace or a person now owns it.
-  const dashboardFiles = [];
-  if (manifest.dashboard?.installed && manifest.dashboard.service) {
-    const service = await readFile(manifest.dashboard.service, 'utf8').catch(() => null);
-    dashboardFiles.push({ path: manifest.dashboard.service, present: service !== null, clean: service !== null && sha256(service) === manifest.dashboard.serviceSha256 });
-    for (const dropIn of manifest.dashboard.dropIns ?? []) {
-      const content = await readFile(dropIn, 'utf8').catch(() => null);
-      dashboardFiles.push({ path: dropIn, present: content !== null, clean: content !== null && sha256(content) === manifest.dashboard.dropInSha256 });
-    }
-  }
-  const dashboardOwned = dashboardFiles.length > 0 && dashboardFiles[0].clean;
-  const retained = [...(manifest.retainedOnUninstall || []), ...(dashboardFiles.length && !dashboardOwned ? [`${manifest.dashboard.service} (changed since install)`] : [])];
-  const plan = { version: 3, action: args.action, readOnly: args.action.endsWith('-plan'), installStatus: manifest.status ?? 'installed', queue: manifest.queue, workerAgent: manifest.workerAgent, files, units, dashboard: dashboardFiles, instructionsClean, modified, retained, ready: modified.length === 0 && instructionsClean };
+  // installation wrote and no other integration in this workspace still uses
+  // it; otherwise only this integration's gateway drop-in goes.
+  const dashboard = await dashboardRemoval({ root: args.root, platform: 'openclaw', manifest, systemdDir, sha256 });
+  const dashboardFiles = dashboard.files;
+  const dashboardOwned = dashboard.owned;
+  const dashboardShared = dashboardOwned && dashboard.sharedWith.length > 0;
+  const retained = [
+    ...(manifest.retainedOnUninstall || []),
+    ...(dashboardFiles.length && !dashboardOwned ? [`${dashboardFiles[0].path} (changed since install)`] : []),
+    ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : [])
+  ];
+  const plan = { version: 3, action: args.action, readOnly: args.action.endsWith('-plan'), installStatus: manifest.status ?? 'installed', queue: manifest.queue, workerAgent: manifest.workerAgent, files, units, dashboard: dashboardFiles, dashboardRemoved: dashboardOwned && !dashboardShared, instructionsClean, modified, retained, ready: modified.length === 0 && instructionsClean };
   if (args.action === 'uninstall') {
     if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
-    const timer = units.find((item) => item.unit?.endsWith('.timer'));
+    const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
+    const timer = units.find((item) => item.unit.endsWith('.timer'));
     if (timer) {
-      const stopped = await run(manifest.systemctlBin || 'systemctl', ['--user', 'disable', '--now', timer.unit], args.root);
+      const stopped = await run(systemctlBin, ['--user', 'disable', '--now', timer.unit], args.root);
       if (stopped.code !== 0) throw new Error(`Cannot disable Loop scheduler timer ${timer.unit}: ${stopped.stderr || stopped.stdout}`);
     }
     for (const item of files) if (item.present && item.clean) await rm(path.join(args.root, item.path), { force: true });
     for (const item of units) if (item.present && item.clean) await rm(item.path, { force: true });
-    if (dashboardOwned) {
-      const stopped = await run(manifest.systemctlBin || 'systemctl', ['--user', 'stop', manifest.dashboard.unit || 'loop-engineering-dashboard.service'], args.root);
+    if (dashboardShared) {
+      for (const item of dashboardFiles) if (item.gateway === 'openclaw' && item.present && item.clean) await rm(item.path, { force: true });
+    } else if (dashboardOwned) {
+      const stopped = await run(systemctlBin, ['--user', 'stop', 'loop-engineering-dashboard.service'], args.root);
       if (stopped.code !== 0) throw new Error(`Cannot stop the Dashboard service: ${stopped.stderr || stopped.stdout}`);
       for (const item of dashboardFiles) if (item.present && item.clean) await rm(item.path, { force: true });
     }
-    const reload = await run(manifest.systemctlBin || 'systemctl', ['--user', 'daemon-reload'], args.root);
+    const reload = await run(systemctlBin, ['--user', 'daemon-reload'], args.root);
     if (reload.code !== 0) throw new Error(`Cannot reload user systemd units: ${reload.stderr || reload.stdout}`);
     await writeFile(agentsFile, agentsText.replace(block, ''));
     await rm(manifestFile, { force: true });
     plan.status = 'uninstalled'; plan.readOnly = false;
   } else if (args.action === 'upgrade') {
     if (!plan.ready) throw new Error(`Refusing upgrade because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
+    const workerAgent = String(manifest.workerAgent ?? '');
+    if (!/^[a-zA-Z0-9._-]+$/.test(workerAgent)) throw new Error('The install manifest records an invalid worker agent; refusing.');
+    const listen = manifest.dashboard?.listen === 'tailscale' ? 'tailscale' : 'localhost';
+    const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
+    const openclawBin = await trustedBinary({ explicit: args.openclawBin, recorded: manifest.openclawBin, defaultName: 'openclaw', flag: '--openclaw-bin' });
+    const tailscaleBin = listen === 'tailscale' ? await trustedBinary({ explicit: args.tailscaleBin, recorded: manifest.dashboard?.tailscaleBin, defaultName: 'tailscale', flag: '--tailscale-bin' }) : 'tailscale';
     const installer = fileURLToPath(new URL('./openclaw-install.mjs', import.meta.url));
-    const result = await new Promise((resolve) => {
-      const child = spawn(process.execPath, [installer, '--root', args.root, '--queue', manifest.queue, '--worker-agent', manifest.workerAgent, '--language', manifest.language || 'en', '--openclaw-bin', manifest.openclawBin || 'openclaw', '--systemctl-bin', manifest.systemctlBin || 'systemctl', '--dashboard-listen', manifest.dashboard?.listen || 'localhost', '--tailscale-bin', manifest.dashboard?.tailscaleBin || 'tailscale', '--confirm-install', '--force', '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let stdout = ''; let stderr = ''; child.stdout.on('data', (c) => { stdout += c; }); child.stderr.on('data', (c) => { stderr += c; });
-      child.on('close', (code) => resolve({ code, stdout, stderr }));
-    });
+    const result = await run(process.execPath, [installer, '--root', args.root, '--queue', queue, '--worker-agent', workerAgent, '--language', manifest.language === 'zh' ? 'zh' : 'en', '--openclaw-bin', openclawBin, '--systemctl-bin', systemctlBin, '--dashboard-listen', listen, '--tailscale-bin', tailscaleBin, '--confirm-install', '--force', '--json'], args.root);
     if (result.code !== 0) throw new Error(`upgrade installer failed: ${result.stderr || result.stdout}`);
     plan.status = 'upgraded'; plan.readOnly = false;
   } else plan.status = plan.ready ? 'ready' : 'review_required';

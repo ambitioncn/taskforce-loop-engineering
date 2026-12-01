@@ -221,7 +221,13 @@ units, and the exact managed `AGENTS.md` block. Upgrade/uninstall refuses when
 managed content was edited. Upgrade installs and enables the scheduler for
 older managed integrations. Uninstall first disables the timer, then removes
 only clean managed files, units, and that exact instructions block; queue
-runtime is explicitly retained.
+runtime is explicitly retained. The manifest lives in the workspace, so the
+manager only touches units in your own systemd user directory and only runs
+`systemctl`/`openclaw`/`tailscale` as found on `PATH`; if the install used other
+binaries, pass them again with `--systemctl-bin`, `--openclaw-bin` or
+`--tailscale-bin`. One integration manages one queue: to change `--queue`,
+uninstall first. The per-user Dashboard stays while another integration in the
+same workspace (Hermes) still records it.
 
 The manifest is written before the scheduler is enabled, so an install that
 fails part-way can still be uninstalled. Reinstalling (for example with another
@@ -304,9 +310,12 @@ refuses while a generated file, scheduler unit or the managed `AGENTS.md` block
 was edited after install, disables the scheduler timer, removes the generated
 files, units and managed block, and stops and removes the Dashboard service and
 `hermes-gateway.service` drop-in only while they are still what this install
-wrote. Queue runtime and evidence under `runtime/loops/<queue>/` and
-`configs/loops/workspace-health.json` are kept. Upgrade by rerunning the
-installer with `--confirm-install --force`.
+wrote and no OpenClaw integration in the workspace still uses the Dashboard.
+Queue runtime and evidence under `runtime/loops/<queue>/` and
+`configs/loops/workspace-health.json` are kept. A non-default systemctl used at
+install must be passed again with `--systemctl-bin`. Upgrade by rerunning the
+installer with `--confirm-install --force`; to change `--queue`, uninstall
+first.
 
 ## Commands
 

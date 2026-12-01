@@ -125,7 +125,9 @@ const platforms = {
     installArgs: (w) => ['--root', w.root, '--queue', 'e2e-tasks', '--openclaw-bin', w.mocks.openclaw, '--systemctl-bin', w.mocks.systemctl, '--worker-agent', 'builder', '--language', 'en'],
     doctor: (pkg, w) => node(pkg, 'openclaw-doctor.mjs', ['--root', w.root, '--queue', 'e2e-tasks', '--worker-agent', 'builder', '--openclaw-bin', w.mocks.openclaw, '--json'], w),
     smoke: (pkg, w) => node(pkg, 'openclaw-smoke.mjs', ['--root', w.root, '--queue', 'e2e-tasks', '--worker-agent', 'builder', '--openclaw-bin', w.mocks.openclaw, '--loop-bin', path.join(pkg, 'bin/loop-engineering.mjs'), '--json'], w),
-    manage: (pkg, w, args) => node(pkg, 'openclaw-manage.mjs', ['--root', w.root, ...args, '--json'], w),
+    // The manifest is workspace data, so the manager only runs non-default
+    // binaries that are named explicitly.
+    manage: (pkg, w, args) => node(pkg, 'openclaw-manage.mjs', ['--root', w.root, ...args, '--systemctl-bin', w.mocks.systemctl, '--openclaw-bin', w.mocks.openclaw, '--json'], w),
     async upgrade(pkg, w, L) {
       const plan = await this.manage(pkg, w, ['--action', 'upgrade-plan']);
       check(`${L}: upgrade-plan is ready and read-only`, plan.code === 0 && json(plan).status === 'ready' && json(plan).readOnly === true, plan.stderr || plan.stdout);

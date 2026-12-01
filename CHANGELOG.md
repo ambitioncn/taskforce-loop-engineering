@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Installers, managers, doctors and dashboard:
+  - Security: the OpenClaw installer validates an automatically selected worker agent id and embeds agent ids in the generated dispatcher as JSON strings, so an agent id cannot inject code.
+  - Security: `openclaw-manage` and `hermes-manage` no longer trust paths or binaries from the workspace install manifest. They act only on units in your own systemd user directory and run `systemctl`/`openclaw`/`tailscale` from `PATH`; pass `--systemctl-bin`, `--openclaw-bin` or `--tailscale-bin` if you installed with other binaries. `openclaw-manage` no longer crashes on a missing binary.
+  - Security: a dashboard bound to a non-loopback address checks the Host header (the bound address:port or `--allowed-host`); the Tailscale autostart allows its own address. Upgrade note: a hand-run `dashboard-serve` on a wildcard or other non-loopback bind needs `--allowed-host name:port` for each name used to reach it.
+  - Reinstalling with a different `--queue` is refused instead of leaving the old scheduler timer enabled and untracked; uninstall first to change queues. Timers already orphaned by an earlier queue switch must be disabled and removed by hand.
+  - Uninstalling OpenClaw or Hermes keeps the shared dashboard while the other integration in the same workspace still uses it, and removes only its own gateway drop-in.
+  - `hermes-doctor` and `openclaw-doctor` fail when the scheduler unit files or the managed `AGENTS.md` block are missing.
+  - The Hermes dispatcher caps the task body at 8 KiB like OpenClaw (the worker reads the full task from `LOOP_TASK_FILE`) and reports a failed Hermes launch cleanly instead of crashing on very large tasks.
+  - The dashboard no longer returns 500 on every endpoint when an execution-ledger step has no `step_id`.
+  - Upgrade note: generated files change. OpenClaw: run `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` (add `--systemctl-bin`/`--openclaw-bin`/`--tailscale-bin` if you installed with non-PATH binaries). Hermes: rerun `loop-engineering-hermes-install --confirm-install --force` with the same `--queue` and `--language`.
 - CLI behaviour:
   - Unknown flags (including `--flag=value`) are rejected with exit 1 instead of being ignored; a typo such as `run-queue-drain --max-task 1` used to drain every task. Upgrade note: scripts that passed misspelled or unsupported flags now fail.
   - `queue-revision-plan` and `queue-revision-next` apply `configs/loops/queues/<queue>.json` when `--config` is omitted, so the queue's `revisionPolicy` (e.g. `maxRevisionRounds`) is no longer replaced by defaults.

@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 // Helpers shared by the OpenClaw and Hermes integration installers.
 
@@ -58,4 +59,83 @@ export async function installDashboardUnlessShared({ root, listen, tailscaleBin,
     dropIns: report.gatewayDropIns,
     dropInSha256: report.dropInSha256
   };
+}
+
+// The per-user systemd directory the installers write units into. Managers
+// compute it themselves instead of trusting paths from a workspace manifest.
+export function userSystemdDir(env = process.env) {
+  return path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || '', '.config'), 'systemd', 'user');
+}
+
+export async function resolveExecutable(command) {
+  const exists = (file) => access(file).then(() => true, () => false);
+  if (path.isAbsolute(command) || command.includes(path.sep)) {
+    const resolved = path.resolve(command);
+    if (!await exists(resolved)) throw new Error(`Executable not found: ${resolved}`);
+    return resolved;
+  }
+  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(dir, command);
+    if (await exists(candidate)) return candidate;
+  }
+  throw new Error(`Executable not found on PATH: ${command}`);
+}
+
+// Install manifests live in the workspace, where a worker can edit them, so a
+// program a manifest names is only run when it is what the default name
+// resolves to on PATH, or when the operator names it with the flag.
+export async function trustedBinary({ explicit, recorded, defaultName, flag }) {
+  if (explicit) return resolveExecutable(explicit);
+  const value = typeof recorded === 'string' && recorded ? recorded : defaultName;
+  const onPath = await resolveExecutable(defaultName).catch(() => null);
+  if (value === defaultName) {
+    if (!onPath) throw new Error(`Executable not found on PATH: ${defaultName}; pass ${flag} <path>.`);
+    return onPath;
+  }
+  if (path.isAbsolute(value) && path.resolve(value) === onPath) return onPath;
+  throw new Error(`The install manifest records ${flag.slice(2)} ${JSON.stringify(value)}, which is not ${defaultName} on PATH. The manifest is workspace data and is not trusted to choose a program to run; check that program, then rerun with ${flag} ${JSON.stringify(value)}.`);
+}
+
+// The dashboard unit and gateway drop-ins exactly where
+// dashboard-autostart-install writes them.
+export function dashboardPaths(systemdDir) {
+  return {
+    service: path.join(systemdDir, 'loop-engineering-dashboard.service'),
+    dropIns: {
+      openclaw: path.join(systemdDir, 'openclaw-gateway.service.d', 'loop-engineering-dashboard.conf'),
+      hermes: path.join(systemdDir, 'hermes-gateway.service.d', 'loop-engineering-dashboard.conf')
+    }
+  };
+}
+
+const integrationManifests = { openclaw: 'runtime/loop-engineering-openclaw-install.json', hermes: 'runtime/loop-engineering-hermes-install.json' };
+
+// Other integrations in this workspace whose manifest still records the
+// shared per-user dashboard as installed.
+export async function otherDashboardUsers(root, platform) {
+  const users = [];
+  for (const [other, relative] of Object.entries(integrationManifests)) {
+    if (other === platform) continue;
+    const manifest = await readFile(path.join(root, relative), 'utf8').then(JSON.parse).catch(() => null);
+    if (manifest?.dashboard?.installed) users.push(other);
+  }
+  return users;
+}
+
+// The dashboard files an uninstall of `platform` may remove: everything when
+// no other integration in the workspace still uses the dashboard, otherwise
+// only this integration's gateway drop-in. Paths come from the manager's own
+// systemd directory, never from the manifest.
+export async function dashboardRemoval({ root, platform, manifest, systemdDir, sha256 }) {
+  if (!manifest.dashboard?.installed) return { files: [], owned: false, sharedWith: [] };
+  const expected = dashboardPaths(systemdDir);
+  const read = (file) => readFile(file, 'utf8').catch(() => null);
+  const service = await read(expected.service);
+  const files = [{ path: expected.service, kind: 'service', present: service !== null, clean: service !== null && sha256(service) === manifest.dashboard.serviceSha256 }];
+  for (const [owner, file] of Object.entries(expected.dropIns)) {
+    const content = await read(file);
+    files.push({ path: file, kind: 'dropIn', gateway: owner, present: content !== null, clean: content !== null && sha256(content) === manifest.dashboard.dropInSha256 });
+  }
+  const sharedWith = await otherDashboardUsers(root, platform);
+  return { files, owned: files[0].clean, sharedWith };
 }

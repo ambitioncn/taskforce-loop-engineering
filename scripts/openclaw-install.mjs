@@ -83,7 +83,9 @@ async function resolveWorkerAgent(args) {
     return { workerAgent: args.workerAgent, selection: 'explicit', availableAgents: ids };
   }
   if (ids.includes('main')) return { workerAgent: 'main', selection: 'default_main', availableAgents: ids };
-  if (ids.length === 1) return { workerAgent: ids[0], selection: 'only_available', availableAgents: ids };
+  // An id reported by the OpenClaw CLI is embedded in generated scripts, so it
+  // is held to the same rule as --worker-agent.
+  if (ids.length === 1) return { workerAgent: safeId(ids[0], 'worker agent'), selection: 'only_available', availableAgents: ids };
   throw new Error(`Cannot choose a worker agent automatically. Available agents: ${ids.join(', ') || 'none'}. Pass --worker-agent <id>; create the agent first if needed.`);
 }
 
@@ -169,7 +171,7 @@ const prompt = [
 ].join('\\n');
 const child = spawn(${JSON.stringify(openclawBin)}, [
   'agent', '--agent', ${JSON.stringify(workerAgent)},
-  '--session-key', \`agent:${workerAgent}:loop-task-\${task.id}-g\${sessionGeneration}\`,
+  '--session-key', \`agent:\${${JSON.stringify(workerAgent)}}:loop-task-\${task.id}-g\${sessionGeneration}\`,
   '--message', prompt, '--json', '--timeout', '1800'
 ], { cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 process.exitCode = await observeOpenClawWorker(child);
@@ -417,10 +419,20 @@ async function main() {
   };
   const conflicts = [];
   for (const [kind, file] of Object.entries(files)) if (!['instructions', 'workspaceHealth', 'manifest'].includes(kind) && await exists(file)) conflicts.push(path.relative(args.root, file));
+  // One integration manages one queue. Switching in place would leave the old
+  // queue's scheduler timer enabled and drop it from the manifest, so neither
+  // --force nor uninstall would ever remove it.
+  const previousQueue = await readFile(files.manifest, 'utf8').then((value) => JSON.parse(value).queue).catch(() => undefined);
+  const queueSwitch = previousQueue !== undefined && previousQueue !== args.queue
+    ? `This workspace's OpenClaw integration manages queue ${previousQueue}. Uninstall it first (loop-engineering-openclaw-manage --action uninstall --confirm-uninstall), then install queue ${args.queue}.`
+    : null;
+  if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
   const dashboardDescription = args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to openclaw-gateway.service';
   const confirmationSummary = { targetPlatform: 'OpenClaw', platformCli: args.openclawBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${schedulerTimer}`, dashboard: dashboardDescription, humanGate: 'Dashboard + source-bound chat Gate Command bridge', notificationTarget: text(args.language, 'source-bound at runtime (original OpenClaw conversation)', '运行时绑定到原始 OpenClaw 会话'), writesEnabled: args.confirmInstall };
   const report = { version: 1, platform: 'openclaw', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerSelection: worker.selection, availableAgents: worker.availableAgents, workerValidated: true, createsWorkerAgent: false, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, scheduler: { required: true, unit: schedulerUnit, timer: schedulerTimer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'openclaw-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
   report.next = args.confirmInstall ? text(args.language, 'Run loop-engineering-openclaw-doctor, then route a harmless smoke task.', '运行 loop-engineering-openclaw-doctor，然后路由一个无害的冒烟任务。') : text(args.language, 'Review this plan, then rerun with --confirm-install.', '检查此计划，然后使用 --confirm-install 重新运行。');
+  if (queueSwitch) report.queueSwitch = queueSwitch;
+  if (queueSwitch && args.confirmInstall) throw new Error(`Refusing to switch queues: ${queueSwitch}`);
   if (conflicts.length && !args.force && args.confirmInstall) throw new Error(`Refusing to overwrite: ${conflicts.join(', ')}. Use --force after review.`);
   if (!args.json) console.log(formatConfirmationSummary(confirmationSummary, args.language));
   if (args.confirmInstall) {
