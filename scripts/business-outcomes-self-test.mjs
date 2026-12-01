@@ -688,3 +688,13 @@ test("an edit made by one dispatch attempt and reverted by a retry in the same r
   assert.match(JSON.stringify(result.run.verification), /source-impact suite does not cover/);
   assert.equal(result.run.acceptanceReviews.accepted, 0);
 });
+
+test("a ready business checkpoint with a null sequence is not skipped by post-dispatch verification", async () => {
+  const { root } = await enrolled("null-sequence");
+  const worker = path.join(root, "null-seq-worker.mjs");
+  await writeFile(worker, realWorker("cp-null.json").replace("sequence:1", "sequence:null"));
+  const result = await runQueueOnce(root, runOpts("null-sequence", worker));
+  assert.equal(result.run.acceptanceReviews.accepted, 0, JSON.stringify(result.run.acceptanceReviews));
+  assert.equal(result.run.status, "verify_failed", JSON.stringify(result.run.finalJudgement));
+  assert.match(JSON.stringify(result.run.verification), /requires a nonnegative integer sequence/);
+});
