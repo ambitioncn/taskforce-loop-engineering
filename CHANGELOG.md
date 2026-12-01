@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Durability and locks:
+  - Queue lease renewal can no longer write a released queue lock back or overwrite a lock another runner took over: locks carry a token, renewal runs inside the reclaim mutex, and the runner waits for an in-flight renewal before releasing. Locks written by older versions (no token) still match on pid and `acquiredAt`.
+  - Atomic JSON writes (queue state, execution ledger, action reservations, state kernel, outcome and verification receipts, human gates, journal snapshots) fsync the file before rename and the directory after, so a power loss cannot leave an empty file.
+  - Journal checkpoints run under the append mutex with a unique temporary file and accept `{ lastChecksum }` to refuse a stale state; `restore` removes destination files the backup lacks, such as an old `snapshot.json`.
+  - Concurrent business-outcome verifications and scheduler ticks no longer lose each other's ledger entries or counters.
+  - A crash-left supervised-verification `launch.lock` (dead same-host owner, or ownerless for over 10 minutes) and an empty Human Gate lock file (older than 5 s) are recovered automatically.
 - Queue, gate and installer edge cases:
   - `queue-peek` lists queued tasks in the order the runner takes them (requeued continuations wait behind tasks queued earlier).
   - `code-task-finish` removes the worktree under the queue lock: it refuses an active task before applying, and keeps the worktree of a queued task while another runner holds the lock (`task_in_progress`).
