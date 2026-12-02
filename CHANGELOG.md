@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Gates and runner (follow-up):
+  - A task whose run continues (back to the inbox) keeps a gate raised during the run for an authorization needed now: the next notify pass parks it and the person's reply is accepted. Since the previous fixes, the run closed that gate, so whether the person was asked depended on timing. Runs and acceptance refreshes now close a task's gates only when the task is settled in `done/`; reconciliation still supersedes gates that are no longer valid.
+  - The runner's final move waits up to 75 seconds for the gate lock, long enough to reclaim a lock left by a holder that died in another container or host, and finishes without it (recorded as `gateLockUnavailable`) if a live holder keeps it longer. Before, a 30-second timeout threw out of the run, left the task in `active/` without a run record, and the next run dispatched the worker again.
+  - Orphan recovery moves tasks under the gate lock, so a reply arriving at that moment can no longer miss the task and close its gate as `task_missing`.
+  - Queue leases set in queue config or with `--lease-ms` for a queue runner must be at least 10 seconds: a 1-second lease could expire while a healthy runner was busy classifying a large output, and the task was dispatched again.
+  - Upgrade note: queue configs or `run-queue` commands with `leaseMs` below 10000 are now rejected (the default lease is the task timeout, 30 minutes).
 - Redaction (performance and coverage):
   - Redacting a long string could take seconds to hours: the URL-password rule rescanned the rest of a long hyphenated or dotted word (a slug, a minified asset, a log line without spaces) from every word in it, and the `Cookie:` and `curl -u` rules rescanned the rest of the line from every repeated header or command. Every rule is now linear; a 1 MB string of any of these shapes redacts in tens of milliseconds, so a large task title, checkpoint summary or step output can no longer stall the dashboard, the ledger or evidence writing.
   - The operator dashboard kept up to 20,000 scanned strings (with any secrets in them) in a process-wide table for the life of the server, so its memory grew with every refresh of a changing workspace. Scanned strings are now remembered only while one projection is built, and the same large string is no longer scanned twice in one projection. Build time on a 2 MB workspace is unchanged.

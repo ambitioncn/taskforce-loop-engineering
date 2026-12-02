@@ -7,10 +7,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, readdir, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
-import { enqueueTask, loadQueueConfig, runCommand, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
+import { enqueueTask, loadQueueConfig, notifyHumanInputRequests, resolveHumanInput, runCommand, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
 import { acquireFileMutex, releaseFileMutex } from '../lib/file-mutex.mjs';
 import { TransactionalStateKernel } from '../lib/transactional-state-kernel.mjs';
 import { createHumanGate, executeGateCommand } from '../lib/human-gate-command.mjs';
@@ -275,8 +275,9 @@ test('queue config rejects timer values Node cannot schedule and leases too shor
   await assert.rejects(loadQueueConfig(root, await write({ progressHeartbeatMs: 3_000_000_000 })), /progressHeartbeatMs/);
   await assert.rejects(loadQueueConfig(root, await write({ checkpointPollMs: 3_000_000_000 })), /checkpointPollMs/);
   await assert.rejects(loadQueueConfig(root, await write({ progressNotifyTimeoutMs: 3_000_000_000 })), /progressNotifyTimeoutMs/);
-  await assert.rejects(loadQueueConfig(root, await write({ leaseMs: 200 })), /leaseMs must be at least 1000/);
-  await loadQueueConfig(root, await write({ progressHeartbeatMs: 0, checkpointPollMs: 0, leaseMs: 1000 }));
+  await assert.rejects(loadQueueConfig(root, await write({ leaseMs: 200 })), /leaseMs must be at least 10000/);
+  await assert.rejects(loadQueueConfig(root, await write({ leaseMs: 5000 })), /leaseMs must be at least 10000/);
+  await loadQueueConfig(root, await write({ progressHeartbeatMs: 0, checkpointPollMs: 0, leaseMs: 10_000 }));
 });
 
 test('an oversized heartbeat interval passed to the library does not fire every millisecond', async () => {
@@ -401,4 +402,85 @@ test('runCommand reports which stream was truncated and never starts a tail insi
     assert.ok(emoji.stdout.isWellFormed(), 'the kept tail is well-formed UTF-16');
     assert.equal(emoji.stdoutTruncated, true);
   }
+});
+
+// ---- Round 6: gates closed by the run, gate-lock waits, orphan recovery, configured leases ----
+
+test('a run that continues keeps a gate raised during it for an authorization needed now', async () => {
+  const root = await temp('lock-lease-deferred-');
+  const queue = 'regress';
+  await enqueueTask(root, { queue, title: 'fix bug', task: 'Fix the login redirect bug in the auth module.', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+  const worker = path.join(root, 'worker.mjs');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { notifyHumanInputRequests } from ${JSON.stringify(new URL('../lib/core.mjs', import.meta.url).href)};
+const dir = path.join(process.env.LOOP_CHECKPOINTS_DIR, '..');
+const plan = JSON.parse(await readFile(path.join(dir, 'dev_plan.json'), 'utf8'));
+const schema = plan.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), JSON.stringify({
+  task_id: plan.task_id, checkpoint_id: schema.checkpoint_id, milestone_id: schema.milestone_id,
+  revises_checkpoint_id: schema.revises_checkpoint_id, sequence: Number(schema.checkpoint_id.slice(2)), created_at: new Date().toISOString(),
+  summary: 'work', files_changed: [], verification: ['npm test passed'], blockers: [], risks: [], status: 'ready_for_acceptance',
+  deferred_gates: [{ id: 'prod', action: 'production_deploy', required_authority: 'Owner authorization for the production deploy.', authorization_state: 'missing', needed_when: 'now', materialize: true }] }));
+// A scheduled notify pass that happens to run while this task is active.
+await notifyHumanInputRequests(${JSON.stringify(root)}, { queue: ${JSON.stringify(queue)}, notifyCommand: '/bin/true' });
+`);
+  const run = await runQueueOnce(root, { queue, dispatcher: `"${process.execPath}" "${worker}"`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.notEqual(run.status, 'completed');
+  const gatesDir = path.join(root, 'runtime/loops', queue, 'human-input/gates');
+  const gates = await Promise.all((await readdir(gatesDir)).map(async (f) => JSON.parse(await readFile(path.join(gatesDir, f), 'utf8'))));
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].status, 'waiting_for_human', 'the run did not close the gate');
+  const again = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.deepEqual((await readdir(path.join(root, 'runtime/loops', queue, 'waiting'))).length, 1, 'the next notify pass parks the task');
+  const reply = await resolveHumanInput(root, { queue, gateId: gates[0].gate_id, input: 'approved, deploy', nonSecretInput: true });
+  assert.equal(reply.outcome, 'resolved_and_requeued', JSON.stringify(again.results));
+});
+
+test('the final move waits out a gate lock left by a dead holder in another namespace instead of failing the run', async () => {
+  const root = await temp('lock-lease-gatelock-');
+  const queue = 'q';
+  await enqueueTask(root, { queue, title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const q = path.join(root, 'runtime/loops', queue);
+  const lock = path.join(q, 'human-input', 'gates.lock');
+  const owner = JSON.stringify({ ...lockOwnerIdentity(), pid: 77, pid_ns: 'pid:[4026539999]', token: 'x' });
+  const dispatcher = `mkdir -p '${lock}' && printf '%s' '${owner}' > '${lock}/owner.json'; exit 1`;
+  // The other holder heartbeats for 5 s, then dies.
+  let beats = 0;
+  const heartbeat = setInterval(async () => { try { await access(lock); if (beats++ < 5) { const now = new Date(); await utimes(lock, now, now); } } catch {} }, 1000);
+  try {
+    const result = await runQueueOnce(root, { queue, dispatcher, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+    assert.notEqual(result.status, 'lease_lost');
+  } finally {
+    clearInterval(heartbeat);
+  }
+  assert.equal((await readdir(path.join(q, 'active'))).length, 0, 'the task left active/');
+  assert.equal((await readdir(path.join(q, 'runs'))).length, 1, 'the run was recorded');
+});
+
+test('orphan recovery waits for the gate lock, so a reply never sees the task in neither directory', async () => {
+  const root = await temp('lock-lease-orphan-');
+  const queue = 'orph';
+  const { task } = await enqueueTask(root, { queue, title: 'job', task: 'Fix the login redirect bug in the auth module.' });
+  const q = (d) => path.join(root, 'runtime/loops', queue, d);
+  await rename(path.join(q('inbox'), `${task.id}.json`), path.join(q('active'), `${task.id}.json`)); // its runner crashed
+  const { withFileMutex } = await import('../lib/file-mutex.mjs');
+  let sawActiveWhileLocked = false;
+  const run = withFileMutex(path.join(q('human-input'), 'gates.lock'), { timeoutMs: 5000 }, async () => {
+    const pending = runQueueOnce(root, { queue, dispatcher: 'true', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    sawActiveWhileLocked = (await readdir(q('active'))).includes(`${task.id}.json`) && !(await readdir(q('inbox'))).includes(`${task.id}.json`);
+    return { pending }; // not awaited here: the run needs the lock released
+  });
+  const result = await (await run).pending;
+  assert.ok(sawActiveWhileLocked, 'the orphan was not moved while another process held the gate lock');
+  assert.equal((result.run?.orphanRecovered ?? result.orphanRecovered).length, 1);
+});
+
+test('configured queue leases must be at least 10 seconds', async () => {
+  const root = await temp('lock-lease-config10-');
+  const { mergeQueueOptions } = await import('../lib/core.mjs');
+  assert.throws(() => mergeQueueOptions({ queue: 'q' }, { leaseMs: 5000 }), /at least 10000/);
+  assert.equal(mergeQueueOptions({ queue: 'q' }, { leaseMs: 10_000 }).leaseMs, 10_000);
+  assert.ok(root);
 });
