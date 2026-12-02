@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   applyBreaker,
+  MAX_TIMER_MS,
   codeWorktreeDiff,
   codeWorktreeCleanup,
   codeWorktreeCleanupPlan,
@@ -133,6 +134,9 @@ function parseArgs(argv) {
     // negative timeout, lease or attempt count disables the safeguard.
     const positive = () => integer(value(), { min: 1 });
     const nonNegative = () => integer(value(), { min: 0 });
+    // Millisecond values that end up in a timer: Node fires a setTimeout
+    // above 2^31-1 ms after 1 ms, so a huge --timeout-ms would kill at once.
+    const positiveMs = () => integer(value(), { min: 1, max: MAX_TIMER_MS });
     if (a === '--root') args.root = path.resolve(value());
     else if (a === '--config') args.config = value();
     else if (a === '--queue') args.queue = value();
@@ -149,9 +153,9 @@ function parseArgs(argv) {
     else if (a === '--file') args.file = value();
     else if (a === '--dispatcher') args.dispatcher = value();
     else if (a === '--preflight-config') args.preflightConfig = value();
-    else if (a === '--timeout-ms') args.timeoutMs = positive();
-    else if (a === '--lease-ms') args.leaseMs = positive();
-    else if (a === '--stale-active-ms') args.staleActiveMs = positive();
+    else if (a === '--timeout-ms') args.timeoutMs = positiveMs();
+    else if (a === '--lease-ms') args.leaseMs = positiveMs();
+    else if (a === '--stale-active-ms') args.staleActiveMs = positiveMs();
     else if (a === '--initial-interval') args.initialIntervalMs = value();
     else if (a === '--min-interval') args.minIntervalMs = value();
     else if (a === '--max-interval') args.maxIntervalMs = value();
@@ -160,7 +164,7 @@ function parseArgs(argv) {
     else if (a === '--progress-report-idle-interval') args.progressReportIdleIntervalMs = value();
     else if (a === '--max-attempts') args.maxAttempts = positive();
     else if (a === '--max-tasks') args.maxTasks = positive();
-    else if (a === '--retry-delay-ms') args.retryDelayMs = nonNegative();
+    else if (a === '--retry-delay-ms') args.retryDelayMs = integer(value(), { min: 0, max: MAX_TIMER_MS });
     else if (a === '--retry-exit-codes') args.retryExitCodes = value().split(',').filter(Boolean).map((v) => integer(v));
     else if (a === '--check') {
       if (!args.checks) args.checks = [];
@@ -236,9 +240,9 @@ function parseArgs(argv) {
       }
       args.now = new Date(ms).toISOString();
     }
-    else if (a === '--reminder-interval-ms') args.reminderIntervalMs = positive();
-    else if (a === '--escalation-interval-ms') args.escalationIntervalMs = positive();
-    else if (a === '--wait-timeout-ms') args.waitTimeoutMs = positive();
+    else if (a === '--reminder-interval-ms') args.reminderIntervalMs = positiveMs();
+    else if (a === '--escalation-interval-ms') args.escalationIntervalMs = positiveMs();
+    else if (a === '--wait-timeout-ms') args.waitTimeoutMs = positiveMs();
     else if (a === '--max-reminders') args.maxReminders = nonNegative();
     else if (a === '--decision') args.decision = value();
     else if (a === '--revision') args.revision = nonNegative();
@@ -1727,7 +1731,8 @@ Advanced compatibility commands:
   loop-engineering queue-lineage --queue name --task-id id [--root <workspace>] [--json]
   loop-engineering queue-human-input-notify --queue name (--notify-command "command" | --dry-run) [--root <workspace>] [--json]
   loop-engineering queue-human-input-resolve --queue name --gate-id task:checkpoint (--input "response" | --input-file file | --input-stdin) [--secret-input | --non-secret-input] [--source-message-id id] [--root <workspace>] [--json]
-    (for secrets prefer --input-stdin or --input-file with mode 600: --input is visible in ps and shell history)
+    (for secrets prefer --input-stdin or --input-file with mode 600: --input is visible in ps and shell history;
+    a relative --input-file is resolved against --root, an absolute path is used as is)
   loop-engineering queue-lineage-bundle --queue name --task-id id [--output review.md] [--force] [--root <workspace>] [--json]
   loop-engineering queue-human-decision --queue name --task-id id --decision approve|request_changes|reject [--comment "..."] [--enqueue-revision] [--strategy "Changed strategy" | --strategy-file file.md] [--force] [--root <workspace>] [--json]
   loop-engineering workflow-metrics --queue name [--limit 100] [--root <workspace>] [--json]
@@ -2187,7 +2192,9 @@ async function humanInputFromArgs(args) {
   const sources = [args.input !== undefined, args.inputFile !== undefined, args.inputStdin === true].filter(Boolean).length;
   if (sources > 1) throw new Error('Use only one of --input, --input-file and --input-stdin.');
   if (args.inputFile !== undefined) {
-    const file = path.resolve(args.inputFile);
+    // Relative paths resolve against --root like every other file flag;
+    // absolute paths (a secret kept outside the workspace) still work.
+    const file = path.resolve(args.root, args.inputFile);
     const info = await stat(file);
     if (!info.isFile()) throw new Error(`--input-file is not a regular file: ${args.inputFile}`);
     if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
@@ -3732,6 +3739,18 @@ function workflowFileFromArg(workflow) {
     : path.join('.github', 'workflows', value);
 }
 
+// Workflows generated before the published-package form invoked
+// `node packages/loop-engineering/bin/loop-engineering.mjs`, a path that only
+// exists inside this repository. Each revision CI command must be run by the
+// npx form or by an installed `loop-engineering` (or `agent-loop`) bin.
+function unrunnableRevisionCiInvocations(content) {
+  const runnable = /(?:^|[\s;&|(])(?:npx\s+(?:(?:--yes|-y)\s+)?(?:(?:-p|--package)(?:\s+|=)\S+\s+)?)?(?:loop-engineering|agent-loop)\s+queue-revision-ci-(?:bootstrap|check)\b/;
+  return String(content).split(/\r?\n/)
+    .filter((line) => /queue-revision-ci-(?:bootstrap|check)\b/.test(line) && !line.trim().startsWith('#'))
+    .filter((line) => !/\bname:/.test(line) && !runnable.test(line))
+    .map((line) => line.trim());
+}
+
 function pushDoctorCheck(checks, id, level, ok, detail) {
   checks.push({ id, level, ok: Boolean(ok), detail });
 }
@@ -3759,6 +3778,10 @@ async function runRevisionCiDoctor(root, options = {}) {
     pushDoctorCheck(checks, 'workflow-exists', 'fail', true, workflow);
     pushDoctorCheck(checks, 'workflow-has-bootstrap', 'fail', workflowContent.includes('queue-revision-ci-bootstrap'), 'contains queue-revision-ci-bootstrap');
     pushDoctorCheck(checks, 'workflow-has-ci-check', 'fail', workflowContent.includes('queue-revision-ci-check'), 'contains queue-revision-ci-check');
+    const unrunnable = unrunnableRevisionCiInvocations(workflowContent);
+    pushDoctorCheck(checks, 'workflow-runnable-cli', 'fail', unrunnable.length === 0, unrunnable.length === 0
+      ? 'invokes loop-engineering through npx or the installed loop-engineering command'
+      : `invokes the CLI through a path that does not exist in a consumer checkout (${unrunnable[0]}); regenerate the workflow with queue-revision-ci-workflow-template --queue ${queue} --output ${workflow} --force`);
     pushDoctorCheck(checks, 'workflow-queue-match', 'fail', workflowContent.includes(queue), `contains queue ${queue}`);
     pushDoctorCheck(checks, 'workflow-baseline-path-match', 'fail', workflowContent.includes(baseline), `contains baseline ${baseline}`);
     pushDoctorCheck(checks, 'workflow-artifact-dir-match', 'warn', workflowContent.includes(artifactDir), `contains artifact dir ${artifactDir}`);
@@ -3933,7 +3956,7 @@ function buildRevisionCiRepairPlan(doctor, options = {}) {
   if (hasFailedDoctorCheck(doctor, (check) => check.id.startsWith('workflow-'))) {
     addRepairAction(actions, {
       id: 'regenerate_workflow',
-      reason: 'Workflow is missing or does not reference the expected revision CI queue, baseline, artifact dir, bootstrap, or check command.',
+      reason: 'Workflow is missing, does not invoke a runnable loop-engineering command, or does not reference the expected revision CI queue, baseline, artifact dir, bootstrap, or check command.',
       command: commandLine([
         'loop-engineering queue-revision-ci-workflow-template',
         '--queue', shellSingleQuote(queue),
@@ -5133,7 +5156,7 @@ async function queueLineageBundleCommand(args) {
 async function queueHumanDecisionCommand(args) {
   if (!args.taskId) throw new Error('queue-human-decision requires --task-id.');
   if (!args.decision) throw new Error('queue-human-decision requires --decision.');
-  const config = await loadQueueConfig(args.root, args.config);
+  const config = await loadQueueConfig(args.root, await queueConfigPathFromArgs(args));
   const options = mergeQueueOptions(config, args);
   const strategy = await revisionStrategyFromArgs(args);
   const result = await queueHumanDecision(args.root, options.queue, args.taskId, {
@@ -5145,7 +5168,8 @@ async function queueHumanDecisionCommand(args) {
     enqueueRevision: args.enqueueRevision,
     title: args.title,
     task: args.task,
-    strategy
+    strategy,
+    revisionPolicy: options.revisionPolicy
   });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));

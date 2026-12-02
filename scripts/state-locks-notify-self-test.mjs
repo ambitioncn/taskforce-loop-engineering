@@ -164,15 +164,18 @@ process.exit(process.env.FAIL_PROGRESS === '1' ? 1 : 0);`);
   const options = (fail) => ({ queue: 'progress', dispatcher: '/bin/true', progressNotifyCommand: `FAIL_PROGRESS=${fail} "${process.execPath}" "${notifier}"`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const first = await runQueueOnce(root, options(1));
   assert.equal(first.processed, true);
-  const activatedLedger = path.join(taskRuntimeDirFor(root, 'progress', task.id), 'progress_notifications', 'queue-activated.json');
-  assert.equal((await readJson(activatedLedger)).outcome, 'failed');
+  // Ledger files are keyed per run (queue-activated--run-<runId>.json).
+  const firstActivated = first.progressNotifications.find((item) => path.basename(item.file ?? '').startsWith('queue-activated--run-'));
+  assert.ok(firstActivated, JSON.stringify(first.progressNotifications));
+  assert.ok(firstActivated.file.startsWith(path.relative(root, taskRuntimeDirFor(root, 'progress', task.id))));
+  assert.equal((await readJson(path.join(root, firstActivated.file))).outcome, 'failed');
   // Run the same task again: the activation milestone was never delivered.
   const terminal = path.join(root, first.taskPath);
   await writeJson(path.join(queueSubdirFor(root, 'progress', 'inbox'), path.basename(terminal)), { ...(await readJson(terminal)), status: 'queued' });
   for (const dir of ['done', 'failed']) await rename(path.join(queueSubdirFor(root, 'progress', dir), path.basename(terminal)), path.join(root, `${dir}-moved.json`)).catch(() => {});
   const second = await runQueueOnce(root, options(0));
   assert.equal(second.processed, true);
-  const activated = second.progressNotifications.find((item) => item.file?.endsWith('queue-activated.json'));
+  const activated = second.progressNotifications.find((item) => path.basename(item.file ?? '').startsWith('queue-activated--run-'));
   assert.equal(activated?.outcome, 'sent', JSON.stringify(second.progressNotifications));
-  assert.equal((await readJson(activatedLedger)).outcome, 'sent');
+  assert.equal((await readJson(path.join(root, activated.file))).outcome, 'sent');
 });
