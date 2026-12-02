@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Code queues (follow-up):
+  - `code-task-finish` checks the patch file against its export manifest before applying it and refuses on a mismatch, naming the re-export command; a trimmed or truncated patch is no longer partly applied while its worktree is deleted. `code-worktree-cleanup` applies the same check to dirty worktrees.
+  - `code-task-finish` re-runs the cleanup gate under the queue lock right before removing the worktree.
+  - Patch exports are flushed to disk and renamed into place; manifests now record `patchSha256`.
+  - Worktrees of tasks in active/, inbox/ or waiting/ are never removed by cleanup or finish, whoever holds the queue lock; finish refuses such tasks before applying.
+  - `code-worktree-cleanup` and `code-task-finish` renew their queue lock lease while they work and stop removing worktrees if the lock is taken over (skip reason `queue_lock_lost`).
+  - Upgrade note: manifests without `patchSha256` are checked by the patch body against `contentSha256`; re-export a hand-edited patch with `code-worktree-export --force`. Finish now refuses queued or waiting tasks; cleanup may report `ok: false` with `queue_lock_lost` (rerun later).
 - Runner and CLI:
   - A worker killed at its timeout is a recoverable `timeout` even when it exits 0 on SIGTERM; a timed-out `command` check never passes and a timed-out verify command that exits 0 is recorded as exit 124.
   - Timer flags (`--timeout-ms`, `--lease-ms`, `--stale-active-ms`, `--reminder-interval-ms`, `--escalation-interval-ms`, `--wait-timeout-ms`, `--retry-delay-ms`) and queue config `timeoutMs`/`leaseMs`/`staleActiveMs`/`retry.retryDelayMs` reject values above 2147483647 ms (Node fired such timers after 1 ms and killed the worker at once); `runCommand` clamps its timer.
