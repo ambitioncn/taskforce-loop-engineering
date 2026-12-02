@@ -62,3 +62,12 @@ test('credentials later in a URL with a bracketed IPv6 host are masked', () => {
   for (const text of ['http://[::1]:8080/a@b', 'http://[2001:db8::1]/users/@me']) assert.equal(redactString(text), text);
   assert.equal(redactString('postgres://admin:hunter2Secret@[::1]:5432/db'), 'postgres://[REDACTED]@[::1]:5432/db');
 });
+
+test('"await" is left readable only before a function call', async () => {
+  const { redactString } = await import('../lib/redaction.mjs');
+  for (const line of ['token = await S3cretToken123', 'PASSWORD=await hunter2Secret', 'password: await Hunter2(x)']) {
+    const out = redactString(line);
+    assert.ok(!/S3cretToken123|hunter2Secret|Hunter2/.test(out), `${line} -> ${out}`);
+  }
+  assert.equal(redactString('const token = await getToken(req);'), 'const token = await getToken(req);');
+});
