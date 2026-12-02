@@ -348,6 +348,47 @@ export async function nonDefaultBinary(recorded, defaultName) {
   return recorded;
 }
 
+const quotedFlags = (pairs) => pairs.flatMap(([flag, value]) => [flag, shellQuote(value)]);
+// Flags naming each program the install recorded that is not the default on
+// PATH (the managers and installers refuse a recorded program they are not
+// told about), for printed commands. `programs` lists [flag, recorded,
+// defaultName].
+async function recordedBinaryFlags(programs) {
+  const pairs = [];
+  for (const [flag, recorded, defaultName] of programs) {
+    const value = await nonDefaultBinary(recorded, defaultName);
+    if (value) pairs.push([flag, value]);
+  }
+  return pairs;
+}
+const recordedListen = async (root, manifest) => (await dashboardForRoot(root))?.listen ?? (['localhost', 'tailscale'].includes(manifest?.dashboard?.listen) ? manifest.dashboard.listen : 'localhost');
+
+// The manager command for `action` (uninstall or upgrade) of the
+// integration whose manifest is `manifest`, as printed advice.
+export async function manageCommand({ root, platform, manifest, action }) {
+  const programs = [['--systemctl-bin', manifest?.systemctlBin, 'systemctl']];
+  if (platform === 'openclaw' && action === 'upgrade') {
+    programs.push(['--openclaw-bin', manifest?.openclawBin, 'openclaw']);
+    if (await recordedListen(root, manifest) === 'tailscale') programs.push(['--tailscale-bin', manifest?.dashboard?.tailscaleBin, 'tailscale']);
+  }
+  const confirm = action === 'upgrade' ? '--confirm-upgrade' : '--confirm-uninstall';
+  return [`loop-engineering-${platform}-manage`, '--root', shellQuote(root), '--action', action, confirm, ...quotedFlags(await recordedBinaryFlags(programs))].join(' ');
+}
+
+// The Hermes installer rerun that regenerates this workspace's integration as
+// recorded: the dashboard settings in use (so it cannot switch a Tailnet
+// dashboard back to localhost or drop its extra host names) and the programs
+// the install recorded when they are not the defaults on PATH. Every value
+// is shell-quoted.
+export async function hermesInstallCommand({ root, manifest, queue, language }) {
+  const listen = await recordedListen(root, manifest);
+  const hosts = (Array.isArray(manifest?.dashboard?.allowedHosts) ? manifest.dashboard.allowedHosts : []).flatMap((value) => { try { return [normalizeAllowedHost(value, 4174)]; } catch { return []; } });
+  const programs = await recordedBinaryFlags([['--hermes-bin', manifest?.hermesBin, 'hermes'], ['--systemctl-bin', manifest?.systemctlBin, 'systemctl']]);
+  const tailscale = listen === 'tailscale' ? await recordedBinaryFlags([['--tailscale-bin', manifest?.dashboard?.tailscaleBin, 'tailscale']]) : [];
+  const flags = [...programs, ['--dashboard-listen', listen], ...hosts.map((value) => ['--allowed-host', value]), ...tailscale];
+  return ['loop-engineering-hermes-install', '--root', shellQuote(root), ...quotedFlags([['--queue', queue], ['--language', language]]), '--confirm-install', '--force', ...quotedFlags(flags)].join(' ');
+}
+
 // Both manifests record one queue: workspaces installed before
 // integrationQueueConflict existed. The queue config dispatches to whichever
 // was installed last; its own files are still as recorded, so it is
@@ -359,11 +400,16 @@ async function sharedQueueRecovery({ root, queue }) {
   const head = `Both the OpenClaw and Hermes integrations of this workspace record queue ${queue} (installed before the installers refused this), but one queue has one dispatcher`;
   if (!owner) return `${head}, and configs/loops/queues/${queue}.json dispatches to neither. Restore or remove that file by hand, uninstall one integration, then install it again with another --queue.`;
   const other = owner === 'openclaw' ? 'hermes' : 'openclaw';
-  const hermesLanguage = (await readManifest(root, 'hermes'))?.language === 'zh' ? 'zh' : 'en';
+  const manifests = { openclaw: await readManifest(root, 'openclaw'), hermes: await readManifest(root, 'hermes') };
+  const hermesLanguage = manifests.hermes?.language === 'zh' ? 'zh' : 'en';
+  // Name the recorded programs and dashboard settings, as the doctors do, so
+  // following this advice neither stops at an unknown program nor changes the
+  // dashboard.
   const restore = other === 'openclaw'
-    ? `loop-engineering-openclaw-manage --root ${shellQuote(root)} --action upgrade --confirm-upgrade`
-    : `loop-engineering-hermes-install --root ${shellQuote(root)} --queue ${shellQuote(queue)} --language ${hermesLanguage} --confirm-install --force`;
-  return `${head}; its queue config now dispatches to ${integrationLabels[owner]}, so ${integrationLabels[other]} tasks go to ${integrationLabels[owner]}. To separate them: (1) loop-engineering-${owner}-manage --root ${shellQuote(root)} --action uninstall --confirm-uninstall; (2) ${restore} to restore the ${integrationLabels[other]} queue config; (3) install ${integrationLabels[owner]} again with another queue, for example --queue ${owner}-tasks. --force does not override this.`;
+    ? await manageCommand({ root, platform: 'openclaw', manifest: manifests.openclaw, action: 'upgrade' })
+    : await hermesInstallCommand({ root, manifest: manifests.hermes, queue, language: hermesLanguage });
+  const uninstall = await manageCommand({ root, platform: owner, manifest: manifests[owner], action: 'uninstall' });
+  return `${head}; its queue config now dispatches to ${integrationLabels[owner]}, so ${integrationLabels[other]} tasks go to ${integrationLabels[owner]}. To separate them: (1) ${uninstall}; (2) ${restore} to restore the ${integrationLabels[other]} queue config; (3) install ${integrationLabels[owner]} again with another queue, for example --queue ${owner}-tasks. --force does not override this.`;
 }
 
 // A queue has one queue config and one dispatcher, so the OpenClaw and Hermes

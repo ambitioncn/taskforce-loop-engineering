@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatcherSource, notifierSource, wrapperSource } from './hermes-sources.mjs';
-import { dashboardDoctorChecks, dashboardForRoot, installedQueue, integrationManifests, nonDefaultBinary, normalizeAllowedHost, sharedQueueAdvice, shellQuote, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, hermesInstallCommand, installedQueue, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, hermesBin: 'hermes', json: false };
@@ -32,18 +32,9 @@ async function generatedFileWarnings(root, queue, sharedQueue = null) {
   const options = { hermesBin: manifest.hermesBin, language: queueLanguage === 'zh' ? 'zh' : 'en', queue: queueName, loopBin };
   const expected = { dispatcher: dispatcherSource(options), wrapper: wrapperSource(options), notifier: notifierSource(options) };
   const relative = { dispatcher: 'scripts/loops/hermes-loop-dispatch.mjs', wrapper: 'scripts/loops/hermes-loop.mjs', notifier: 'scripts/loops/hermes-loop-notify.mjs' };
-  // Name the dashboard settings in use, so following this advice cannot switch
-  // a Tailnet dashboard back to localhost or drop its extra host names.
-  const listen = (await dashboardForRoot(root))?.listen ?? (['localhost', 'tailscale'].includes(manifest.dashboard?.listen) ? manifest.dashboard.listen : 'localhost');
-  const hosts = (Array.isArray(manifest.dashboard?.allowedHosts) ? manifest.dashboard.allowedHosts : []).flatMap((value) => { try { return [normalizeAllowedHost(value, 4174)]; } catch { return []; } });
-  // Name the programs the install recorded when they are not the defaults on
-  // PATH, so the rerun keeps them. Every value is shell-quoted.
-  const hermesBin = await nonDefaultBinary(manifest.hermesBin, 'hermes');
-  const systemctlBin = await nonDefaultBinary(manifest.systemctlBin, 'systemctl');
-  const tailscaleBin = listen === 'tailscale' ? await nonDefaultBinary(manifest.dashboard?.tailscaleBin, 'tailscale') : null;
-  const flags = [...(hermesBin ? [['--hermes-bin', hermesBin]] : []), ...(systemctlBin ? [['--systemctl-bin', systemctlBin]] : []), ['--dashboard-listen', listen], ...hosts.map((value) => ['--allowed-host', value]), ...(tailscaleBin ? [['--tailscale-bin', tailscaleBin]] : [])];
-  const quoted = (pairs) => pairs.flatMap(([flag, value]) => [flag, shellQuote(value)]);
-  const command = ['loop-engineering-hermes-install', '--root', shellQuote(root), ...quoted([['--queue', options.queue], ['--language', options.language]]), '--confirm-install', '--force', ...quoted(flags)].join(' ');
+  // The rerun keeps the dashboard settings in use and the programs the
+  // install recorded.
+  const command = await hermesInstallCommand({ root, manifest, queue: options.queue, language: options.language });
   // While OpenClaw records the same queue the installer refuses that rerun,
   // even with --force, so point at the separation steps instead.
   const upgrade = sharedQueue

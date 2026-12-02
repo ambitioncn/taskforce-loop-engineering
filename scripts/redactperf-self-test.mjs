@@ -101,7 +101,7 @@ const UNCHANGED = [
   ['  api_key: abcd1234abcd1234', '  api_key: [REDACTED]'],
   ['- password: hunter2', '- password: [REDACTED]'],
   ['X-Auth-Token: opaque-auth-value', 'X-Auth-Token: [REDACTED]'],
-  ['{"pin": 1234, "password": 12345678}', '{"pin": 1234, "password": [REDACTED]}'],
+  ['{"pin": 1234, "password": 12345678}', '{"pin": 1234, "password": "[REDACTED]"}'],
   ['{\'api_key\': \'abc\'}', '{\'api_key\': \'[REDACTED]\'}'],
   ['wh' + 'sec_abcdefghijklmnopqrstuvwxyz012345', '[REDACTED]'],
   ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c', '[REDACTED]'],
@@ -192,10 +192,11 @@ test('compound credential names are split into words, in keys and in NAME=value 
   assert.equal(redactString('apitoken: abc123def'), 'apitoken: [REDACTED]');
 });
 
-test('client password flags are masked: docker login -p, mysql -pX / -p X, sshpass -p', () => {
+test('client password flags are masked: docker login -p, mysql -pX, sshpass -p', () => {
   assert.equal(redactString('docker login -u me -p hunter2 registry.example.com'), 'docker login -u me -p [REDACTED] registry.example.com');
   assert.equal(redactString('mysql -uroot -phunter2 db'), 'mysql -uroot -p[REDACTED] db');
-  assert.equal(redactString('mysql -u root -p hunter2 db'), 'mysql -u root -p [REDACTED] db');
+  // mysql -p followed by a space prompts; the next word is the database
+  assert.equal(redactString('mysql -u root -p mydb'), 'mysql -u root -p mydb');
   assert.equal(redactString('sshpass -p hunter2 ssh host'), 'sshpass -p [REDACTED] ssh host');
   // other commands' -p flags, a port and placeholders stay readable
   for (const text of ['docker run -p 8080:80 img', 'mysql -h db -P 3306 -u app', 'sshpass -p $SSHPASS ssh host', 'mysql -uroot -p; ls -p dir', 'mkdir -p /tmp/x']) assert.equal(redactString(text), text);
