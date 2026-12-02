@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Human gate consistency:
+  - Raising, labelling and reconciling a gate use one "deferred-only" rule. A needs_human_input checkpoint whose only ask is a needed-now deferred authorization waits for the backlog like any deferred gate, instead of being raised, sent, superseded on the next pass and having the reply refused.
+  - A project completion claim no longer settles the project while a review it revises still carries a needed-now deferred authorization (fail closed). Before, the task was judged ready_to_apply and the next notify pass pulled it back to waiting.
+  - `queue-cancel` cancels the task's waiting gate and `queue-requeue --from waiting` supersedes it (`operator_requeue`); a late reply gets `gate_not_waiting` instead of reviving the task, and notify no longer undoes the requeue.
+  - A blocked checkpoint with a missing or unsafe `checkpoint_id` raises a gate named after its checkpoint file instead of the task failing silently.
+  - Gate changes and the task moves tied to them (raise, reconcile, reply, operator cancel/requeue, acceptance refresh) are serialized per queue by `runtime/loops/<queue>/human-input/gates.lock`.
+  - `queue-acceptance-refresh` never moves an active or canceled task; it reports `not_refreshable`, or `task_moved` if the task moved during the refresh.
+  - Upgrade note: gates for unsafe checkpoint ids are now raised as `<task>:<checkpoint-file-name>`; existing `deferred_authorization` gates on needs_human_input checkpoints may be superseded with `safe_backlog_actionable` when other safe backlog work exists; operator tooling may see `canceled`/`operator` and `superseded`/`operator_requeue` gate states.
 - Lock and lease ownership:
   - Every lock (queue lock, state-kernel writer lease, shared file mutex, Human Gate lock, supervised-verification launch lock) records its holder's host, pid, boot id and process start time (`lib/lock-owner.mjs`). A lock whose pid now belongs to another process, or that was taken before a reboot, is reclaimed at once instead of blocking until a lease expires or forever.
   - A queue lock held from another host (shared filesystem) is no longer taken over just because its pid does not exist locally; it is respected until its lease expires. A state-kernel lease from another host is reclaimed only after its heartbeat has been silent for 2 minutes (before, never); its fencing token keeps a reclaimed holder from committing.
