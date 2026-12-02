@@ -17,13 +17,16 @@ its wait kind, policy, reminder/escalation counters, authorization snapshot,
 recovery proof hash, and exactly-once execution boundary. `queue-wait-tick`
 writes one evidence artifact per notification sequence before another process
 can advance that sequence; repeated or restarted ticks are throttled or observe
-the existing evidence. A timeout parks and escalates—it is not task failure and
+the existing evidence. The reminder counters are written back under the queue's
+gate lock, and only while the task still waits on the same wait (a task
+canceled or resumed during the send is left alone). A timeout parks and escalates—it is not task failure and
 does not authorize action retry.
 
 Recovery is a separate transition. `queue-wait-resume` requires an explicit
 verified signal, hashes the signal into durable state, preserves authorization
-and execution metadata, then atomically writes the task back to `inbox/` before
-removing the waiting copy. Repeating resume after a crash returns
+and execution metadata, then, under the queue's gate lock, moves the task back
+to `inbox/` and closes the human-input gates it waited on, so the next notify
+pass does not park it again. Repeating resume after a crash returns
 `already_resumed`, keeping the action boundary exactly once.
 ```
 

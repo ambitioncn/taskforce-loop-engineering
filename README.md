@@ -661,11 +661,16 @@ instead.
 
 A gate closes whenever its task stops waiting on the person: `queue-cancel`
 (which accepts queued, waiting and failed tasks, and running ones with
-`--include-active`), `queue-requeue` from any directory,
-`queue-human-decision --decision approve`, `queue-acceptance-refresh` settling
-the task, and `route-message --supersede-active`. A late reply then gets
-`gate_not_waiting`; a reply to a gate whose task was canceled gets
-`task_canceled` and never requeues it. Notify does not raise a gate that
+`--include-active`), `queue-requeue` from any directory, `queue-wait-resume`,
+`queue-human-decision --decision approve`, `queue-acceptance-refresh` or a run
+moving the task to done/ or inbox/, and `route-message --supersede-active`
+(which also supersedes an answered task no run has started yet). A late reply
+then gets `gate_not_waiting`; a reply to a gate whose task was canceled gets
+`task_canceled`, one whose task is done gets `task_finished` and one whose
+task is gone gets `task_missing`, and none of them requeues the task. A notify
+pass claims each send under the gate lock, so an overlapping pass reports
+`notification_in_progress` instead of sending the same gate again; a failed
+send, or a claim older than the sender's timeout, is retried. Notify does not raise a gate that
 project reconciliation would close at once (for example a requirement already
 out of scope): it reports `not_raised` with the reason.
 
