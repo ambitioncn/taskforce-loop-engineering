@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+// Human gates (follow-up): route --supersede-active under the gate lock;
+// notify and replies never reviving a canceled task; raise-time project
+// binding and validity matching reconciliation; acceptance refresh, requeue,
+// cancel and approve closing the task's gates; revision goals from the
+// effective review set; notify outcomes for closed gates.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  enqueueTask, notifyHumanInputRequests, queueCancel, queueHumanDecision, queueRequeue, queueStatus,
+  reconcileProjectGates, refreshTaskAcceptance, resolveHumanInput, routeLoopMessage, taskRuntimeDirFor,
+  writeAcceptanceReviews, writeFinalJudgement, writeJson, writeRevisionRequest
+} from '../lib/core.mjs';
+
+const coreUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'core.mjs')).href;
+const tempRoot = (tag) => mkdtemp(path.join(tmpdir(), `gates-followup-${tag}-`));
+const queueDir = (root, queue, sub) => path.join(root, 'runtime/loops', queue, sub);
+const gateFile = (root, queue, gateId) => path.join(queueDir(root, queue, 'human-input/gates'), `${gateId.replace(':', '.')}.json`);
+const readGate = async (root, queue, gateId) => JSON.parse(await readFile(gateFile(root, queue, gateId), 'utf8'));
+const exists = async (file) => readFile(file).then(() => true, () => false);
+async function where(root, queue, taskId) {
+  const found = [];
+  for (const d of ['inbox', 'active', 'waiting', 'done', 'failed', 'canceled']) {
+    if ((await readdir(queueDir(root, queue, d)).catch(() => [])).includes(`${taskId}.json`)) found.push(d);
+  }
+  return found;
+}
+async function blockedTask(root, queue, title, checkpoint = {}, taskOptions = {}) {
+  const { task } = await enqueueTask(root, { queue, title, task: title, sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main', ...taskOptions });
+  const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Owner must log in'], ...checkpoint }));
+  return task;
+}
+
+test('route --supersede-active racing a reply never leaves the superseded task runnable next to its replacement', async () => {
+  for (let i = 0; i < 40; i += 1) {
+    const root = await tempRoot('route');
+    const queue = 'shared';
+    const task = await blockedTask(root, queue, 'job');
+    await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+    const [routed] = await Promise.all([
+      routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：换个任务' }),
+      new Promise((resolve) => setTimeout(resolve, i % 8)).then(() => resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' }))
+    ]);
+    if (routed.action !== 'supersede_requested') continue; // the reply fully preceded the route: nothing to supersede
+    assert.deepEqual(await where(root, queue, task.id), ['canceled'], `run ${i}`);
+    assert.deepEqual(await readdir(queueDir(root, queue, 'inbox')), [`${routed.task.id}.json`], `run ${i}: only the replacement is queued`);
+    assert.ok(['superseded', 'resolved'].includes((await readGate(root, queue, `${task.id}:cp1`)).status));
+  }
+});
+
+test('a task canceled while notify runs gets no gate and no notification', async () => {
+  const root = await tempRoot('notify-cancel');
+  const queue = 'shared';
+  const first = await blockedTask(root, queue, 'aaa first');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const second = await blockedTask(root, queue, 'bbb second');
+  // The first gate's notifier cancels the second task (any concurrent cancel
+  // between candidate collection and the gate write does the same).
+  const scripts = await tempRoot('notify-cancel-cmd');
+  const helper = path.join(scripts, 'cancel.mjs');
+  const log = path.join(scripts, 'sent.log');
+  await writeFile(helper, [
+    "import { appendFileSync, existsSync, writeFileSync } from 'node:fs';",
+    `import { queueCancel } from ${JSON.stringify(coreUrl)};`,
+    'const [root, queue, taskId, marker, log, gate] = process.argv.slice(2);',
+    "appendFileSync(log, gate + '\\n');",
+    "if (!existsSync(marker)) { writeFileSync(marker, '1'); await queueCancel(root, queue, taskId); }"
+  ].join('\n'));
+  const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} ${JSON.stringify(root)} ${queue} ${second.id} ${JSON.stringify(path.join(scripts, 'marker'))} ${JSON.stringify(log)} "$LOOP_HUMAN_INPUT_GATE_ID"`;
+  const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: command });
+  const outcomes = Object.fromEntries(sent.results.map((item) => [item.taskId, item.outcome]));
+  assert.equal(outcomes[first.id], 'sent');
+  assert.equal(outcomes[second.id], 'task_canceled');
+  assert.equal(await exists(gateFile(root, queue, `${second.id}:cp1`)), false, 'no gate for a canceled task');
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), [`${first.id}:cp1`], 'only the live task was notified');
+  assert.deepEqual(await where(root, queue, second.id), ['canceled']);
+});
+
+test('a reply to a gate left open on a canceled task closes the gate and does not requeue the task', async () => {
+  const root = await tempRoot('reply-canceled');
+  const queue = 'shared';
+  const task = await blockedTask(root, queue, 'job');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  // Simulate a cancel that bypassed gate closing (an older version, a crash between the two writes).
+  await rename(path.join(queueDir(root, queue, 'waiting'), `${task.id}.json`), path.join(queueDir(root, queue, 'canceled'), `${task.id}.json`));
+  const reply = await resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' });
+  assert.equal(reply.outcome, 'task_canceled');
+  assert.equal(reply.requeued, null);
+  assert.deepEqual(await where(root, queue, task.id), ['canceled']);
+  const gate = await readGate(root, queue, `${task.id}:cp1`);
+  assert.equal(gate.status, 'canceled');
+  assert.equal(gate.reconciliation.code, 'task_canceled');
+});
+
+test('a gate for a backlogSource-only project milestone is bound to that project and survives reconciliation', async () => {
+  const root = await tempRoot('backlog-source');
+  const queue = 'shared';
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await mkdir(path.join(root, 'state'), { recursive: true });
+  await writeFile(path.join(root, 'state/backlog.json'), JSON.stringify({ items: [{ id: 'M-7', status: 'in_progress', required: true }] }));
+  await writeFile(path.join(root, 'configs/loops/projects/alpha.json'), JSON.stringify({ project: 'alpha', contractVersion: '3', queues: [{ queue }], backlogSource: 'state/backlog.json' }));
+  const task = await blockedTask(root, queue, 'Do the thing', { milestone_id: 'M-7', blockers: ['Owner must enter the SMS code'] });
+  const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.equal(sent.results[0].outcome, 'sent');
+  let gate = await readGate(root, queue, `${task.id}:cp1`);
+  assert.equal(gate.project_id, 'alpha');
+  assert.equal(gate.contract_version, '3');
+  await queueStatus(root, queue);
+  gate = await readGate(root, queue, `${task.id}:cp1`);
+  assert.equal(gate.status, 'waiting_for_human');
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+});
+
+test('a gate raised without a project binding is bound to the current contract, not canceled as stale_contract', async () => {
+  const root = await tempRoot('unbound');
+  const queue = 'shared';
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await mkdir(path.join(root, 'state'), { recursive: true });
+  await writeFile(path.join(root, 'state/backlog.json'), JSON.stringify({ items: [{ id: 'M-7', status: 'in_progress', required: true }] }));
+  await writeFile(path.join(root, 'configs/loops/projects/alpha.json'), JSON.stringify({ project: 'alpha', contractVersion: '3', queues: [{ queue }], backlogSource: 'state/backlog.json' }));
+  const task = await blockedTask(root, queue, 'Do the thing', { milestone_id: 'M-7' });
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  // A gate written by an earlier version: no project, no contract version.
+  const file = gateFile(root, queue, `${task.id}:cp1`);
+  const raised = JSON.parse(await readFile(file, 'utf8'));
+  await writeJson(file, { ...raised, project_id: null, contract_version: null, contract_hash: null });
+  await reconcileProjectGates(root, { queue });
+  const gate = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(gate.status, 'waiting_for_human');
+  assert.equal(gate.project_id, 'alpha');
+  assert.equal(gate.contract_version, '3');
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+});
+
+test('a gate for a requirement the project already marks out of scope is not raised', async () => {
+  const root = await tempRoot('out-of-scope');
+  const queue = 'shared';
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/projects/p1.json'), JSON.stringify({ schemaVersion: 1, project: 'p1', queues: [{ queue }], backlog: [{ id: 'X-01', required: false, status: 'out_of_scope' }] }));
+  const task = await blockedTask(root, queue, 'X-01', { milestone_id: 'X-01', requirement_ids: ['X-01'], blockers: ['Owner must authorize X-01'] }, { projectId: 'p1' });
+  const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/false' });
+  assert.equal(sent.results[0].outcome, 'not_raised');
+  assert.equal(sent.results[0].reason, 'requirement_not_required');
+  assert.equal(await exists(gateFile(root, queue, `${task.id}:cp1`)), false);
+  assert.deepEqual(await where(root, queue, task.id), ['inbox']);
+});
+
+test('queue-acceptance-refresh moving a waiting task out of waiting closes its gate', async () => {
+  const root = await tempRoot('refresh');
+  const queue = 'shared';
+  const { task } = await enqueueTask(root, { queue, title: 'soak', task: 'soak', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+  const dir = taskRuntimeDirFor(root, queue, task.id);
+  await writeJson(path.join(dir, 'task_contract.json'), { version: 1, task_id: task.id, task_scope: 'project', risk_level: 'L1', requires_human_gate: false, constraints: { blocked_actions: [] } });
+  await writeJson(path.join(dir, 'acceptance_plan.json'), { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] });
+  await writeJson(path.join(dir, 'dev_plan.json'), { version: 1, checkpoints: [{ id: 'cp1' }] });
+  await writeJson(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'needs_human_input', summary: 's', files_changed: ['a'], verification: ['v'], blockers: ['Owner must approve the paid plan'], risks: [] });
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await writeJson(path.join(dir, 'checkpoints/cp2.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp2', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'done', files_changed: ['a'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' } });
+  const refreshed = await refreshTaskAcceptance(root, { queue, taskId: task.id });
+  assert.equal(refreshed.outcome, 'refreshed');
+  const moved = JSON.parse(await readFile(path.join(root, refreshed.task), 'utf8'));
+  assert.equal(moved.waitingGateId, undefined);
+  assert.equal(moved.waitKind, undefined);
+  const gate = await readGate(root, queue, `${task.id}:cp1`);
+  assert.equal(gate.status, 'superseded');
+  assert.equal(gate.reconciliation.code, 'acceptance_refresh');
+  assert.equal((await resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'approved' })).outcome, 'gate_not_waiting');
+});
+
+test('queue-requeue closes the task\'s waiting gate whatever directory it is requeued from', async () => {
+  const root = await tempRoot('requeue');
+  const queue = 'shared';
+  const task = await blockedTask(root, queue, 'job');
+  const file = `${task.id}.json`;
+  await rename(path.join(queueDir(root, queue, 'inbox'), file), path.join(queueDir(root, queue, 'active'), file));
+  assert.equal((await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' })).results[0].outcome, 'sent');
+  await rename(path.join(queueDir(root, queue, 'active'), file), path.join(queueDir(root, queue, 'failed'), file));
+  const requeued = await queueRequeue(root, queue, task.id, { from: 'failed' });
+  assert.deepEqual(requeued.closedGates, [`${task.id}:cp1`]);
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.deepEqual(await where(root, queue, task.id), ['inbox'], 'the next notify pass does not park it again');
+});
+
+test('queue-cancel cancels a waiting or failed task and closes its gate', async () => {
+  const root = await tempRoot('cancel');
+  const queue = 'shared';
+  const waiting = await blockedTask(root, queue, 'waiting job');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.deepEqual(await where(root, queue, waiting.id), ['waiting']);
+  const canceled = await queueCancel(root, queue, waiting.id, { reason: 'not needed' });
+  assert.equal(canceled.from, 'waiting');
+  assert.deepEqual(canceled.closedGates, [`${waiting.id}:cp1`]);
+  assert.deepEqual(await where(root, queue, waiting.id), ['canceled']);
+  const record = JSON.parse(await readFile(path.join(queueDir(root, queue, 'canceled'), `${waiting.id}.json`), 'utf8'));
+  assert.equal(record.waitingGateId, undefined);
+  assert.equal((await readGate(root, queue, `${waiting.id}:cp1`)).status, 'canceled');
+  assert.equal((await resolveHumanInput(root, { queue, gateId: `${waiting.id}:cp1`, input: 'late' })).outcome, 'gate_not_waiting');
+
+  const { task: failed } = await enqueueTask(root, { queue, title: 'failed job', task: 'failed job' });
+  await rename(path.join(queueDir(root, queue, 'inbox'), `${failed.id}.json`), path.join(queueDir(root, queue, 'failed'), `${failed.id}.json`));
+  assert.equal((await queueCancel(root, queue, failed.id)).from, 'failed');
+  assert.deepEqual(await where(root, queue, failed.id), ['canceled']);
+  await assert.rejects(queueCancel(root, queue, failed.id), /not found in cancelable state/);
+});
+
+test('approving a waiting task moves it to done and closes its gate', async () => {
+  const root = await tempRoot('approve');
+  const queue = 'shared';
+  const task = await blockedTask(root, queue, 'job');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+  const decision = await queueHumanDecision(root, queue, task.id, { decision: 'approve', force: true });
+  assert.equal(decision.artifact.effects.queueTransition.from, 'waiting');
+  assert.deepEqual(await where(root, queue, task.id), ['done']);
+  assert.equal(decision.transitionedTask.waitingGateId, undefined);
+  const gate = await readGate(root, queue, `${task.id}:cp1`);
+  assert.equal(gate.status, 'superseded');
+  assert.equal(gate.reconciliation.code, 'human_approved');
+  assert.equal((await resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'late' })).outcome, 'gate_not_waiting');
+});
+
+test('revision goals come from the reviews the judgement used, plus its reasons', async () => {
+  const root = await tempRoot('revision');
+  const queue = 'q';
+  const taskId = 't1';
+  const dir = path.join(root, 'runtime/loops', queue, 'tasks', taskId);
+  const contract = { version: 1, task_id: taskId, task_scope: 'task', risk_level: 'L1', requires_human_gate: false, constraints: { blocked_actions: [] } };
+  const plan = { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] };
+  await writeJson(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'ready_for_acceptance', summary: 'x', files_changed: ['a'], verification: [], blockers: [], risks: [], next_action: 'n' });
+  await writeJson(path.join(dir, 'checkpoints/cp1b.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1b', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'fixed', files_changed: ['a'], verification: ['npm test passed'], blockers: [], risks: [], next_action: 'n' });
+  const task = { id: taskId };
+  const devPlan = { plan: { version: 1, checkpoints: [{ id: 'cp1' }, { id: 'cp2' }] }, file: 'dev', checkpointsDir: path.relative(root, path.join(dir, 'checkpoints')), reviewsDir: path.relative(root, path.join(dir, 'reviews')) };
+  const reviews = await writeAcceptanceReviews(root, queue, task, { contract }, { plan }, devPlan);
+  const judgement = await writeFinalJudgement(root, queue, task, { contract }, { plan }, devPlan, { count: 2 }, reviews, { dispatchStatus: 'completed' });
+  assert.equal(judgement.judgement.outcome, 'needs_revision');
+  assert.deepEqual(judgement.judgement.coverage.effective_review_ids, ['cp1b']);
+  const revision = await writeRevisionRequest(root, queue, task, { contract }, { plan }, devPlan, judgement, reviews);
+  const goals = revision.request.revision_goals;
+  assert.equal(goals.some((goal) => goal.checkpoint_id === 'cp1'), false, 'the superseded cp1 failure is not a goal');
+  for (const reason of judgement.judgement.reasons) {
+    assert.ok(goals.some((goal) => goal.source === 'final_judgement.reason' && goal.evidence === reason), `reason kept: ${reason}`);
+  }
+});
+
+test('notify reports a resolved gate as resolved, not fail_closed', async () => {
+  const root = await tempRoot('notify-resolved');
+  const queue = 'shared';
+  const task = await blockedTask(root, queue, 'job');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.equal((await resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' })).outcome, 'resolved_and_requeued');
+  const again = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  assert.equal(again.results[0].outcome, 'resolved');
+  assert.deepEqual(await where(root, queue, task.id), ['inbox']);
+});

@@ -659,6 +659,16 @@ shell history; pass a secret with `--input-stdin` (read from standard input) or
 `--input-file <file>` (refused unless only its owner can read it, e.g. mode 600)
 instead.
 
+A gate closes whenever its task stops waiting on the person: `queue-cancel`
+(which accepts queued, waiting and failed tasks, and running ones with
+`--include-active`), `queue-requeue` from any directory,
+`queue-human-decision --decision approve`, `queue-acceptance-refresh` settling
+the task, and `route-message --supersede-active`. A late reply then gets
+`gate_not_waiting`; a reply to a gate whose task was canceled gets
+`task_canceled` and never requeues it. Notify does not raise a gate that
+project reconciliation would close at once (for example a requirement already
+out of scope): it reports `not_raised` with the reason.
+
 Goal-directed controllers can use the exported `normalizeGoalDecision`,
 `goalLoopTransition`, and `goalStrategyFingerprint` helpers. They distinguish
 an approach failure from a goal failure, require evidence-based replanning, and
