@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.10 - 2026-12-02
 
 - Code queue finish (CRLF and records):
   - `code-task-finish` refused every task that touched a file committed with CRLF line endings once `core.autocrlf=true` or `* text=auto` was set (`checkout_conflicts_with_export`), because it read the checkout without the checkout's index, so git normalised the file to LF and it looked changed. The checkout is now read with its own index entries for the changed paths (the real index is never written), so such files read exactly as git stores them.
