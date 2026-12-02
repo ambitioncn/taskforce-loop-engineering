@@ -124,7 +124,9 @@ test('one unreadable checkpoint or unsafe checkpoint id does not stop gates for 
   const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   const byTask = Object.fromEntries(sent.results.map((r) => [r.taskId, r.outcome]));
   assert.equal(byTask[good.id], 'sent');
-  assert.equal(byTask[unsafe.id], 'fail_closed');
+  // An unsafe checkpoint_id is gated under its file name (as its review is).
+  assert.equal(byTask[unsafe.id], 'sent');
+  assert.equal(sent.results.find((r) => r.taskId === unsafe.id).gateId, `${unsafe.id}:cp1`);
 });
 
 test('a gate naming requirements from an external backlogSource file is not canceled as requirement_not_found', async () => {
