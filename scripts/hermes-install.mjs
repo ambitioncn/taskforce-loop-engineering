@@ -4,11 +4,11 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { applyManagedInstructions, installDashboardUnlessShared } from './install-shared.mjs';
+import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 import { dispatcherSource, notifierSource, text, wrapperSource } from './hermes-sources.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', hermesBin: 'hermes', systemctlBin: 'systemctl', dashboardListen: 'localhost', tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
+  const out = { root: process.cwd(), queue: 'agent-tasks', hermesBin: 'hermes', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
@@ -17,6 +17,7 @@ function parseArgs(argv) {
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--dashboard-listen') out.dashboardListen = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
+    else if (arg === '--allowed-host') (out.allowedHosts ??= []).push(argv[++i]);
     else if (arg === '--language') out.language = argv[++i];
     else if (arg === '--confirm-install') out.confirmInstall = true;
     else if (arg === '--force') out.force = true;
@@ -24,7 +25,8 @@ function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (!['localhost', 'tailscale'].includes(out.dashboardListen)) throw new Error('--dashboard-listen must be localhost or tailscale.');
+  if (out.allowedHosts) out.allowedHosts = out.allowedHosts.map((value) => normalizeAllowedHost(value, 4174));
+  if (out.dashboardListen !== null && !['localhost', 'tailscale'].includes(out.dashboardListen)) throw new Error('--dashboard-listen must be localhost or tailscale.');
   return out;
 }
 
@@ -81,7 +83,7 @@ function run(command, args, options = {}) {
 }
 
 function formatConfirmationSummary(summary, language) {
-  if (language === 'zh') return ['安装确认', `  目标平台：${summary.targetPlatform}`, `  平台 CLI：${summary.platformCli}`, `  工作区：${summary.workspace}`, `  队列：${summary.queue}`, `  调度器：${summary.scheduler}`, `  通知目标：${summary.notificationTarget}`, `  允许写入：${summary.writesEnabled ? '是' : '否（仅生成计划）'}`].join('\n');
+  if (language === 'zh') return ['安装确认', `  目标平台：${summary.targetPlatform}`, `  平台 CLI：${summary.platformCli}`, `  工作区：${summary.workspace}`, `  队列：${summary.queue}`, `  调度器：${summary.scheduler}`, `  仪表盘：${summary.dashboard}`, `  通知目标：${summary.notificationTarget}`, `  允许写入：${summary.writesEnabled ? '是' : '否（仅生成计划）'}`].join('\n');
   return [
     'Installation confirmation',
     `  target platform: ${summary.targetPlatform}`,
@@ -89,6 +91,7 @@ function formatConfirmationSummary(summary, language) {
     `  workspace: ${summary.workspace}`,
     `  queue: ${summary.queue}`,
     `  scheduler: ${summary.scheduler}`,
+    `  dashboard: ${summary.dashboard}`,
     `  notification target: ${summary.notificationTarget}`,
     `  writes enabled: ${summary.writesEnabled ? 'yes' : 'no (plan only)'}`
   ].join('\n');
@@ -104,7 +107,7 @@ function instructionsBlock({ queue, language }) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
-  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]'); return; }
   safeId(args.queue, 'queue');
   args.hermesBin = await resolveExecutable(args.hermesBin);
   const hermes = await run(args.hermesBin, ['--version'], { cwd: args.root });
@@ -117,16 +120,27 @@ async function main() {
   // One integration manages one queue. Switching in place would leave the old
   // queue's scheduler timer enabled and drop it from the manifest, so neither
   // --force nor uninstall would ever remove it.
-  const previousQueue = await readFile(files.manifest, 'utf8').then((value) => JSON.parse(value).queue).catch(() => undefined);
+  const previousManifest = await readFile(files.manifest, 'utf8').then(JSON.parse).catch(() => null);
+  const previousQueue = previousManifest?.queue;
   const queueSwitch = previousQueue !== undefined && previousQueue !== args.queue
     ? `This workspace's Hermes integration manages queue ${previousQueue}. Uninstall it first (loop-engineering-hermes-manage --action uninstall --confirm-uninstall), then install queue ${args.queue}.`
     : null;
   if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
-  const dashboardDescription = args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to hermes-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to hermes-gateway.service';
+  const schedulerConflict = await schedulerCollision({ root: args.root, serviceFile: files.schedulerService, queue: args.queue });
+  // The dashboard unit is shared with the OpenClaw integration: keep its
+  // listen mode and extra hosts unless they are passed explicitly.
+  const dashboardChoice = await dashboardSettings({ root: args.root, listen: args.dashboardListen, allowedHosts: args.allowedHosts, previousDashboard: previousManifest?.dashboard });
+  args.dashboardListen = dashboardChoice.listen;
+  const dashboardDescription = `${args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to hermes-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to hermes-gateway.service'}${dashboardNote(dashboardChoice)}`;
   const confirmationSummary = { targetPlatform: 'Hermes', platformCli: args.hermesBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${timer}`, dashboard: dashboardDescription, notificationTarget: text(args.language, 'source-bound at runtime (original Hermes conversation)', '运行时绑定到原始 Hermes 会话'), writesEnabled: args.confirmInstall };
   const report = { version: 1, platform: 'hermes', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, hermesBin: args.hermesBin, hermesVersion: (hermes.stdout || hermes.stderr).trim().slice(0, 200), scheduler: { required: true, unit, timer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'hermes-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
   if (queueSwitch) report.queueSwitch = queueSwitch;
+  report.dashboardAutostart.listenSource = dashboardChoice.source;
+  if (dashboardChoice.previousListen) report.dashboardAutostart.previousListen = dashboardChoice.previousListen;
+  if (dashboardChoice.allowedHosts) report.dashboardAutostart.allowedHosts = dashboardChoice.allowedHosts;
+  if (schedulerConflict) report.schedulerConflict = schedulerConflict;
   if (queueSwitch && args.confirmInstall) throw new Error(`Refusing to switch queues: ${queueSwitch}`);
+  if (schedulerConflict && args.confirmInstall) throw new Error(`Refusing to install: ${schedulerConflict}`);
   if (conflicts.length && !args.force && args.confirmInstall) throw new Error(`Refusing to overwrite: ${conflicts.join(', ')}. Use --force after review.`);
   if (!args.json) console.log(formatConfirmationSummary(confirmationSummary, args.language));
   if (args.confirmInstall) {
@@ -138,20 +152,22 @@ async function main() {
     for (const [kind, content] of Object.entries(contents)) await writeFile(files[kind], content);
     // Record ownership before enabling anything, so a later failure still
     // leaves a manifest describing what was installed.
-    const previousManifest = await readFile(files.manifest, 'utf8').then(JSON.parse).catch(() => null);
     const managedInstructions = await applyManagedInstructions(files.instructions, instructionsBlock({ queue: args.queue, language: args.language }), {
       previousBlock: previousManifest?.managedInstructions?.content,
       force: args.force,
       startMarker: '<!-- loop-engineering:hermes:start -->',
       endMarker: '<!-- loop-engineering:hermes:end -->'
     });
-    const manifest = { version: 3, status: 'installing', platform: 'hermes', language: args.language, installedAt: new Date().toISOString(), root: args.root, queue: args.queue, hermesBin: args.hermesBin, systemctlBin: args.systemctlBin, files: Object.entries(contents).map(([kind, content]) => ({ kind, path: files[kind], sha256: sha256(content) })), scheduler: { unit, timer }, managedInstructions: { path: 'AGENTS.md', sha256: sha256(managedInstructions), content: managedInstructions }, dashboard: { listen: args.dashboardListen, tailscaleBin: args.tailscaleBin, installed: false } };
+    const manifest = { version: 3, status: 'installing', platform: 'hermes', language: args.language, installedAt: new Date().toISOString(), root: args.root, queue: args.queue, hermesBin: args.hermesBin, systemctlBin: args.systemctlBin, files: Object.entries(contents).map(([kind, content]) => ({ kind, path: files[kind], sha256: sha256(content) })), scheduler: { unit, timer }, managedInstructions: { path: 'AGENTS.md', sha256: sha256(managedInstructions), content: managedInstructions }, dashboard: { listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts ?? [], tailscaleBin: args.tailscaleBin, installed: false } };
     const writeManifest = async () => { await mkdir(path.dirname(files.manifest), { recursive: true }); await writeFile(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`); };
     await writeManifest();
     const reload = await run(args.systemctlBin, ['--user', 'daemon-reload'], { cwd: args.root }); if (reload.code !== 0) throw new Error(`Cannot reload user systemd units: ${(reload.stderr || reload.stdout).trim()}`);
     const enable = await run(args.systemctlBin, ['--user', 'enable', '--now', timer], { cwd: args.root }); if (enable.code !== 0) throw new Error(`Cannot enable Hermes Loop scheduler ${timer}: ${(enable.stderr || enable.stdout).trim()}`);
-    manifest.dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
-    if (manifest.dashboard.skipped) report.dashboardAutostart = { ...(report.dashboardAutostart ?? {}), skipped: manifest.dashboard.skipped };
+    manifest.dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
+    const dashboard = manifest.dashboard;
+    if (dashboard.skipped) report.dashboardAutostart = { ...(report.dashboardAutostart ?? {}), skipped: dashboard.skipped };
+    else Object.assign(report.dashboardAutostart, { allowedHosts: dashboard.allowedHosts, autoAllowedHosts: dashboard.autoAllowedHosts, ...(dashboard.hint ? { hint: dashboard.hint } : {}), ...(dashboard.restart ? { restart: dashboard.restart } : {}) });
+    if (dashboard.hint && !args.json) console.log(`hint: ${dashboard.hint}`);
     manifest.status = 'installed';
     await writeManifest();
   }

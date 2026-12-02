@@ -4,10 +4,10 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { applyManagedInstructions, installDashboardUnlessShared } from './install-shared.mjs';
+import { applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: 'localhost', tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
+  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
@@ -17,6 +17,7 @@ function parseArgs(argv) {
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--dashboard-listen') out.dashboardListen = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
+    else if (arg === '--allowed-host') (out.allowedHosts ??= []).push(argv[++i]);
     else if (arg === '--language') out.language = argv[++i];
     else if (arg === '--confirm-install') out.confirmInstall = true;
     else if (arg === '--force') out.force = true;
@@ -24,7 +25,8 @@ function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (!['localhost', 'tailscale'].includes(out.dashboardListen)) throw new Error('--dashboard-listen must be localhost or tailscale.');
+  if (out.allowedHosts) out.allowedHosts = out.allowedHosts.map((value) => normalizeAllowedHost(value, 4174));
+  if (out.dashboardListen !== null && !['localhost', 'tailscale'].includes(out.dashboardListen)) throw new Error('--dashboard-listen must be localhost or tailscale.');
   return out;
 }
 
@@ -125,6 +127,7 @@ function formatConfirmationSummary(summary, language) {
     `  工作区：${summary.workspace}`,
     `  队列：${summary.queue}`,
     `  调度器：${summary.scheduler}`,
+    `  仪表盘：${summary.dashboard}`,
     `  通知目标：${summary.notificationTarget}`,
     `  允许写入：${summary.writesEnabled ? '是' : '否（仅生成计划）'}`
   ].join('\n');
@@ -135,6 +138,7 @@ function formatConfirmationSummary(summary, language) {
     `  workspace: ${summary.workspace}`,
     `  queue: ${summary.queue}`,
     `  scheduler: ${summary.scheduler}`,
+    `  dashboard: ${summary.dashboard}`,
     `  notification target: ${summary.notificationTarget}`,
     `  writes enabled: ${summary.writesEnabled ? 'yes' : 'no (plan only)'}`
   ].join('\n');
@@ -403,7 +407,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]');
+    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]');
     return;
   }
   safeId(args.queue, 'queue');
@@ -433,17 +437,28 @@ async function main() {
   // One integration manages one queue. Switching in place would leave the old
   // queue's scheduler timer enabled and drop it from the manifest, so neither
   // --force nor uninstall would ever remove it.
-  const previousQueue = await readFile(files.manifest, 'utf8').then((value) => JSON.parse(value).queue).catch(() => undefined);
+  const previousManifest = await readFile(files.manifest, 'utf8').then(JSON.parse).catch(() => null);
+  const previousQueue = previousManifest?.queue;
   const queueSwitch = previousQueue !== undefined && previousQueue !== args.queue
     ? `This workspace's OpenClaw integration manages queue ${previousQueue}. Uninstall it first (loop-engineering-openclaw-manage --action uninstall --confirm-uninstall), then install queue ${args.queue}.`
     : null;
   if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
-  const dashboardDescription = args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to openclaw-gateway.service';
+  const schedulerConflict = await schedulerCollision({ root: args.root, serviceFile: files.schedulerService, queue: args.queue });
+  // The dashboard unit is shared with the Hermes integration: keep its listen
+  // mode and extra hosts unless they are passed explicitly.
+  const dashboardChoice = await dashboardSettings({ root: args.root, listen: args.dashboardListen, allowedHosts: args.allowedHosts, previousDashboard: previousManifest?.dashboard });
+  args.dashboardListen = dashboardChoice.listen;
+  const dashboardDescription = `${args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to openclaw-gateway.service'}${dashboardNote(dashboardChoice)}`;
   const confirmationSummary = { targetPlatform: 'OpenClaw', platformCli: args.openclawBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${schedulerTimer}`, dashboard: dashboardDescription, humanGate: 'Dashboard + source-bound chat Gate Command bridge', notificationTarget: text(args.language, 'source-bound at runtime (original OpenClaw conversation)', '运行时绑定到原始 OpenClaw 会话'), writesEnabled: args.confirmInstall };
   const report = { version: 1, platform: 'openclaw', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerSelection: worker.selection, availableAgents: worker.availableAgents, workerValidated: true, createsWorkerAgent: false, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, scheduler: { required: true, unit: schedulerUnit, timer: schedulerTimer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'openclaw-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
   report.next = args.confirmInstall ? text(args.language, 'Run loop-engineering-openclaw-doctor, then route a harmless smoke task.', '运行 loop-engineering-openclaw-doctor，然后路由一个无害的冒烟任务。') : text(args.language, 'Review this plan, then rerun with --confirm-install.', '检查此计划，然后使用 --confirm-install 重新运行。');
   if (queueSwitch) report.queueSwitch = queueSwitch;
+  report.dashboardAutostart.listenSource = dashboardChoice.source;
+  if (dashboardChoice.previousListen) report.dashboardAutostart.previousListen = dashboardChoice.previousListen;
+  if (dashboardChoice.allowedHosts) report.dashboardAutostart.allowedHosts = dashboardChoice.allowedHosts;
+  if (schedulerConflict) report.schedulerConflict = schedulerConflict;
   if (queueSwitch && args.confirmInstall) throw new Error(`Refusing to switch queues: ${queueSwitch}`);
+  if (schedulerConflict && args.confirmInstall) throw new Error(`Refusing to install: ${schedulerConflict}`);
   if (conflicts.length && !args.force && args.confirmInstall) throw new Error(`Refusing to overwrite: ${conflicts.join(', ')}. Use --force after review.`);
   if (!args.json) console.log(formatConfirmationSummary(confirmationSummary, args.language));
   if (args.confirmInstall) {
@@ -485,7 +500,6 @@ async function main() {
     await writeFile(files.schedulerTimer, schedulerTimerContent);
     // Record ownership before anything is enabled, so a failure in a later
     // step leaves an integration that manage --action uninstall can remove.
-    const previousManifest = await readFile(files.manifest, 'utf8').then(JSON.parse).catch(() => null);
     const managedInstructions = instructionsBlock(args);
     const recordedInstructions = await applyManagedInstructions(files.instructions, managedInstructions, {
       previousBlock: previousManifest?.managedInstructions?.content,
@@ -507,7 +521,7 @@ async function main() {
         { path: files.schedulerTimer, unit: schedulerTimer, sha256: sha256(schedulerTimerContent) }
       ],
       managedInstructions: { path: 'AGENTS.md', sha256: sha256(recordedInstructions), content: recordedInstructions },
-      dashboard: { listen: args.dashboardListen, tailscaleBin: args.tailscaleBin, installed: false },
+      dashboard: { listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts ?? [], tailscaleBin: args.tailscaleBin, installed: false },
       retainedOnUninstall: [`runtime/loops/${args.queue}`]
     };
     const writeManifest = async () => {
@@ -519,9 +533,11 @@ async function main() {
     if (daemonReload.code !== 0) throw new Error(`Cannot reload user systemd units: ${(daemonReload.stderr || daemonReload.stdout).trim() || `exit ${daemonReload.code}`}`);
     const enableTimer = await run(args.systemctlBin, ['--user', 'enable', '--now', schedulerTimer], { cwd: args.root });
     if (enableTimer.code !== 0) throw new Error(`Cannot enable Loop scheduler timer ${schedulerTimer}: ${(enableTimer.stderr || enableTimer.stdout).trim() || `exit ${enableTimer.code}`}`);
-    const dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
+    const dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
     manifest.dashboard = dashboard;
     if (dashboard.skipped) report.dashboardAutostart = { ...report.dashboardAutostart, skipped: dashboard.skipped };
+    else Object.assign(report.dashboardAutostart, { allowedHosts: dashboard.allowedHosts, autoAllowedHosts: dashboard.autoAllowedHosts, ...(dashboard.hint ? { hint: dashboard.hint } : {}), ...(dashboard.restart ? { restart: dashboard.restart } : {}) });
+    if (dashboard.hint && !args.json) console.log(`hint: ${dashboard.hint}`);
     manifest.status = 'installed';
     await writeManifest();
   }
