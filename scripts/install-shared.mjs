@@ -325,3 +325,62 @@ export async function dashboardRemoval({ root, platform, manifest, systemdDir })
   const sharedWith = await otherDashboardUsers(root, platform);
   return { files, owned: clean, sharedWith, reason };
 }
+
+const integrationLabels = { openclaw: 'OpenClaw', hermes: 'Hermes' };
+const integrationDispatchers = { openclaw: 'node scripts/loops/openclaw-loop-dispatch.mjs', hermes: 'node scripts/loops/hermes-loop-dispatch.mjs' };
+const readManifest = (root, platform) => readFile(path.join(root, integrationManifests[platform]), 'utf8').then(JSON.parse).catch(() => null);
+
+// Quote a value for a POSIX shell command printed as advice. Values from a
+// workspace manifest are data a worker could have edited.
+export function shellQuote(value) {
+  const text = String(value);
+  return /^[A-Za-z0-9._/:@%+=,-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+// The recorded program when it is not what `defaultName` finds on PATH, so
+// printed advice must name it; else null.
+export async function nonDefaultBinary(recorded, defaultName) {
+  if (typeof recorded !== 'string' || !recorded || recorded === defaultName) return null;
+  const onPath = await resolveExecutable(defaultName).catch(() => null);
+  const real = (file) => realpath(file).catch(() => null);
+  const recordedReal = path.isAbsolute(recorded) ? await real(recorded) : null;
+  if (onPath && recordedReal && recordedReal === await real(onPath)) return null;
+  return recorded;
+}
+
+// Both manifests record one queue: workspaces installed before
+// integrationQueueConflict existed. The queue config dispatches to whichever
+// was installed last; its own files are still as recorded, so it is
+// uninstalled first, the other is then upgraded to restore its queue config,
+// and the first is reinstalled on a queue of its own.
+async function sharedQueueRecovery({ root, queue }) {
+  const dispatcher = await readFile(path.join(root, 'configs/loops/queues', `${queue}.json`), 'utf8').then((value) => JSON.parse(value).dispatcher).catch(() => null);
+  const owner = Object.keys(integrationDispatchers).find((name) => integrationDispatchers[name] === dispatcher);
+  const head = `Both the OpenClaw and Hermes integrations of this workspace record queue ${queue} (installed before the installers refused this), but one queue has one dispatcher`;
+  if (!owner) return `${head}, and configs/loops/queues/${queue}.json dispatches to neither. Restore or remove that file by hand, uninstall one integration, then install it again with another --queue.`;
+  const other = owner === 'openclaw' ? 'hermes' : 'openclaw';
+  const hermesLanguage = (await readManifest(root, 'hermes'))?.language === 'zh' ? 'zh' : 'en';
+  const restore = other === 'openclaw'
+    ? `loop-engineering-openclaw-manage --root ${shellQuote(root)} --action upgrade --confirm-upgrade`
+    : `loop-engineering-hermes-install --root ${shellQuote(root)} --queue ${shellQuote(queue)} --language ${hermesLanguage} --confirm-install --force`;
+  return `${head}; its queue config now dispatches to ${integrationLabels[owner]}, so ${integrationLabels[other]} tasks go to ${integrationLabels[owner]}. To separate them: (1) loop-engineering-${owner}-manage --root ${shellQuote(root)} --action uninstall --confirm-uninstall; (2) ${restore} to restore the ${integrationLabels[other]} queue config; (3) install ${integrationLabels[owner]} again with another queue, for example --queue ${owner}-tasks. --force does not override this.`;
+}
+
+// A queue has one queue config and one dispatcher, so the OpenClaw and Hermes
+// integrations of a workspace must use different queues: installing one on
+// the other's queue (with --force) rewrote its queue config, sent its tasks to
+// the wrong platform and left it unable to uninstall. Returns null, or why
+// `platform` may not install `queue` here. --force does not override this.
+export async function integrationQueueConflict({ root, platform, queue }) {
+  const other = platform === 'openclaw' ? 'hermes' : 'openclaw';
+  if ((await readManifest(root, other))?.queue !== queue) return null;
+  if ((await readManifest(root, platform))?.queue === queue) return sharedQueueRecovery({ root, queue });
+  return `The ${integrationLabels[other]} integration of this workspace manages queue ${queue} (${integrationManifests[other]}); installing ${integrationLabels[platform]} on it would replace that queue config and send ${integrationLabels[other]} tasks to ${integrationLabels[platform]}. Install ${integrationLabels[platform]} with another queue, for example --queue ${platform}-tasks. --force does not override this.`;
+}
+
+// The recovery advice for a manager of `platform` while the other integration
+// records the same queue, else null.
+export async function sharedQueueAdvice({ root, platform, queue }) {
+  const other = platform === 'openclaw' ? 'hermes' : 'openclaw';
+  return (await readManifest(root, other))?.queue === queue ? sharedQueueRecovery({ root, queue }) : null;
+}

@@ -134,13 +134,13 @@ loop-engineering-hermes-install \
   --confirm-install
 
 loop-engineering-hermes-doctor \
-  --root /path/to/hermes/workspace \
-  --queue agent-tasks
+  --root /path/to/hermes/workspace
 
 loop-engineering-hermes-smoke \
-  --root /path/to/hermes/workspace \
-  --queue agent-tasks
+  --root /path/to/hermes/workspace
 ```
+
+The doctor and smoke use the queue recorded at install unless `--queue` is given. If the workspace also has the OpenClaw integration, install Hermes on its own queue (for example `--queue hermes-tasks`): the installers refuse, even with `--force`, a queue the other integration manages, and for a workspace where an earlier version put both on one queue they print the steps to separate them.
 
 The confirmed Hermes install creates the same Dashboard service and couples it to `hermes-gateway.service`. It accepts `--dashboard-listen localhost|tailscale` with the same default-local, Tailnet-only binding, fail-closed resolution, and ACL/Grant boundary as OpenClaw. The plan and doctor must expose and verify this coupling.
 

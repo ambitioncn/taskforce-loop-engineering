@@ -3,7 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { dashboardDoctorChecks, installedQueue, installedWorkerAgent, integrationManifests, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, installedQueue, installedWorkerAgent, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
@@ -109,9 +109,11 @@ async function main() {
     const selfTest = await run(process.execPath, [gateBridge, '--self-test'], { cwd: args.root, env: { ...process.env, LOOP_WORKSPACE_ROOT: args.root } });
     checks.push({ id: 'human_gate_bridge_self_test', ok: selfTest.code === 0 && /"externalWrite":false/.test(selfTest.stdout), detail: (selfTest.stdout || selfTest.stderr).trim().slice(0, 500) });
   }
+  const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'openclaw', queue: args.queue });
+  if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
   const failed = checks.filter((check) => !check.ok);
   const report = { version: 1, status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
-  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}`);
+  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${sharedQueue ? `\n${sharedQueue}` : ''}`);
   if (failed.length) process.exitCode = 1;
 }
 

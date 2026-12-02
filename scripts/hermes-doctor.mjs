@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatcherSource, notifierSource, wrapperSource } from './hermes-sources.mjs';
-import { dashboardDoctorChecks, dashboardForRoot, installedQueue, integrationManifests, normalizeAllowedHost, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, dashboardForRoot, installedQueue, integrationManifests, nonDefaultBinary, normalizeAllowedHost, sharedQueueAdvice, shellQuote, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, hermesBin: 'hermes', json: false };
@@ -23,8 +23,11 @@ async function generatedFileWarnings(root, queue) {
   const manifest = await readFile(path.join(root, 'runtime/loop-engineering-hermes-install.json'), 'utf8').then(JSON.parse).catch(() => null);
   if (!manifest?.hermesBin) return [];
   const loopBin = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
-  // Manifests written before the language was recorded fall back to the queue config.
-  const queueName = manifest.queue ?? queue;
+  // The manifest is workspace data: a queue it records is validated like the
+  // doctor's own (manifests written before the queue was recorded use the
+  // doctor's). Manifests written before the language was recorded fall back
+  // to the queue config.
+  const queueName = manifest.queue === undefined ? queue : installedQueue(null, manifest);
   const queueLanguage = manifest.language ?? await readFile(path.join(root, `configs/loops/queues/${queueName}.json`), 'utf8').then((value) => JSON.parse(value).language).catch(() => undefined);
   const options = { hermesBin: manifest.hermesBin, language: queueLanguage === 'zh' ? 'zh' : 'en', queue: queueName, loopBin };
   const expected = { dispatcher: dispatcherSource(options), wrapper: wrapperSource(options), notifier: notifierSource(options) };
@@ -33,8 +36,15 @@ async function generatedFileWarnings(root, queue) {
   // a Tailnet dashboard back to localhost or drop its extra host names.
   const listen = (await dashboardForRoot(root))?.listen ?? (['localhost', 'tailscale'].includes(manifest.dashboard?.listen) ? manifest.dashboard.listen : 'localhost');
   const hosts = (Array.isArray(manifest.dashboard?.allowedHosts) ? manifest.dashboard.allowedHosts : []).flatMap((value) => { try { return [normalizeAllowedHost(value, 4174)]; } catch { return []; } });
-  const dashboardFlags = [`--dashboard-listen ${listen}`, ...hosts.map((value) => `--allowed-host ${value}`)].join(' ');
-  const upgrade = `rerun loop-engineering-hermes-install --queue ${options.queue} --language ${options.language} --confirm-install --force ${dashboardFlags} to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
+  // Name the programs the install recorded when they are not the defaults on
+  // PATH, so the rerun keeps them. Every value is shell-quoted.
+  const hermesBin = await nonDefaultBinary(manifest.hermesBin, 'hermes');
+  const systemctlBin = await nonDefaultBinary(manifest.systemctlBin, 'systemctl');
+  const tailscaleBin = listen === 'tailscale' ? await nonDefaultBinary(manifest.dashboard?.tailscaleBin, 'tailscale') : null;
+  const flags = [...(hermesBin ? [['--hermes-bin', hermesBin]] : []), ...(systemctlBin ? [['--systemctl-bin', systemctlBin]] : []), ['--dashboard-listen', listen], ...hosts.map((value) => ['--allowed-host', value]), ...(tailscaleBin ? [['--tailscale-bin', tailscaleBin]] : [])];
+  const quoted = (pairs) => pairs.flatMap(([flag, value]) => [flag, shellQuote(value)]);
+  const command = ['loop-engineering-hermes-install', '--root', shellQuote(root), ...quoted([['--queue', options.queue], ['--language', options.language]]), '--confirm-install', '--force', ...quoted(flags)].join(' ');
+  const upgrade = `rerun ${command} to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
     const installed = await readFile(path.join(root, relative[kind]), 'utf8').catch(() => null);
@@ -73,8 +83,10 @@ async function main() {
   if (await present(queueFile)) { try { const queue = JSON.parse(await readFile(queueFile, 'utf8')); checks.push({ id: 'queue_config', ok: queue.queue === args.queue && queue.dispatcher === 'node scripts/loops/hermes-loop-dispatch.mjs' }); } catch (error) { checks.push({ id: 'queue_config', ok: false, detail: error.message }); } }
   const notifier = path.join(args.root, 'scripts/loops/hermes-loop-notify.mjs');
   if (await present(notifier)) { const dry = await run(process.execPath, [notifier, 'Loop Engineering notification dry-run'], { cwd: args.root, env: { ...process.env, LOOP_NOTIFICATION_DRY_RUN: '1', LOOP_NOTIFICATION_SOURCE: JSON.stringify({ channel: 'telegram', target: 'telegram:loop-doctor-dry-run' }) } }); checks.push({ id: 'notification_dry_run', ok: dry.code === 0 && dry.stdout.includes('"dryRun":true'), detail: (dry.stdout || dry.stderr).trim().slice(0, 500) }); }
+  const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'hermes', queue: args.queue });
+  if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
   const warnings = await generatedFileWarnings(args.root, args.queue);
   const failed = checks.filter((check) => !check.ok); const report = { version: 1, platform: 'hermes', status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, checks, failed: failed.map((check) => check.id), warnings };
-  console.log(args.json ? JSON.stringify(report, null, 2) : [`Hermes Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n')); if (failed.length) process.exitCode = 1;
+  console.log(args.json ? JSON.stringify(report, null, 2) : [`Hermes Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...(sharedQueue ? [sharedQueue] : []), ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n')); if (failed.length) process.exitCode = 1;
 }
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

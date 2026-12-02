@@ -4,7 +4,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, integrationQueueConflict, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 import { dispatcherSource, notifierSource, text, wrapperSource } from './hermes-sources.mjs';
 
 function parseArgs(argv) {
@@ -127,6 +127,7 @@ async function main() {
     : null;
   if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
   const schedulerConflict = await schedulerCollision({ root: args.root, serviceFile: files.schedulerService, queue: args.queue });
+  const queueConflict = await integrationQueueConflict({ root: args.root, platform: 'hermes', queue: args.queue });
   // The dashboard unit is shared with the OpenClaw integration: keep its
   // listen mode and extra hosts unless they are passed explicitly.
   const dashboardChoice = await dashboardSettings({ root: args.root, listen: args.dashboardListen, allowedHosts: args.allowedHosts, previousDashboard: previousManifest?.dashboard });
@@ -139,6 +140,8 @@ async function main() {
   if (dashboardChoice.previousListen) report.dashboardAutostart.previousListen = dashboardChoice.previousListen;
   if (dashboardChoice.allowedHosts) report.dashboardAutostart.allowedHosts = dashboardChoice.allowedHosts;
   if (schedulerConflict) report.schedulerConflict = schedulerConflict;
+  if (queueConflict) report.queueConflict = queueConflict;
+  if (queueConflict && args.confirmInstall) throw new Error(`Refusing to install: ${queueConflict}`);
   if (queueSwitch && args.confirmInstall) throw new Error(`Refusing to switch queues: ${queueSwitch}`);
   if (schedulerConflict && args.confirmInstall) throw new Error(`Refusing to install: ${schedulerConflict}`);
   if (conflicts.length && !args.force && args.confirmInstall) throw new Error(`Refusing to overwrite: ${conflicts.join(', ')}. Use --force after review.`);

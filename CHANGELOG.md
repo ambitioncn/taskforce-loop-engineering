@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Installers (follow-up):
+  - `hermes-install` and `openclaw-install` refuse, even with `--force`, a queue the other integration of the workspace manages, and suggest another `--queue`. Before, both defaulted to `agent-tasks`, and the documented Hermes upgrade (`hermes-install --confirm-install --force`) replaced OpenClaw's queue config: OpenClaw tasks were dispatched to Hermes and OpenClaw could no longer be uninstalled.
+  - A workspace where both integrations were already installed on one queue is reported by both doctors (`queue_not_shared`), both installers and both managers, with the steps to separate them: uninstall the integration the queue config now dispatches to, upgrade the other to restore its queue config, then reinstall the first on its own queue.
+  - `hermes-doctor`'s regenerate command validates the queue recorded in the install manifest (an invalid value is no longer printed into the command), shell-quotes every value, includes `--root`, and keeps a non-default `--hermes-bin`, `--systemctl-bin` or `--tailscale-bin` the install recorded.
+  - `hermes-smoke` checks the queue recorded at install when `--queue` is omitted, like `openclaw-smoke`; before, it always used `agent-tasks`, so a Hermes integration installed on another queue failed the smoke at its doctor step.
+  - Upgrade note: a workspace with OpenClaw and Hermes on the same queue must separate them before either can be upgraded; the doctors, installers and managers print the commands. Install a second integration with its own `--queue` (for example `--queue hermes-tasks`).
 - Code queue exports (byte-exact):
   - `code-worktree-export` no longer loses the start of a large change: the worktree diff was read through a buffer that kept only its last 16M characters, so an export over 16MB silently dropped its first files while its manifest said complete, and `code-task-finish` applied the rest and removed the worktree. Git now writes the diff straight to a file, and an export that does not cover every changed path is refused.
   - Non-UTF-8 text (Latin-1, GBK, Shift-JIS and so on) is exported, hashed, verified and applied as raw bytes. Before, such files were decoded as UTF-8 and every unrepresentable byte became U+FFFD, so `code-task-finish` wrote corrupted files into the checkout and removed the worktree that held the originals. The manifest's `patchBytes`, `patchSha256` and `contentSha256` now describe the exact bytes of the export.
