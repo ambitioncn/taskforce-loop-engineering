@@ -3,9 +3,10 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
+import { dashboardDoctorChecks, installedQueue, integrationManifests, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: 'main', openclawBin: 'openclaw', json: false };
+  const out = { root: process.cwd(), queue: null, workerAgent: 'main', openclawBin: 'openclaw', json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
@@ -41,9 +42,11 @@ async function present(file) { try { await access(file); return true; } catch { 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue agent-tasks] [--worker-agent main] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent main] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
     return;
   }
+  const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);
+  args.queue = installedQueue(args.queue, manifest);
   const required = [
     `configs/loops/queues/${args.queue}.json`,
     'configs/loops/workspace-health.json',
@@ -53,15 +56,14 @@ async function main() {
     'scripts/loops/openclaw-loop-gate.mjs',
     'AGENTS.md'
   ];
-  const systemdUserDir = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'systemd', 'user');
+  const systemdUserDir = userSystemdDir();
   required.push(
-    path.relative(args.root, path.join(systemdUserDir, 'loop-engineering-dashboard.service')),
-    path.relative(args.root, path.join(systemdUserDir, 'openclaw-gateway.service.d', 'loop-engineering-dashboard.conf')),
     path.relative(args.root, path.join(systemdUserDir, `openclaw-loop-${args.queue}-scheduler.service`)),
     path.relative(args.root, path.join(systemdUserDir, `openclaw-loop-${args.queue}-scheduler.timer`))
   );
   const checks = [];
   for (const relative of required) checks.push({ id: `file:${relative}`, ok: await present(path.join(args.root, relative)) });
+  checks.push(...await dashboardDoctorChecks({ root: args.root, manifest, gateway: 'openclaw', systemdDir: systemdUserDir }));
   const agentsText = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => '');
   const blockStart = agentsText.indexOf('<!-- loop-engineering:openclaw:start -->');
   checks.push({ id: 'managed_instructions', ok: blockStart !== -1 && agentsText.indexOf('<!-- loop-engineering:openclaw:end -->', blockStart) !== -1, detail: 'AGENTS.md managed Loop Engineering block' });

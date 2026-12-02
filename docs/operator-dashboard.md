@@ -42,7 +42,9 @@ loop-engineering-dashboard-autostart-install --root /path/to/workspace --confirm
 
 This creates `loop-engineering-dashboard.service` on fixed port `4174` and systemd drop-ins for `openclaw-gateway.service` and `hermes-gateway.service`. Starting either gateway pulls in the same idempotent dashboard service. Use `--listen localhost` (the default) for local-only access or `--listen tailscale` for Tailnet access. The Tailscale mode fails closed if it cannot resolve exactly one `100.x` IPv4 address. Restrict port `4174` with Tailnet ACLs/Grants when the Tailnet contains users or devices that should not see project metadata.
 
-The platform installers expose the same choice as `--dashboard-listen localhost|tailscale` and accept `--tailscale-bin` when the CLI is outside `PATH`.
+A dashboard on a non-loopback address answers only the Host names it is told about. In Tailscale mode these are its `100.x` address and, when `tailscale status --json` reports them, the machine's MagicDNS names (`myhost.tailnet.ts.net:4174`, `myhost:4174`); if discovery fails the installer prints a hint and continues with the address only. Add further names with `--allowed-host name[:port]` (repeatable; the port defaults to the dashboard port). Without `--listen` or `--allowed-host`, a rerun keeps the listen mode and the added host names of the existing unit for the same workspace. Every confirmed install runs `systemctl --user try-restart loop-engineering-dashboard.service`, so a running dashboard picks up the new unit and package code; a stopped one stays stopped.
+
+The platform installers expose the same choice as `--dashboard-listen localhost|tailscale` and `--allowed-host`, record both in their install manifest, and accept `--tailscale-bin` when the CLI is outside `PATH`.
 
 Endpoints are `GET /api/v1/overview`, `/api/v1/health`, `/api/v1/projects`, `/api/v1/projects/:id`, `/api/v1/todos`, `/api/v1/todos/:id`, `/api/v1/actions`, `/api/v1/gates`, and the authenticated `POST /api/v1/gate-commands`. Overview and todo lists support `q` and `state` filters. Private raw files are not served.
 

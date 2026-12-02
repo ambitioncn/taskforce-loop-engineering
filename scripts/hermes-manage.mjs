@@ -86,7 +86,7 @@ async function main() {
   const retained = [
     `runtime/loops/${queue}`,
     'configs/loops/workspace-health.json',
-    ...(dashboardFiles.length && !dashboardOwned ? [`${dashboardFiles[0].path} (changed since install)`] : []),
+    ...(dashboardFiles.length && !dashboardOwned && dashboardFiles[0].present ? [`${dashboardFiles[0].path} (${dashboard.reason})`] : []),
     ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : []),
     ...(manifest.dashboard?.skipped ? ['loop-engineering-dashboard.service (not installed by this integration)'] : [])
   ];

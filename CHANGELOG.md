@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Installers and dashboard (follow-up):
+  - A Tailscale dashboard also answers the machine's MagicDNS names (from `tailscale status --json`; if they cannot be discovered the installer prints a hint and keeps the address only). `dashboard-autostart-install`, `openclaw-install` and `hermes-install` accept `--allowed-host name[:port]` (repeatable); installers record them and reruns and upgrades keep them.
+  - Installs and upgrades restart a running dashboard (`systemctl --user try-restart loop-engineering-dashboard.service`), so dashboard fixes take effect without a reboot.
+  - Uninstall treats the dashboard as this workspace's when it is a unit this package generated for this workspace, not when it matches the hash recorded at install, so the last uninstall in a workspace removes it even after the other integration rewrote it. A unit serving another workspace or edited by hand is kept.
+  - `openclaw-doctor` and `hermes-doctor` report a dashboard skipped for another workspace as not managed here, fail when the dashboard they manage serves another workspace, and check the installed queue when `--queue` is omitted.
+  - Reinstalling keeps the existing dashboard's listen mode unless `--dashboard-listen` is passed, and reports a switch; the Hermes doctor's regenerate command includes `--dashboard-listen` and `--allowed-host`.
+  - Installing a queue whose scheduler unit already runs another workspace is refused even with `--force`, and the message names that unit's WorkingDirectory (scheduler unit names are per user and queue).
+  - Managers accept a recorded binary that resolves to the same file as the one on PATH (`/bin/systemctl` vs `/usr/bin/systemctl`); for a recorded binary that no longer exists they suggest the current one.
+  - `openclaw-manage`: `--confirm-upgrade` no longer confirms an uninstall, nor `--confirm-uninstall` an upgrade.
+  - Upgrade note: Tailnet users reaching the dashboard by MagicDNS name get it after `loop-engineering-openclaw-manage --action upgrade --confirm-upgrade` or rerunning `loop-engineering-hermes-install --confirm-install --force`; add other names with `--allowed-host`. Scripts that passed the other action's confirm flag must pass the matching one. Two workspaces using the same `--queue` must reinstall one with another queue name.
 - Data integrity and redaction:
   - Execution ledger: reused step outputs and resumed checkpoint state round-trip exactly (presigned URLs, page and resume tokens). The exact copy is kept in owner-only payload files (`runtime/loops/execution-ledger/payloads/`, 0600/0700) beside the still-redacted step record; the dashboard and doctor read only the redacted record.
   - Runtime adapter SDK: payloads reach the runtime unchanged (`max_tokens`, `tokenizer`, `resumeToken`, `nextPageToken` were sent as `[REDACTED]`); telemetry and errors stay masked using the shared credential-key rules.

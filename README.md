@@ -235,9 +235,31 @@ fails part-way can still be uninstalled. Reinstalling (for example with another
 unchanged since the last install; a hand-edited block is only replaced with
 `--force`. The dashboard service is shared by every workspace of a user: an
 install leaves a dashboard that serves another workspace untouched and reports
-it as skipped, uninstall stops and removes the dashboard only when it is still
-the one this installation wrote, and upgrade keeps the recorded
-`--dashboard-listen` mode.
+it as skipped (the doctors then report it as not managed here), and uninstall
+stops and removes the dashboard only when it is a unit this package generated
+for this workspace and the other integration no longer uses it. Installs and
+upgrades keep the listen mode and extra host names of this workspace's
+existing dashboard unless `--dashboard-listen` or `--allowed-host` is passed
+(the OpenClaw and Hermes integrations share it), and restart the dashboard if
+it is running so the new unit and code take effect. Each manage action needs
+its own flag: `--confirm-upgrade` for upgrade, `--confirm-uninstall` for
+uninstall. A recorded binary is accepted when it is the same file as the one on
+`PATH` (for example `/bin/systemctl` and `/usr/bin/systemctl`).
+
+With `--dashboard-listen tailscale` the dashboard answers its Tailscale address
+and, when `tailscale status --json` reports them, the machine's MagicDNS names
+(`myhost.tailnet.ts.net:4174` and `myhost:4174`). If they cannot be discovered
+the installer prints a hint and the dashboard answers only the address; add
+other names with `--allowed-host name[:port]` (repeatable; the port defaults to
+4174). The installers record these hosts in their manifest so upgrades keep
+them.
+
+Scheduler units are named per user and queue (`openclaw-loop-<queue>-scheduler`,
+`hermes-loop-<queue>-scheduler`), not per workspace, so two workspaces of one
+user need different `--queue` names. An install refuses, even with `--force`,
+a scheduler unit that runs another workspace, and names its
+`WorkingDirectory`. The doctors check the queue recorded in the install
+manifest unless `--queue` is given.
 
 ## Hermes Agent conversation installer
 
@@ -314,8 +336,9 @@ wrote and no OpenClaw integration in the workspace still uses the Dashboard.
 Queue runtime and evidence under `runtime/loops/<queue>/` and
 `configs/loops/workspace-health.json` are kept. A non-default systemctl used at
 install must be passed again with `--systemctl-bin`. Upgrade by rerunning the
-installer with `--confirm-install --force`; to change `--queue`, uninstall
-first.
+installer with `--confirm-install --force` (the doctor prints the command with
+the recorded `--dashboard-listen` and `--allowed-host` values); to change
+`--queue`, uninstall first.
 
 ## Commands
 

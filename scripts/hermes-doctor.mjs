@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatcherSource, notifierSource, wrapperSource } from './hermes-sources.mjs';
+import { dashboardDoctorChecks, dashboardForRoot, installedQueue, integrationManifests, normalizeAllowedHost, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', hermesBin: 'hermes', json: false };
+  const out = { root: process.cwd(), queue: null, hermesBin: 'hermes', json: false };
   for (let i = 0; i < argv.length; i++) { const arg = argv[i]; if (arg === '--root') out.root = path.resolve(argv[++i]); else if (arg === '--queue') out.queue = argv[++i]; else if (arg === '--hermes-bin') out.hermesBin = argv[++i]; else if (arg === '--json') out.json = true; else if (arg === '--help' || arg === '-h') out.help = true; else throw new Error(`Unknown argument: ${arg}`); }
   return out;
 }
@@ -28,7 +29,12 @@ async function generatedFileWarnings(root, queue) {
   const options = { hermesBin: manifest.hermesBin, language: queueLanguage === 'zh' ? 'zh' : 'en', queue: queueName, loopBin };
   const expected = { dispatcher: dispatcherSource(options), wrapper: wrapperSource(options), notifier: notifierSource(options) };
   const relative = { dispatcher: 'scripts/loops/hermes-loop-dispatch.mjs', wrapper: 'scripts/loops/hermes-loop.mjs', notifier: 'scripts/loops/hermes-loop-notify.mjs' };
-  const upgrade = `rerun loop-engineering-hermes-install --queue ${options.queue} --language ${options.language} --confirm-install --force to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
+  // Name the dashboard settings in use, so following this advice cannot switch
+  // a Tailnet dashboard back to localhost or drop its extra host names.
+  const listen = (await dashboardForRoot(root))?.listen ?? (['localhost', 'tailscale'].includes(manifest.dashboard?.listen) ? manifest.dashboard.listen : 'localhost');
+  const hosts = (Array.isArray(manifest.dashboard?.allowedHosts) ? manifest.dashboard.allowedHosts : []).flatMap((value) => { try { return [normalizeAllowedHost(value, 4174)]; } catch { return []; } });
+  const dashboardFlags = [`--dashboard-listen ${listen}`, ...hosts.map((value) => `--allowed-host ${value}`)].join(' ');
+  const upgrade = `rerun loop-engineering-hermes-install --queue ${options.queue} --language ${options.language} --confirm-install --force ${dashboardFlags} to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
     const installed = await readFile(path.join(root, relative[kind]), 'utf8').catch(() => null);
@@ -51,10 +57,13 @@ async function present(file) { try { await access(file); return true; } catch { 
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue agent-tasks] [--hermes-bin hermes] [--json]'); return; }
-  const systemdUserDir = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'systemd', 'user');
-  const required = [`configs/loops/queues/${args.queue}.json`, 'configs/loops/workspace-health.json', 'scripts/loops/hermes-loop-dispatch.mjs', 'scripts/loops/hermes-loop.mjs', 'scripts/loops/hermes-loop-notify.mjs', 'runtime/loop-engineering-hermes-install.json', 'AGENTS.md', path.relative(args.root, path.join(systemdUserDir, 'loop-engineering-dashboard.service')), path.relative(args.root, path.join(systemdUserDir, 'hermes-gateway.service.d', 'loop-engineering-dashboard.conf')), path.relative(args.root, path.join(systemdUserDir, `hermes-loop-${args.queue}-scheduler.service`)), path.relative(args.root, path.join(systemdUserDir, `hermes-loop-${args.queue}-scheduler.timer`))];
+  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue <installed queue>] [--hermes-bin hermes] [--json]'); return; }
+  const manifest = await readFile(path.join(args.root, integrationManifests.hermes), 'utf8').then(JSON.parse).catch(() => null);
+  args.queue = installedQueue(args.queue, manifest);
+  const systemdUserDir = userSystemdDir();
+  const required = [`configs/loops/queues/${args.queue}.json`, 'configs/loops/workspace-health.json', 'scripts/loops/hermes-loop-dispatch.mjs', 'scripts/loops/hermes-loop.mjs', 'scripts/loops/hermes-loop-notify.mjs', 'runtime/loop-engineering-hermes-install.json', 'AGENTS.md', path.relative(args.root, path.join(systemdUserDir, `hermes-loop-${args.queue}-scheduler.service`)), path.relative(args.root, path.join(systemdUserDir, `hermes-loop-${args.queue}-scheduler.timer`))];
   const checks = []; for (const relative of required) checks.push({ id: `file:${relative}`, ok: await present(path.join(args.root, relative)) });
+  checks.push(...await dashboardDoctorChecks({ root: args.root, manifest, gateway: 'hermes', systemdDir: systemdUserDir }));
   const agentsText = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => '');
   const blockStart = agentsText.indexOf('<!-- loop-engineering:hermes:start -->');
   checks.push({ id: 'managed_instructions', ok: blockStart !== -1 && agentsText.indexOf('<!-- loop-engineering:hermes:end -->', blockStart) !== -1, detail: 'AGENTS.md managed Loop Engineering block' });

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
+import { dashboardForRoot, dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -17,12 +17,13 @@ function run(command, args, cwd) {
   });
 }
 function parseArgs(argv) {
-  const out = { root: process.cwd(), action: 'uninstall-plan', json: false, confirm: false, systemctlBin: null, openclawBin: null, tailscaleBin: null };
+  const out = { root: process.cwd(), action: 'uninstall-plan', json: false, confirmUninstall: false, confirmUpgrade: false, systemctlBin: null, openclawBin: null, tailscaleBin: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
     else if (arg === '--action') out.action = argv[++i];
-    else if (arg === '--confirm-uninstall' || arg === '--confirm-upgrade') out.confirm = true;
+    else if (arg === '--confirm-uninstall') out.confirmUninstall = true;
+    else if (arg === '--confirm-upgrade') out.confirmUpgrade = true;
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
@@ -37,8 +38,10 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--json]'); return; }
   if (!['upgrade-plan', 'upgrade', 'uninstall-plan', 'uninstall'].includes(args.action)) throw new Error('Unsupported action.');
-  if (args.action === 'uninstall' && !args.confirm) throw new Error('uninstall requires --confirm-uninstall.');
-  if (args.action === 'upgrade' && !args.confirm) throw new Error('upgrade requires --confirm-upgrade.');
+  // Each action takes its own confirmation, so a copied upgrade command
+  // cannot confirm an uninstall.
+  if (args.action === 'uninstall' && !args.confirmUninstall) throw new Error('uninstall requires --confirm-uninstall.');
+  if (args.action === 'upgrade' && !args.confirmUpgrade) throw new Error('upgrade requires --confirm-upgrade.');
   const manifestFile = path.join(args.root, 'runtime', 'loop-engineering-openclaw-install.json');
   if (!await exists(manifestFile)) throw new Error('OpenClaw integration manifest not found; refusing unmanaged removal.');
   const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
@@ -82,7 +85,7 @@ async function main() {
   const dashboardShared = dashboardOwned && dashboard.sharedWith.length > 0;
   const retained = [
     ...(manifest.retainedOnUninstall || []),
-    ...(dashboardFiles.length && !dashboardOwned ? [`${dashboardFiles[0].path} (changed since install)`] : []),
+    ...(dashboardFiles.length && !dashboardOwned && dashboardFiles[0].present ? [`${dashboardFiles[0].path} (${dashboard.reason})`] : []),
     ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : [])
   ];
   const plan = { version: 3, action: args.action, readOnly: args.action.endsWith('-plan'), installStatus: manifest.status ?? 'installed', queue: manifest.queue, workerAgent: manifest.workerAgent, files, units, dashboard: dashboardFiles, dashboardRemoved: dashboardOwned && !dashboardShared, instructionsClean, modified, retained, ready: modified.length === 0 && instructionsClean };
@@ -112,7 +115,9 @@ async function main() {
     if (!plan.ready) throw new Error(`Refusing upgrade because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
     const workerAgent = String(manifest.workerAgent ?? '');
     if (!/^[a-zA-Z0-9._-]+$/.test(workerAgent)) throw new Error('The install manifest records an invalid worker agent; refusing.');
-    const listen = manifest.dashboard?.listen === 'tailscale' ? 'tailscale' : 'localhost';
+    // The installer keeps the listen mode and extra hosts of this workspace's
+    // dashboard unit (which Hermes may have changed), else the manifest's.
+    const listen = (await dashboardForRoot(args.root, systemdDir))?.listen ?? (manifest.dashboard?.listen === 'tailscale' ? 'tailscale' : 'localhost');
     const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
     const openclawBin = await trustedBinary({ explicit: args.openclawBin, recorded: manifest.openclawBin, defaultName: 'openclaw', flag: '--openclaw-bin' });
     const tailscaleBin = listen === 'tailscale' ? await trustedBinary({ explicit: args.tailscaleBin, recorded: manifest.dashboard?.tailscaleBin, defaultName: 'tailscale', flag: '--tailscale-bin' }) : 'tailscale';
