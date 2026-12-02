@@ -1416,10 +1416,19 @@ flags, and still does not stage, commit, push, merge, delete branches, or
 change queue state. Like `code-worktree-cleanup`, it removes the worktree under
 the queue lock: it refuses (`task_in_progress`) before applying anything while
 the task is active, and keeps the worktree of a queued task while another
-runner holds the lock. Before removing the worktree it checks that every path
-the worktree changed is in the checkout with the same bytes (and every deleted
-path is gone); if not, it reports `applied_changes_mismatch` and keeps the
-worktree. Patch exports are byte-exact: any size, any text encoding.
+runner holds the lock. Before applying anything it checks that the export
+reproduces the worktree exactly, as git stores it (`export_does_not_match_worktree`
+otherwise), and refuses submodule pointer changes, which a patch cannot move
+(`submodule_change_unsupported`). After applying, and before removing the
+worktree, it checks that the change reverse-applies cleanly in the checkout
+with every path at the right type and executable bit; other commits that
+touched the same files since the worktree was created are fine. If that check
+fails it reports `applied_changes_mismatch` and keeps the worktree. A finish
+that stopped can be rerun without `--force` (its `needs_attention` record is
+replaced); when the patch is already in the checkout, the rerun only verifies
+and removes the worktree. A `finished` record needs `--force`. Patch exports
+are byte-exact: any size, any text encoding, any `diff.noprefix` or
+`diff.mnemonicPrefix` setting.
 
 `v0.3.15` makes finish artifacts visible in status and dashboard views:
 
