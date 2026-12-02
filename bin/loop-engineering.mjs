@@ -1705,7 +1705,7 @@ Advanced compatibility commands:
   loop-engineering queue-init --queue name [--root <workspace>] [--force]
   loop-engineering code-queue-init --queue name [--root <workspace>] [--force]
   loop-engineering queue-peek --queue name [--root <workspace>] [--json]
-  loop-engineering queue-cancel --queue name --task-id id [--reason "..."] [--root <workspace>]
+  loop-engineering queue-cancel --queue name --task-id id [--reason "..."] [--include-active] [--root <workspace>]  (queued, waiting or failed tasks; running ones with --include-active)
   loop-engineering queue-requeue --queue name --task-id id [--root <workspace>]
   loop-engineering queue-revision-plan --queue name --task-id id [--title "Title"] [--task "Body"] [--strategy "Changed strategy" | --strategy-file file.md] [--output plan.json|plan.md | --output-dir [dir]] [--force] [--root <workspace>] [--json]
   loop-engineering queue-revision-apply-plan --plan plan.json [--queue name] [--force] [--root <workspace>] [--json]

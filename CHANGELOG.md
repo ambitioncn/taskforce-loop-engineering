@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Human gates (follow-up):
+  - `route-message --supersede-active` supersedes a waiting task and closes its gate under the queue's gate lock. Before, a reply arriving at the same moment could requeue the superseded task next to its replacement (or leave it in both inbox/ and canceled/); now the superseded task ends in canceled/ only, even if the reply was recorded first.
+  - `queue-human-input-notify` re-checks the task under the gate lock: a task canceled after the notify pass started gets no gate and no message (outcome `task_canceled`). A reply to a gate still open on a canceled task closes the gate (`canceled`/`task_canceled`) and no longer requeues the task.
+  - Gates are bound to a project the way reconciliation binds them (including milestones listed only in a `backlogSource` file) and stamped with that project's contract version, and a gate reconciliation would close at once (a requirement already out of scope or canceled, a missing project) is not raised (outcome `not_raised` with the reason). Before, such gates were sent and then superseded or canceled (`stale_contract`, `requirement_not_required`) on the next pass, and the person's reply was refused. A gate raised without a project binding is now bound to the current contract instead of being canceled as `stale_contract`.
+  - `queue-acceptance-refresh` that moves a waiting task to done/ or inbox/ closes its gate (`superseded`/`acceptance_refresh`) and clears the task's waiting fields; before, the gate stayed open on a finished task.
+  - `queue-requeue` closes the task's waiting gates whatever directory it is requeued from; before, only a task in waiting/ had its gate closed, so a task requeued from failed/ was parked again by the next notify pass.
+  - `queue-cancel` cancels waiting and failed tasks (closing their gates) as well as queued ones; running ones still need `--include-active`. Before, a waiting task could not be canceled at all.
+  - `queue-human-decision --decision approve` moves the task under the gate lock, re-reading where it is, and closes its waiting gates (`superseded`/`human_approved`).
+  - Revision requests take their goals from the reviews the final judgement used (`coverage.effective_review_ids`) and always include the judgement's reasons; before, a superseded earlier failure became the goal and the real reason (e.g. an uncovered checkpoint) was dropped. The request lists them as `effective_acceptance_reviews`.
+  - Notify reports a closed gate as `resolved` or `already_notified` instead of `fail_closed`/`non_authoritative_gate_artifact`.
+  - Upgrade note: notify results can now be `task_canceled` or `not_raised`, and replies `task_canceled`; tooling that cancels only queued tasks should expect `queue-cancel` to also accept waiting and failed tasks. Gate ledgers may show `acceptance_refresh`, `human_approved` and `task_canceled` reconciliation codes.
+
 - Installers (follow-up):
   - `hermes-install` and `openclaw-install` refuse, even with `--force`, a queue the other integration of the workspace manages, and suggest another `--queue`. Before, both defaulted to `agent-tasks`, and the documented Hermes upgrade (`hermes-install --confirm-install --force`) replaced OpenClaw's queue config: OpenClaw tasks were dispatched to Hermes and OpenClaw could no longer be uninstalled.
   - A workspace where both integrations were already installed on one queue is reported by both doctors (`queue_not_shared`), both installers and both managers, with the steps to separate them: uninstall the integration the queue config now dispatches to, upgrade the other to restore its queue config, then reinstall the first on its own queue.
