@@ -4,9 +4,10 @@ import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
+import { installedQueue, installedWorkerAgent, integrationManifests } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: 'main', openclawBin: 'openclaw', loopBin: 'loop-engineering', json: false, keepArtifacts: false };
+  const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', loopBin: 'loop-engineering', json: false, keepArtifacts: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
@@ -45,9 +46,13 @@ function safeId(value) { if (!/^[a-zA-Z0-9._-]+$/.test(value)) throw new Error('
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-smoke [--root workspace] [--queue agent-tasks] [--worker-agent main] [--openclaw-bin openclaw] [--loop-bin loop-engineering] [--keep-artifacts] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-smoke [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--loop-bin loop-engineering] [--keep-artifacts] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
     return;
   }
+  // Like the doctor, default to what the workspace installed.
+  const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);
+  args.queue = installedQueue(args.queue, manifest);
+  args.workerAgent = installedWorkerAgent(args.workerAgent, manifest).workerAgent;
   safeId(args.queue);
   const runToken = `${Date.now()}-${process.pid}`;
   const smokeQueue = `smoke-${args.queue}-${runToken}`;

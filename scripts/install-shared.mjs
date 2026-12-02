@@ -186,6 +186,16 @@ export function installedQueue(explicit, manifest) {
   return typeof recorded === 'string' && /^[a-zA-Z0-9._-]+$/.test(recorded) ? recorded : 'agent-tasks';
 }
 
+// The OpenClaw worker agent the doctor checks: --worker-agent, else the agent
+// the installed dispatcher sends tasks to (recorded in the install manifest),
+// else 'main'. Returns where it came from so the report can say so.
+export function installedWorkerAgent(explicit, manifest) {
+  if (explicit) return { workerAgent: explicit, source: 'explicit' };
+  const recorded = manifest?.workerAgent;
+  if (typeof recorded === 'string' && /^[a-zA-Z0-9._-]+$/.test(recorded)) return { workerAgent: recorded, source: 'install_manifest' };
+  return { workerAgent: 'main', source: 'default' };
+}
+
 // Install the per-user dashboard unit unless it already serves another
 // workspace. Returns the manifest record, including what to remove on
 // uninstall. allowedHosts null keeps the operator-added hosts of the existing

@@ -73,6 +73,7 @@ else { console.error('tailscale: not logged in'); process.exitCode = 1; }
       openclawManage: (...args) => node('openclaw-manage.mjs', [...args, '--json']),
       hermesManage: (...args) => node('hermes-manage.mjs', [...args, '--json']),
       openclawDoctor: (...args) => node('openclaw-doctor.mjs', ['--worker-agent', 'builder', ...args, '--json']).then((result) => JSON.parse(result.stdout)),
+      openclawDoctorDefault: (...args) => node('openclaw-doctor.mjs', [...args, '--json']).then((result) => JSON.parse(result.stdout)),
       hermesDoctor: (...args) => node('hermes-doctor.mjs', [...args, '--json']).then((result) => JSON.parse(result.stdout)),
       autostart: (args, extraEnv) => node('dashboard-autostart-install.mjs', ['--systemctl-bin', path.join(bin, 'systemctl'), ...args, '--json'], extraEnv),
       manifest: (platform) => readFile(path.join(root, `runtime/loop-engineering-${platform}-install.json`), 'utf8').then(JSON.parse)
@@ -209,6 +210,27 @@ test('doctors check the installed queue when --queue is omitted', async () => {
   const hermes = await ws.hermesDoctor();
   assert.equal(hermes.queue, 'h-tasks');
   assert.equal(hermes.status, 'ok', JSON.stringify(hermes.failed));
+});
+
+test('openclaw-doctor checks the installed worker agent when --worker-agent is omitted', async () => {
+  const box = await sandbox(); const ws = await box.workspace('ws');
+  // The mock OpenClaw has only "builder"; the installer picks it.
+  assert.equal((await ws.openclawInstall('--confirm-install')).code, 0);
+  assert.equal((await ws.manifest('openclaw')).workerAgent, 'builder');
+  const report = await ws.openclawDoctorDefault();
+  assert.equal(report.workerAgent, 'builder');
+  assert.equal(report.workerAgentSource, 'install_manifest');
+  assert.ok(!report.failed.includes('worker_agent'), JSON.stringify(report.failed));
+  // An agent that no longer exists is reported, not hidden behind "main".
+  const manifest = await ws.manifest('openclaw');
+  await writeFile(path.join(ws.root, 'runtime/loop-engineering-openclaw-install.json'), JSON.stringify({ ...manifest, workerAgent: 'deleted-agent' }));
+  const stale = await ws.openclawDoctorDefault();
+  assert.equal(stale.workerAgent, 'deleted-agent');
+  assert.ok(stale.failed.includes('worker_agent'));
+  // --worker-agent still overrides the manifest.
+  const explicit = await ws.openclawDoctorDefault('--worker-agent', 'builder');
+  assert.equal(explicit.workerAgentSource, 'explicit');
+  assert.ok(!explicit.failed.includes('worker_agent'));
 });
 
 // Item 5: listen mode survives reruns and the other integration's install.
