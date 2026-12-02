@@ -97,7 +97,7 @@ for (const variant of ['commit', 'allow-dirty']) {
     const finish = await finishTask(task, variant === 'allow-dirty' ? { allowDirty: true } : {});
     assert.equal(finish.status, 'needs_attention');
     assert.equal(finish.safety.appliedPatch, false);
-    assert.ok(finish.errors.some((e) => /patch_would_misplace_change/.test(e.message)), JSON.stringify(finish.errors));
+    assert.ok(finish.errors.some((e) => /checkout_already_has_change/.test(e.message)), JSON.stringify(finish.errors));
     assert.equal(modes(await readFile(path.join(task.root, 'cfg.js'), 'utf8')), 'safe,fast');
     assert.equal(await present(task.worktree), true);
   });

@@ -1436,9 +1436,14 @@ reports `applied_changes_mismatch` and keeps the worktree. `--timeout-ms`
 bounds all of these checks. A finish that stopped can be rerun without
 `--force` (its `needs_attention` record is replaced); when its record shows it
 applied this exact export and the checkout still holds exactly what it
-applied, the rerun only verifies and removes the worktree. A patch applied by
-hand is not taken as applied: check the checkout, then remove the worktree
-with `git worktree remove --force <worktree>`. A `finished` record needs
+applied, the rerun only verifies and removes the worktree. That record is
+accepted only when it lists exactly the paths the export changes and is bound
+to the task's run, worktree and base commit as the export manifest records
+them; any other record claiming this export refuses
+(`recorded_apply_unverifiable`) with nothing applied. A patch applied by
+hand is not taken as applied (`checkout_already_has_change`): check the
+checkout, then remove the worktree with
+`git worktree remove --force <worktree>`. A `finished` record needs
 `--force`. Patch exports
 are byte-exact: any size, any text encoding, any `diff.noprefix` or
 `diff.mnemonicPrefix` setting.
