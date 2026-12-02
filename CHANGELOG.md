@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Lock and lease ownership:
+  - Every lock (queue lock, state-kernel writer lease, shared file mutex, Human Gate lock, supervised-verification launch lock) records its holder's host, pid, boot id and process start time (`lib/lock-owner.mjs`). A lock whose pid now belongs to another process, or that was taken before a reboot, is reclaimed at once instead of blocking until a lease expires or forever.
+  - A queue lock held from another host (shared filesystem) is no longer taken over just because its pid does not exist locally; it is respected until its lease expires. A state-kernel lease from another host is reclaimed only after its heartbeat has been silent for 2 minutes (before, never); its fencing token keeps a reclaimed holder from committing.
+  - A runner that lost its queue lease writes nothing more for the task: the lease is checked right after dispatch and before secrets cleanup, source-impact records, reviews, the final judgement and revision request, and renewed under the reclaim mutex immediately before the task file is moved. Before, a lease lost after the last renewal tick still let the old runner write a judgement and move the task the new owner was running.
+  - Lease renewal recovers a reclaim mutex left by a crashed process instead of skipping every renewal until the lease expired and another runner re-ran the task.
+  - A lost lease ends the retry delay at once, no further attempt is started, and per-attempt observers are skipped; `runCommand` does not start a command whose signal is already aborted (`notStarted: true`) and removes its abort listener when the command finishes.
+  - Human Gate lock recovery runs under a reclaim guard and removes a stale lock only while it is still the same file; the holder removes its lock only if the path still names the file it created. A waiter on the shared file mutex no longer spins past its deadline while another waiter holds the reclaim guard.
+  - Upgrade note: locks written by earlier versions carry only a pid and are judged as before. Stop running runners before upgrading on a shared filesystem with several hosts, since earlier versions treat any foreign-host queue lock as dead.
 - Durability and locks:
   - Queue lease renewal can no longer write a released queue lock back or overwrite a lock another runner took over: locks carry a token, renewal runs inside the reclaim mutex, and the runner waits for an in-flight renewal before releasing. Locks written by older versions (no token) still match on pid and `acquiredAt`.
   - Atomic JSON writes (queue state, execution ledger, action reservations, state kernel, outcome and verification receipts, human gates, journal snapshots) fsync the file before rename and the directory after, so a power loss cannot leave an empty file.
