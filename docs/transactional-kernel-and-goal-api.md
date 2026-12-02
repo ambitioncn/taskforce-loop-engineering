@@ -18,6 +18,8 @@ Every mutation enters `TransactionalStateKernel.transact` with typed effects. Wr
 
 Completion is fenced. Its validator must accept the complete terminal contract; a successful milestone alone cannot set `completed`. Human gates, revisions, action reservations, evidence, and completion are effect types rather than replacement state machines, so existing queue and reservation artifacts remain compatible.
 
+Effect keys are arbitrary strings: names such as `constructor` or `__proto__` are ordinary keys (`applied_effects` and `pending_effects` are read as dictionaries, including from older `state.json` files).
+
 External adapters must use the effect key as their upstream idempotency key. For uncertain provider outcomes, reconcile that key before retrying; do not invent a new effect key.
 
 ## Compatibility and migration

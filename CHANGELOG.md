@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Business outcomes and state kernel:
+  - Unsequenced ready checkpoints are grandfathered only from a review made with no worker in flight (the run's pre-dispatch pass or `queue-acceptance-refresh`). Before, if enforcement was switched on while a worker ran, the post-dispatch review was the first under enforce and grandfathered the worker's brand-new unsequenced checkpoint, so it skipped the outcome gate entirely.
+  - A run now fails closed (`verify_failed`, `business_outcome_policy_changed`) when the outcome policy changes during the worker turn, including when one appears; the next run uses the new policy.
+  - Grandfathering follows enforcement epochs: a run under shadow (or with no policy) closes the epoch and the next enforce run opens a new one that also covers checkpoints accepted meanwhile. Before, the record was written once, so after enforce → shadow → enforce the checkpoints accepted under shadow flipped to revise.
+  - A grandfathered checkpoint claiming project completion still needs the original full scope accepted; before, grandfathering skipped that check too.
+  - Transactional state kernel: effect keys such as `constructor`, `toString`, `hasOwnProperty` or `__proto__` are ordinary keys. Before, they counted as already applied (or pending), so `transact` dropped them and `replayEffect` never ran them; `state.json` files written by older versions are read the same way.
+  - Upgrade note: a legacy record written by an earlier version is read as an open epoch. Changing an outcome policy while a worker runs now fails that run; change it between runs.
 - Human gates (follow-up):
   - `route-message --supersede-active` supersedes a waiting task and closes its gate under the queue's gate lock. Before, a reply arriving at the same moment could requeue the superseded task next to its replacement (or leave it in both inbox/ and canceled/); now the superseded task ends in canceled/ only, even if the reply was recorded first.
   - `queue-human-input-notify` re-checks the task under the gate lock: a task canceled after the notify pass started gets no gate and no message (outcome `task_canceled`). A reply to a gate still open on a canceled task closes the gate (`canceled`/`task_canceled`) and no longer requeues the task.

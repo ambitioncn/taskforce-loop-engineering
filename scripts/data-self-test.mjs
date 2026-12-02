@@ -167,10 +167,10 @@ async function outcomeFixture() {
   };
   await writeFile(path.join(root, 'configs/loops/outcomes/fixture.json'), JSON.stringify(config));
   const checkpoint = (id, extra = {}) => ({ task_id: 'fixture', loop_run_id: 'old-run', checkpoint_id: id, milestone_id: 'flow', created_at: '2026-11-01T00:00:00.000Z', status: 'ready_for_acceptance', summary: 'done', verification: ['checked'], risks: [], blockers: [], delivery: { kind: 'business', batch_id: 'flow' }, ...extra });
-  const review = () => writeAcceptanceReviews(root, 'q', { id: 'fixture' },
+  const review = (options) => writeAcceptanceReviews(root, 'q', { id: 'fixture' },
     { contract: { task_id: 'fixture', risk_level: 'low', requires_human_gate: false } },
     { plan: { rubric: [], functional_checks: [], regression_checks: [], negative_tests: [], automation: [], critic_profile: { critics: [] } } },
-    { checkpointsDir: 'task/checkpoints', reviewsDir: 'task/reviews' });
+    { checkpointsDir: 'task/checkpoints', reviewsDir: 'task/reviews' }, options);
   return { root, checkpoint, review };
 }
 test('outcomes: an unsequenced ready checkpoint that predates enforcement stays accepted on every pass', async () => {
@@ -178,14 +178,14 @@ test('outcomes: an unsequenced ready checkpoint that predates enforcement stays 
   await writeFile(path.join(root, 'task/checkpoints/old-missing.json'), JSON.stringify(checkpoint('old-missing')));
   await writeFile(path.join(root, 'task/checkpoints/old-string.json'), JSON.stringify(checkpoint('old-string', { sequence: '3' })));
   for (let pass = 0; pass < 2; pass += 1) {
-    const result = await review();
+    const result = await review({ beforeDispatch: pass === 0 });
     assert.deepEqual(result.reviews.map((item) => item.status), ['accepted', 'accepted'], JSON.stringify(result.reviews));
   }
 });
 test('outcomes: an unsequenced ready checkpoint written or edited after enforcement still fails the gate', async () => {
   const { root, checkpoint, review } = await outcomeFixture();
   await writeFile(path.join(root, 'task/checkpoints/old.json'), JSON.stringify(checkpoint('old')));
-  await review(); // first pass under enforcement (precedes any dispatch)
+  await review({ beforeDispatch: true }); // the pre-dispatch pass under enforcement
   // A later worker writes an unsequenced checkpoint, claiming an old run id.
   const late = checkpoint('late', { sequence: null });
   await writeFile(path.join(root, 'task/checkpoints/late.json'), JSON.stringify(late));
