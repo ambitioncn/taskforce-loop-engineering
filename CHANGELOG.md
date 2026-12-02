@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Locks and runner (follow-up):
+  - A runner whose lease expired while it was paused no longer starts its next dispatch attempt (or writes reviews and source-impact records between attempts) while another runner takes the task over; before, both workers could run the same task at once. The lease is now proven before every attempt and before preparing the worktree, and a renewal that cannot run stops the worker once the last proven expiry has passed.
+  - A queue lock left by a crashed runner in a restarted container on the same machine is reclaimed once it has not been renewed for 2 minutes, instead of waiting out the whole lease (30 minutes by default). Leases are renewed at least every 30 seconds.
+  - Releasing the queue lock waits out a reclaim mutex left by a crashed process instead of giving up after 2 seconds; giving up left the runner's own lock behind, so the next run in the same process was refused as locked until the lease expired.
+  - A lease derived from a short `timeoutMs` (or passed to the library directly) is raised to the 1000 ms minimum.
+  - Command results report `stdoutTruncated` and `stderrTruncated` separately (`outputTruncated` still means either), and a truncated output no longer starts with half of an emoji or other surrogate pair.
 - Redaction (follow-up):
   - Credential key names are masked again when a suffix follows the credential word: `private_key_pem`, `privateKeyPem`, `PRIVATE_KEY_BASE64`, `api_key_value`, `apiKeyHeader`, `id_token_hint`, `access_token_encrypted`, `tokenId` and similar were shown in clear since 0.17 (v0.16.9 masked most of them). Plurals (`api_keys`), `signing_key_pem`, `hmac_key`, `dsn`, `database_url`, `connectionString`, `webhook_url`, `jwt`, `passcode` and `otp` are masked too, and a `signature` is masked when its value looks like one. Counters such as `max_tokens`, `token_count`, `tokens_used` and `tokenizer` stay visible.
   - Runtime adapter telemetry, metadata and errors use the same key rules, so `privateKeyPem`, `apiKeyValue` and `id_token_hint` no longer reach telemetry in clear.

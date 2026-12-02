@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, readdir, rmdir, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, loadQueueConfig, runCommand, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
@@ -258,7 +258,7 @@ console.log(JSON.stringify({ status: r.status }));`);
   await mkdir(`${lockFile}.reclaim`); // another runner is inside its reclaim
   process.kill(child.pid, 'SIGCONT');
   await new Promise((resolve) => child.on('exit', resolve));
-  await rmdir(`${lockFile}.reclaim`);
+  await rm(`${lockFile}.reclaim`, { recursive: true, force: true });
   assert.equal(JSON.parse(out.trim()).status, 'lease_lost');
   const active = await readdir(path.join(root, 'runtime/loops/q/active'));
   assert.equal(active.length, 1, 'the task is left for the runner taking over the queue');
@@ -324,4 +324,81 @@ test('runCommand keeps the tail of very large output without slowing down', asyn
   assert.equal(small.stdout, 'out');
   assert.equal(small.stderr, 'err');
   assert.equal(small.outputTruncated, undefined);
+});
+
+// ---- Round 5: retries under an expired lease, restarted containers, release, output ----
+
+test('a paused runner whose lease expired does not start its next attempt while another runner is reclaiming', { skip: !linux && 'needs /proc and SIGSTOP' }, async () => {
+  const root = await temp('lock-lease-retry-');
+  await enqueueTask(root, { queue: 'q', title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const log = path.join(root, 'dispatch.log');
+  const dispatcher = path.join(root, 'disp.sh');
+  await writeFile(dispatcher, `#!/bin/sh\necho "start attempt=$LOOP_ATTEMPT" >> "${log}"\nsleep 0.5\nexit 1\n`);
+  const runner = path.join(root, 'runner.mjs');
+  await writeFile(runner, `import { runQueueOnce } from ${JSON.stringify(new URL('../lib/core.mjs', import.meta.url).href)};
+const r = await runQueueOnce(${JSON.stringify(root)}, { queue: 'q', dispatcher: 'sh ${dispatcher}', leaseMs: 1000, timeoutMs: 60000, checkpointPollMs: 0, progressHeartbeatMs: 0, retry: { maxAttempts: 2, retryDelayMs: 0 } });
+console.log(JSON.stringify({ status: r.status }));`);
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, [runner], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = ''; child.stdout.on('data', (d) => { out += d; });
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const logText = () => readFile(log, 'utf8').catch(() => '');
+  const started = Date.now();
+  while (!(await logText()).includes('attempt=1') && Date.now() - started < 20_000) await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  process.kill(child.pid, 'SIGSTOP');
+  await new Promise((resolve) => setTimeout(resolve, 1500)); // attempt 1 exits, the lease expires
+  const lockFile = path.join(root, 'runtime/loops/q/queue.lock');
+  await mkdir(`${lockFile}.reclaim`);
+  process.kill(child.pid, 'SIGCONT');
+  await exited;
+  await rm(`${lockFile}.reclaim`, { recursive: true, force: true });
+  assert.equal(JSON.parse(out.trim()).status, 'lease_lost');
+  assert.doesNotMatch(await logText(), /attempt=2/, 'no second worker was started under the expired lease');
+});
+
+test('a queue lock left by a restarted container on this machine is reclaimed once its renewals stop', async () => {
+  if (!currentPidNamespace() || !currentBootId()) return;
+  const base = { version: 1, pid: 999999999, host: hostname(), boot_id: currentBootId(), pid_ns: 'pid:[1]', token: 't' };
+  const stale = await queueWorkspace('restarted', 'await checkpoint();');
+  await mkdir(path.join(stale.root, 'runtime/loops/restarted'), { recursive: true });
+  await writeFile(path.join(stale.root, 'runtime/loops/restarted/queue.lock'), JSON.stringify({ ...base, queue: 'restarted', acquiredAt: old(10 * 60_000).toISOString(), renewedAt: old(5 * 60_000).toISOString(), expiresAt: new Date(Date.now() + 25 * 60_000).toISOString() }));
+  assert.equal((await runQueueOnce(stale.root, stale.opts())).processed, true, 'no renewal for 5 minutes: the holder is gone');
+  assert.equal(await stale.dispatchCount(), 1);
+  const live = await queueWorkspace('sibling', 'await checkpoint();');
+  await mkdir(path.join(live.root, 'runtime/loops/sibling'), { recursive: true });
+  await writeFile(path.join(live.root, 'runtime/loops/sibling/queue.lock'), JSON.stringify({ ...base, queue: 'sibling', acquiredAt: old(10 * 60_000).toISOString(), renewedAt: old(10_000).toISOString(), expiresAt: new Date(Date.now() + 25 * 60_000).toISOString() }));
+  assert.equal((await runQueueOnce(live.root, live.opts())).status, 'locked', 'a sibling that renewed 10 s ago is alive');
+});
+
+test('releasing the queue lock waits out a crash-left reclaim mutex instead of leaving the lock behind', async () => {
+  const { root, opts } = await queueWorkspace('release', `
+await mkdir(lockFile + '.reclaim');
+await utimes(lockFile + '.reclaim', new Date(Date.now() - 3000), new Date(Date.now() - 3000));
+await checkpoint();`);
+  const result = await runQueueOnce(root, opts());
+  assert.notEqual(result.status, 'locked');
+  await assert.rejects(access(path.join(root, 'runtime/loops/release/queue.lock')), /ENOENT/, 'the lock was released');
+  await assert.rejects(access(path.join(root, 'runtime/loops/release/queue.lock.reclaim')), /ENOENT/);
+});
+
+test('a lease derived from a short timeoutMs is raised to the minimum', async () => {
+  const root = await temp('lock-lease-fallback-');
+  await enqueueTask(root, { queue: 'fb', title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const result = await runQueueOnce(root, { queue: 'fb', dispatcher: 'true', timeoutMs: 300, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const locking = result.progress.find((event) => event.status === 'locking');
+  assert.ok(locking.leaseMs >= 1000, `leaseMs ${locking.leaseMs}`);
+});
+
+test('runCommand reports which stream was truncated and never starts a tail inside a surrogate pair', async () => {
+  const both = await runCommand(`printf ok; head -c 5000 /dev/zero | tr '\\0' e >&2`, { maxOutputChars: 1000 });
+  assert.equal(both.stdout, 'ok');
+  assert.equal(both.stdoutTruncated, undefined, 'stdout is complete');
+  assert.equal(both.stderrTruncated, true);
+  assert.equal(both.outputTruncated, true);
+  for (const extra of ['', 'x']) {
+    const emoji = await runCommand(`node -e "process.stdout.write('${extra}' + '😀'.repeat(2000))"`, { maxOutputChars: 1001 });
+    assert.ok(emoji.stdout.isWellFormed(), 'the kept tail is well-formed UTF-16');
+    assert.equal(emoji.stdoutTruncated, true);
+  }
 });
