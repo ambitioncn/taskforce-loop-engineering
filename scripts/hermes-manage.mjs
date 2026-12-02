@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
+import { dashboardRemoval, sharedQueueAdvice, trustedBinary, userSystemdDir } from './install-shared.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -90,6 +90,7 @@ async function main() {
     ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : []),
     ...(manifest.dashboard?.skipped ? ['loop-engineering-dashboard.service (not installed by this integration)'] : [])
   ];
+  const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'hermes', queue });
   const plan = {
     version: 1,
     platform: 'hermes',
@@ -105,11 +106,12 @@ async function main() {
     instructionsClean,
     modified,
     retained,
-    ready: modified.length === 0 && instructionsClean
+    ready: modified.length === 0 && instructionsClean,
+    ...(sharedQueue ? { sharedQueue } : {})
   };
 
   if (args.action === 'uninstall') {
-    if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
+    if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}${sharedQueue ? `. ${sharedQueue}` : ''}`);
     const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
     const timer = path.basename(expected.schedulerTimer);
     if (timer && units.some((item) => item.present)) {
@@ -131,6 +133,6 @@ async function main() {
     plan.status = 'uninstalled'; plan.readOnly = false;
   } else plan.status = plan.ready ? 'ready' : 'review_required';
 
-  console.log(args.json ? JSON.stringify(plan, null, 2) : `Hermes integration ${args.action}: ${plan.status}\nremoves: ${[...files, ...units].filter((item) => item.present).map((item) => display(item.path)).join(', ') || 'none'}${plan.dashboardRemoved ? ', loop-engineering-dashboard.service' : ''}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${retained.join(', ')}`);
+  console.log(args.json ? JSON.stringify(plan, null, 2) : `Hermes integration ${args.action}: ${plan.status}\nremoves: ${[...files, ...units].filter((item) => item.present).map((item) => display(item.path)).join(', ') || 'none'}${plan.dashboardRemoved ? ', loop-engineering-dashboard.service' : ''}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${retained.join(', ')}${sharedQueue ? `\nwarning: ${sharedQueue}` : ''}`);
 }
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

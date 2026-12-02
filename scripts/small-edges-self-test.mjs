@@ -214,7 +214,7 @@ test('installer ExecStart= keeps $ and % in workspace paths literal', async () =
   const box = await installSandbox();
   const openclaw = await box.run([path.join(here, 'openclaw-install.mjs'), '--root', box.root, '--queue', 'tasks', '--language', 'en', '--confirm-install', '--json']);
   assert.equal(openclaw.code, 0, openclaw.stderr);
-  const hermes = await box.run([path.join(here, 'hermes-install.mjs'), '--root', box.root, '--queue', 'tasks', '--language', 'en', '--confirm-install', '--force', '--json']);
+  const hermes = await box.run([path.join(here, 'hermes-install.mjs'), '--root', box.root, '--queue', 'htasks', '--language', 'en', '--confirm-install', '--json']);
   assert.equal(hermes.code, 0, hermes.stderr);
   // Copy the package so the dashboard CLI path itself contains '$' and '%'.
   const pkg = path.join(box.base, 'pkg $PATH%i');
@@ -225,7 +225,7 @@ test('installer ExecStart= keeps $ and % in workspace paths literal', async () =
 
   for (const [unit, script] of [
     ['openclaw-loop-tasks-scheduler.service', path.join(box.root, 'scripts/loops/openclaw-loop.mjs')],
-    ['hermes-loop-tasks-scheduler.service', path.join(box.root, 'scripts/loops/hermes-loop.mjs')]
+    ['hermes-loop-htasks-scheduler.service', path.join(box.root, 'scripts/loops/hermes-loop.mjs')]
   ]) {
     const service = await readFile(path.join(box.unitDir, unit), 'utf8');
     const words = execStartWords(service);

@@ -288,6 +288,15 @@ Like the OpenClaw installer, the read-only Hermes plan prints the target
 platform, absolute Hermes CLI path, workspace, queue, scheduler, notification
 routing, and write status before `--confirm-install` can enable changes.
 
+One queue has one queue config and dispatcher, so when a workspace also has the
+OpenClaw integration, install Hermes on another queue (for example
+`--queue hermes-tasks`). Either installer refuses, even with `--force`, the
+queue the other integration manages. If an earlier version installed both on
+one queue, the doctors (`queue_not_shared`), installers and managers print the
+steps to separate them: uninstall the integration that queue's config now
+dispatches to, upgrade the other to restore its queue config, then reinstall
+the first with its own `--queue`.
+
 The dispatcher invokes `hermes -z` (`--oneshot`) with the managed task contract and artifact
 paths. Notifications invoke `hermes send --to` without an LLM call. Conversation
 routing must preserve `--source-target` in Hermes
@@ -303,13 +312,13 @@ Validate the integration and then run a disposable read-only end-to-end smoke:
 
 ```bash
 loop-engineering-hermes-doctor \
-  --root /path/to/hermes/workspace \
-  --queue agent-tasks
+  --root /path/to/hermes/workspace
 
 loop-engineering-hermes-smoke \
-  --root /path/to/hermes/workspace \
-  --queue agent-tasks
+  --root /path/to/hermes/workspace
 ```
+
+Both use the queue recorded at install unless `--queue` is given.
 
 The doctor checks the Hermes CLI, `hermes send`, generated files, queue wiring,
 and a delivery dry-run. After a package upgrade, it also warns when a generated

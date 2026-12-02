@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { dashboardForRoot, dashboardRemoval, trustedBinary, userSystemdDir } from './install-shared.mjs';
+import { dashboardForRoot, dashboardRemoval, sharedQueueAdvice, trustedBinary, userSystemdDir } from './install-shared.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -88,9 +88,10 @@ async function main() {
     ...(dashboardFiles.length && !dashboardOwned && dashboardFiles[0].present ? [`${dashboardFiles[0].path} (${dashboard.reason})`] : []),
     ...(dashboardShared ? [`${dashboardFiles[0].path} (still used by ${dashboard.sharedWith.join(', ')})`] : [])
   ];
-  const plan = { version: 3, action: args.action, readOnly: args.action.endsWith('-plan'), installStatus: manifest.status ?? 'installed', queue: manifest.queue, workerAgent: manifest.workerAgent, files, units, dashboard: dashboardFiles, dashboardRemoved: dashboardOwned && !dashboardShared, instructionsClean, modified, retained, ready: modified.length === 0 && instructionsClean };
+  const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'openclaw', queue });
+  const plan = { version: 3, action: args.action, readOnly: args.action.endsWith('-plan'), installStatus: manifest.status ?? 'installed', queue: manifest.queue, workerAgent: manifest.workerAgent, files, units, dashboard: dashboardFiles, dashboardRemoved: dashboardOwned && !dashboardShared, instructionsClean, modified, retained, ready: modified.length === 0 && instructionsClean, ...(sharedQueue ? { sharedQueue } : {}) };
   if (args.action === 'uninstall') {
-    if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
+    if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}${sharedQueue ? `. ${sharedQueue}` : ''}`);
     const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
     const timer = units.find((item) => item.unit.endsWith('.timer'));
     if (timer) {
@@ -112,7 +113,7 @@ async function main() {
     await rm(manifestFile, { force: true });
     plan.status = 'uninstalled'; plan.readOnly = false;
   } else if (args.action === 'upgrade') {
-    if (!plan.ready) throw new Error(`Refusing upgrade because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}`);
+    if (!plan.ready) throw new Error(`Refusing upgrade because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}${sharedQueue ? `. ${sharedQueue}` : ''}`);
     const workerAgent = String(manifest.workerAgent ?? '');
     if (!/^[a-zA-Z0-9._-]+$/.test(workerAgent)) throw new Error('The install manifest records an invalid worker agent; refusing.');
     // The installer keeps the listen mode and extra hosts of this workspace's
@@ -126,6 +127,6 @@ async function main() {
     if (result.code !== 0) throw new Error(`upgrade installer failed: ${result.stderr || result.stdout}`);
     plan.status = 'upgraded'; plan.readOnly = false;
   } else plan.status = plan.ready ? 'ready' : 'review_required';
-  console.log(args.json ? JSON.stringify(plan, null, 2) : `OpenClaw integration ${args.action}: ${plan.status}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${plan.retained.join(', ') || 'none'}`);
+  console.log(args.json ? JSON.stringify(plan, null, 2) : `OpenClaw integration ${args.action}: ${plan.status}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${plan.retained.join(', ') || 'none'}${sharedQueue ? `\nwarning: ${sharedQueue}` : ''}`);
 }
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
