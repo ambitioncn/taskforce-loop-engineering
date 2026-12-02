@@ -114,6 +114,9 @@ async function main() {
     plan.status = 'uninstalled'; plan.readOnly = false;
   } else if (args.action === 'upgrade') {
     if (!plan.ready) throw new Error(`Refusing upgrade because managed content changed: ${[...modified, ...(!instructionsClean ? ['AGENTS.md managed block'] : [])].join(', ')}${sharedQueue ? `. ${sharedQueue}` : ''}`);
+    // The installer refuses a queue Hermes also records, even with --force;
+    // say so before running it rather than relaying its failure.
+    if (sharedQueue) throw new Error(`Refusing upgrade: ${sharedQueue}`);
     const workerAgent = String(manifest.workerAgent ?? '');
     if (!/^[a-zA-Z0-9._-]+$/.test(workerAgent)) throw new Error('The install manifest records an invalid worker agent; refusing.');
     // The installer keeps the listen mode and extra hosts of this workspace's

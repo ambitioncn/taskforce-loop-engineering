@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Smaller fixes:
+  - `TransactionalStateKernel.transact` applied an effect key twice when it appeared twice in one call: two receipts, `reduce` saw both, and the second overwrote the first in `applied_effects`. Within one call the first occurrence now wins and later duplicates count as `replayed`, the same as a key repeated in a later call.
+  - Execution ledger `registerStep`, `checkpointStep`, `completeStep` and `reconcileStep` threw a `TypeError` when `input`, `state` or `output` was omitted (`undefined`). An absent value now has a fingerprint of its own (distinct from `null`; fingerprints of defined values are unchanged) and a reusable step that completed without output replays `undefined`.
+  - Execution ledger payload files left behind by a crash (a payload written just before the process died, or an interrupted temporary file) were never removed. `claimStep` and `completeStep` now sweep that step's payload directory inside the step lock, keeping only the payload the step record retains for replay.
+  - The CLI ignored positional arguments it did not use, so `run-queue-drain —max-tasks 1` (an em dash from copy-paste) or `-max-tasks 1` silently dropped the limit and drained every task. Any argument after the command name that is not a flag or a flag value is now rejected, and so is an unknown argument starting with `-` or a Unicode dash, with a hint naming the `--` flag.
+  - In a workspace where OpenClaw and Hermes record the same queue, `loop-engineering-hermes-doctor` also printed outdated-file warnings telling you to rerun `loop-engineering-hermes-install ... --force`, which the installer refuses in that state; those warnings now point to the `queue_not_shared` separation steps. `loop-engineering-openclaw-manage --action upgrade` now refuses with those steps itself instead of running the installer and relaying its failure.
+  - Upgrade note: CLI invocations that passed stray words or single-dash flags (previously ignored) now exit with an error; remove them or use the intended `--flag`.
+
 - Locks and runner (follow-up):
   - A runner whose lease expired while it was paused no longer starts its next dispatch attempt (or writes reviews and source-impact records between attempts) while another runner takes the task over; before, both workers could run the same task at once. The lease is now proven before every attempt and before preparing the worktree, and a renewal that cannot run stops the worker once the last proven expiry has passed.
   - A queue lock left by a crashed runner in a restarted container on the same machine is reclaimed once it has not been renewed for 2 minutes, instead of waiting out the whole lease (30 minutes by default). Leases are renewed at least every 30 seconds.

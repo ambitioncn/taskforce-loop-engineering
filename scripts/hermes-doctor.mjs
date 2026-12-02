@@ -19,7 +19,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // installed copy with what this package would write, so an npm upgrade that
 // changes them is not silently missed. Warnings, not failures: the old copies
 // still run.
-async function generatedFileWarnings(root, queue) {
+async function generatedFileWarnings(root, queue, sharedQueue = null) {
   const manifest = await readFile(path.join(root, 'runtime/loop-engineering-hermes-install.json'), 'utf8').then(JSON.parse).catch(() => null);
   if (!manifest?.hermesBin) return [];
   const loopBin = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
@@ -44,7 +44,11 @@ async function generatedFileWarnings(root, queue) {
   const flags = [...(hermesBin ? [['--hermes-bin', hermesBin]] : []), ...(systemctlBin ? [['--systemctl-bin', systemctlBin]] : []), ['--dashboard-listen', listen], ...hosts.map((value) => ['--allowed-host', value]), ...(tailscaleBin ? [['--tailscale-bin', tailscaleBin]] : [])];
   const quoted = (pairs) => pairs.flatMap(([flag, value]) => [flag, shellQuote(value)]);
   const command = ['loop-engineering-hermes-install', '--root', shellQuote(root), ...quoted([['--queue', options.queue], ['--language', options.language]]), '--confirm-install', '--force', ...quoted(flags)].join(' ');
-  const upgrade = `rerun ${command} to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
+  // While OpenClaw records the same queue the installer refuses that rerun,
+  // even with --force, so point at the separation steps instead.
+  const upgrade = sharedQueue
+    ? 'it is regenerated once the integrations use separate queues (follow the queue_not_shared steps; until then the installer refuses to reinstall on the shared queue)'
+    : `rerun ${command} to regenerate it (this also rewrites the queue config, the scheduler units and the managed AGENTS.md block)`;
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
     const installed = await readFile(path.join(root, relative[kind]), 'utf8').catch(() => null);
@@ -85,7 +89,7 @@ async function main() {
   if (await present(notifier)) { const dry = await run(process.execPath, [notifier, 'Loop Engineering notification dry-run'], { cwd: args.root, env: { ...process.env, LOOP_NOTIFICATION_DRY_RUN: '1', LOOP_NOTIFICATION_SOURCE: JSON.stringify({ channel: 'telegram', target: 'telegram:loop-doctor-dry-run' }) } }); checks.push({ id: 'notification_dry_run', ok: dry.code === 0 && dry.stdout.includes('"dryRun":true'), detail: (dry.stdout || dry.stderr).trim().slice(0, 500) }); }
   const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'hermes', queue: args.queue });
   if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
-  const warnings = await generatedFileWarnings(args.root, args.queue);
+  const warnings = await generatedFileWarnings(args.root, args.queue, sharedQueue);
   const failed = checks.filter((check) => !check.ok); const report = { version: 1, platform: 'hermes', status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, checks, failed: failed.map((check) => check.id), warnings };
   console.log(args.json ? JSON.stringify(report, null, 2) : [`Hermes Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...(sharedQueue ? [sharedQueue] : []), ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n')); if (failed.length) process.exitCode = 1;
 }
