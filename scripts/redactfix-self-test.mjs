@@ -184,3 +184,15 @@ test('shared-queue recovery names the recorded programs and dashboard settings',
   assert.equal(await shared.manageCommand({ root, platform: 'hermes', manifest: { systemctlBin }, action: 'uninstall' }), `loop-engineering-hermes-manage --root ${q(root)} --action uninstall --confirm-uninstall --systemctl-bin ${q(systemctlBin)}`);
   assert.equal(await shared.manageCommand({ root, platform: 'hermes', manifest: { systemctlBin: 'systemctl' }, action: 'uninstall' }), `loop-engineering-hermes-manage --root ${q(root)} --action uninstall --confirm-uninstall`);
 });
+
+test('a user queue named like a subsystem directory is still listed', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'redactfix-goals-'));
+  const { enqueueTask } = await import('../lib/core.mjs');
+  await enqueueTask(root, { queue: 'goals', title: 'task', task: 'Fix the login redirect bug in the auth module.' });
+  await mkdir(path.join(root, 'runtime/loops/quota'), { recursive: true }); // a subsystem directory, not a queue
+  const ids = (await summarizeLoopRuns(root, {})).map((entry) => entry.id);
+  assert.ok(ids.includes('goals'), JSON.stringify(ids));
+  assert.ok(!ids.includes('quota'), JSON.stringify(ids));
+  const projection = await buildOperatorProjection(root);
+  assert.ok(JSON.stringify(projection).includes('"goals"'), 'the dashboard lists the goals queue');
+});
