@@ -86,13 +86,10 @@ test('expressions and references after a credential name stay readable; literal 
     '  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
     '        token: ${{ secrets.NPM_TOKEN }}',
     'token: "${{ secrets.NPM_TOKEN }}"',
-    'PASSWORD=$(cat /run/secrets/db)',
     'export API_KEY=${VAULT_API_KEY:-}',
     '+  const token = await getToken(req);',
-    '-  const token = getToken();',
     'client = Client(api_key=os.environ["API_KEY"])',
     '  password: process.env.DB_PASSWORD,',
-    'api_key: secrets.API_KEY',
     'permissions:\n  id-token: write\n  contents: read',
     '  id-token: read',
     'secret: rotated successfully',
@@ -109,6 +106,11 @@ test('expressions and references after a credential name stay readable; literal 
     [`id-token: ${SECRET}`, 'id-token: [REDACTED]'],
     [`token: ${SECRET} write`, 'token: [REDACTED] write'],
     [`password = await`, 'password = [REDACTED]'],
+    // Only a bare reference is exempt: a command substitution, a call or a
+    // dotted name may hold the secret itself.
+    ['PASSWORD=$(cat /run/secrets/db)', 'PASSWORD=[REDACTED]'],
+    ['-  const token = getToken();', '-  const token = [REDACTED];'],
+    ['api_key: secrets.API_KEY', 'api_key: [REDACTED]'],
     // A value that only starts with the mask is not a mask.
     [`PASSWORD=[REDACTED]${SECRET}`, 'PASSWORD=[REDACTED]']
   ];
