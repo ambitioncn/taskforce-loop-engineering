@@ -6,4 +6,4 @@ const run = await adapter.startRun({ sessionId: session.sessionId, requestId: 'd
 await adapter.recordStep({ runId: run.runId, stepId: 'hello', evidence: [{ kind: 'local-demo' }] });
 const heartbeat = await adapter.heartbeat({ runId: run.runId });
 await adapter.continueRun({ runId: run.runId, continuationToken: heartbeat.continuationToken });
-console.log(JSON.stringify({ session, run, heartbeat, dashboard: 'run `loop-engineering dashboard --root .` for the existing read-only projection', telemetry: adapter.telemetry }, null, 2));
+console.log(JSON.stringify({ session, run, heartbeat, dashboard: 'run `loop-engineering dashboard-serve --root .` (or `dashboard-inspect --root .` in the terminal) for the existing read-only projection', telemetry: adapter.telemetry }, null, 2));
