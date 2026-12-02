@@ -44,7 +44,16 @@ business scope. This is a persistent project configuration, not generated from w
 
 `shadow` (or omitted mode) allows explicit checker execution without enrolling core
 acceptance. `enforce` opts new checkpoints above `baseline_sequence` into the gate.
-Existing checkpoints are not edited or retrospectively enrolled. Malformed configured
+Existing checkpoints are not edited or retrospectively enrolled. Under `enforce`, a
+ready checkpoint needs a nonnegative integer `sequence`; ready checkpoints already on
+disk without one when enforcement starts stay accepted (grandfathered by content hash;
+a claim of project completion still needs the original scope accepted). That snapshot
+is taken only by a review with no worker in flight (a run's pre-dispatch review or
+`queue-acceptance-refresh`), and a run under `shadow` or with no policy ends the
+enforcement epoch, so switching back to `enforce` keeps what was accepted meanwhile.
+Change the mode between runs: a run whose policy changed during the worker turn
+(including one appearing) ends `verify_failed` with `business_outcome_policy_changed`
+and the next run uses the new policy. Malformed configured
 policies fail, rather than silently opting out. Declared input paths and scripts must
 resolve inside the workspace. Include all relevant source, lockfiles, build controls,
 checker helpers and fixture inputs: this is an explicit dependency declaration, not
