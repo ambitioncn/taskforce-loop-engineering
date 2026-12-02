@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Installers and dashboard (follow-up):
+  - `openclaw-doctor` and `openclaw-smoke` check the worker agent recorded at install (and the installed queue) when `--worker-agent` is omitted, instead of assuming `main`: a workspace installed with another agent no longer gets a false `worker_agent` failure, and a deleted worker agent is no longer hidden when an agent named `main` exists. The report names where the agent came from (`workerAgentSource`).
   - A Tailscale dashboard also answers the machine's MagicDNS names (from `tailscale status --json`; if they cannot be discovered the installer prints a hint and keeps the address only). `dashboard-autostart-install`, `openclaw-install` and `hermes-install` accept `--allowed-host name[:port]` (repeatable); installers record them and reruns and upgrades keep them.
   - Installs and upgrades restart a running dashboard (`systemctl --user try-restart loop-engineering-dashboard.service`), so dashboard fixes take effect without a reboot.
   - Uninstall treats the dashboard as this workspace's when it is a unit this package generated for this workspace, not when it matches the hash recorded at install, so the last uninstall in a workspace removes it even after the other integration rewrote it. A unit serving another workspace or edited by hand is kept.

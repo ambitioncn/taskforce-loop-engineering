@@ -3,10 +3,10 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { dashboardDoctorChecks, installedQueue, integrationManifests, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, installedQueue, installedWorkerAgent, integrationManifests, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: null, workerAgent: 'main', openclawBin: 'openclaw', json: false };
+  const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
@@ -42,11 +42,13 @@ async function present(file) { try { await access(file); return true; } catch { 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent main] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
     return;
   }
   const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
+  const worker = installedWorkerAgent(args.workerAgent, manifest);
+  args.workerAgent = worker.workerAgent;
   const required = [
     `configs/loops/queues/${args.queue}.json`,
     'configs/loops/workspace-health.json',
@@ -79,7 +81,7 @@ async function main() {
   const agentsResult = await run(args.openclawBin, ['agents', 'list', '--json'], { cwd: args.root });
   let agents = [];
   try { agents = JSON.parse(agentsResult.stdout); } catch { /* reported below */ }
-  checks.push({ id: 'worker_agent', ok: agentsResult.code === 0 && Array.isArray(agents) && agents.some((agent) => agent?.id === args.workerAgent), detail: args.workerAgent });
+  checks.push({ id: 'worker_agent', ok: agentsResult.code === 0 && Array.isArray(agents) && agents.some((agent) => agent?.id === args.workerAgent), detail: `${args.workerAgent} (${worker.source.replace('_', ' ')})` });
   const queueFile = path.join(args.root, `configs/loops/queues/${args.queue}.json`);
   if (await present(queueFile)) {
     try {
@@ -108,7 +110,7 @@ async function main() {
     checks.push({ id: 'human_gate_bridge_self_test', ok: selfTest.code === 0 && /"externalWrite":false/.test(selfTest.stdout), detail: (selfTest.stdout || selfTest.stderr).trim().slice(0, 500) });
   }
   const failed = checks.filter((check) => !check.ok);
-  const report = { version: 1, status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, notificationSources, checks, failed: failed.map((check) => check.id) };
+  const report = { version: 1, status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
   console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}`);
   if (failed.length) process.exitCode = 1;
 }
