@@ -169,6 +169,39 @@ production approval, automatic full dependency capture, or guarantee against all
 Only explicitly enrolled tasks/batches/checkers are covered. No timers, accounts,
 models, paid services or background agents are added by this feature's installation.
 
+### Trust boundary: receipts and acceptance proofs are not signed
+
+Receipts (`runtime/loops/business-outcomes/<task>/receipts/.../receipt.json`) and
+acceptance proofs (`runtime/loops/business-outcomes/<task>/acceptance/<checkpoint-sha>.json`)
+are plain, self-describing JSON. The acceptance gate checks that they agree with each
+other, with the checkpoint bytes and run ID, with the pinned registration and with the
+artifact hashes they list; it does not check who wrote them. Anything that can write
+those directories can therefore write a receipt and a matching proof for a
+`ready_for_acceptance` checkpoint (including one that names another run ID) without
+the runner having executed the checker. The same holds for supervised verification
+receipts and source-impact records.
+
+So the guarantee holds only while the dispatched worker, and anything it starts, does
+**not** write to:
+
+- `runtime/loops/business-outcomes/` (receipts, ledger, acceptance proofs);
+- `runtime/loops/verifications/` (supervised long-check receipts and units);
+- `runtime/loops/source-impact/` and `runtime/loops/source-impact-enrollments/`;
+- `configs/loops/outcomes/` and `configs/loops/verifications/` (operator policy), the
+  registered checker scripts, and the installed runner/package code.
+
+In the default same-user setup the worker can write all of these; the instructions
+tell it not to, and the runner's post-dispatch re-execution, policy pins and digest
+checks catch cooperative mistakes (a stale self-check, an edited checker, a changed
+input), not a worker that deliberately forges files. If you need the receipts to stand
+against the worker, run the worker as a different OS user (or in a sandbox) that has
+no write access to the paths above, or review receipts out of band; a signing scheme
+with an operator key kept outside the workspace is not implemented. The runner does
+not try to detect files rewritten after it wrote them: the gate also runs in later
+runs and read-only acceptance refreshes, where no record of what the runner wrote is
+available, and a worker can write before the runner does, so such a check would not
+close the gap.
+
 Every step needs a relative `cwd` inside the workspace. Enforcement does not support
 worktree queues: verification, input digests and source impact read the main
 workspace, so an enrolled task on a worktree queue stops with `needs_human_input`

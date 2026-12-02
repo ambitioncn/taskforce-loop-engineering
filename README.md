@@ -1366,7 +1366,10 @@ gate. It then applies the patch to the main workspace and removes that one
 reviewed worktree, writing `runtime/loops/<queue>/finishes/<taskId>.md` plus a
 JSON sidecar. It is intentionally single-task only, requires both confirmation
 flags, and still does not stage, commit, push, merge, delete branches, or
-change queue state.
+change queue state. Like `code-worktree-cleanup`, it removes the worktree under
+the queue lock: it refuses (`task_in_progress`) before applying anything while
+the task is active, and keeps the worktree of a queued task while another
+runner holds the lock.
 
 `v0.3.15` makes finish artifacts visible in status and dashboard views:
 

@@ -36,13 +36,22 @@ function systemdWorkingDirectory(value) {
   return text.replace(/%/g, '%%');
 }
 
-// ExecStart= decodes C escapes, so escape every byte of the UTF-8 encoding
-// outside a safe set (a code point above 0xff is not a single \\x escape).
-function systemdEscapePath(value) {
+// ExecStart= words are C-unescaped, then % specifiers are expanded in each
+// word, and at run time $VAR/${VAR} are expanded in the arguments (not in the
+// executable path). So escape every byte of the UTF-8 encoding outside a safe
+// set as \xNN (a code point above 0xff is not a single \x escape), except that
+// '%' is written '%%' (a decoded \x25 would still start a specifier) and '$'
+// in an argument is written '$$' (a decoded \x24 would still be expanded).
+// Pass { executable: true } for the program path, where '$' is literal.
+function systemdEscapePath(value, { executable = false } = {}) {
   return [...Buffer.from(String(value))]
-    .map((byte) => /[A-Za-z0-9/_.:-]/.test(String.fromCharCode(byte))
-      ? String.fromCharCode(byte)
-      : `\\x${byte.toString(16).padStart(2, '0')}`)
+    .map((byte) => {
+      const char = String.fromCharCode(byte);
+      if (/[A-Za-z0-9/_.:-]/.test(char)) return char;
+      if (char === '%') return '%%';
+      if (char === '$' && !executable) return '$$';
+      return `\\x${byte.toString(16).padStart(2, '0')}`;
+    })
     .join('');
 }
 
@@ -78,13 +87,17 @@ const host = args.listen === 'localhost' ? (args.host || '127.0.0.1') : await (a
 })();
 // A non-loopback dashboard answers only Host headers it is told about.
 const nonLoopback = args.listen === 'tailscale' ? ` --allow-non-loopback --allowed-host ${host}:${args.port}` : '';
-const service = `[Unit]\nDescription=Taskforce Loop Engineering project workspace\nAfter=network.target\n\n[Service]\nType=simple\nWorkingDirectory=${systemdWorkingDirectory(args.root)}\nExecStart=${systemdEscapePath(process.execPath)} ${systemdEscapePath(cli)} dashboard-serve --root ${systemdEscapePath(args.root)} --host ${host} --port ${args.port}${nonLoopback}\nRestart=on-failure\nRestartSec=3s\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n`;
+const service = `[Unit]\nDescription=Taskforce Loop Engineering project workspace\nAfter=network.target\n\n[Service]\nType=simple\nWorkingDirectory=${systemdWorkingDirectory(args.root)}\nExecStart=${systemdEscapePath(process.execPath, { executable: true })} ${systemdEscapePath(cli)} dashboard-serve --root ${systemdEscapePath(args.root)} --host ${host} --port ${args.port}${nonLoopback}\nRestart=on-failure\nRestartSec=3s\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n`;
 const dropIn = `[Unit]\nWants=${dashboardUnit}\nAfter=${dashboardUnit}\n`;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // There is one dashboard unit per user. Never silently repoint another
 // workspace's dashboard at this one.
 const existingService = await readFile(servicePath, 'utf8').catch(() => null);
-const servesThisRoot = (text) => text.includes(` --root ${systemdEscapePath(args.root)} `);
+// Units written before '$' and '%' were escaped as '$$'/'%%' used \x24/\x25.
+const legacyEscapedRoot = [...Buffer.from(String(args.root))]
+  .map((byte) => /[A-Za-z0-9/_.:-]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, '0')}`)
+  .join('');
+const servesThisRoot = (text) => text.includes(` --root ${systemdEscapePath(args.root)} `) || text.includes(` --root ${legacyEscapedRoot} `);
 const conflict = existingService !== null && existingService !== service && !servesThisRoot(existingService);
 const report = {
   status: args.confirmInstall ? 'installed' : 'plan_only',

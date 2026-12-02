@@ -45,11 +45,22 @@ function systemdWorkingDirectory(value) {
   return text.replace(/%/g, '%%');
 }
 
-function systemdEscapePath(value) {
+// ExecStart= words are C-unescaped, then % specifiers are expanded in each
+// word, and at run time $VAR/${VAR} are expanded in the arguments (not in the
+// executable path). So escape every byte of the UTF-8 encoding outside a safe
+// set as \xNN (a code point above 0xff is not a single \x escape), except that
+// '%' is written '%%' (a decoded \x25 would still start a specifier) and '$'
+// in an argument is written '$$' (a decoded \x24 would still be expanded).
+// Pass { executable: true } for the program path, where '$' is literal.
+function systemdEscapePath(value, { executable = false } = {}) {
   return [...Buffer.from(String(value))]
-    .map((byte) => /[A-Za-z0-9/_.:-]/.test(String.fromCharCode(byte))
-      ? String.fromCharCode(byte)
-      : `\\x${byte.toString(16).padStart(2, '0')}`)
+    .map((byte) => {
+      const char = String.fromCharCode(byte);
+      if (/[A-Za-z0-9/_.:-]/.test(char)) return char;
+      if (char === '%') return '%%';
+      if (char === '$' && !executable) return '$$';
+      return `\\x${byte.toString(16).padStart(2, '0')}`;
+    })
     .join('');
 }
 
@@ -323,7 +334,7 @@ process.stdout.write(JSON.stringify(result) + '\\n');
 }
 
 function schedulerServiceSource({ root, queue, language }) {
-  return `[Unit]\nDescription=${text(language, `Taskforce Loop Engineering scheduler for ${queue}`, `${queue} 的 Taskforce Loop Engineering 调度器`)}\nAfter=default.target\n\n[Service]\nType=oneshot\nWorkingDirectory=${systemdWorkingDirectory(root)}\nExecStart=${systemdEscapePath(process.execPath)} ${systemdEscapePath(path.join(root, 'scripts', 'loops', 'openclaw-loop.mjs'))} scheduler-tick --json\n`;
+  return `[Unit]\nDescription=${text(language, `Taskforce Loop Engineering scheduler for ${queue}`, `${queue} 的 Taskforce Loop Engineering 调度器`)}\nAfter=default.target\n\n[Service]\nType=oneshot\nWorkingDirectory=${systemdWorkingDirectory(root)}\nExecStart=${systemdEscapePath(process.execPath, { executable: true })} ${systemdEscapePath(path.join(root, 'scripts', 'loops', 'openclaw-loop.mjs'))} scheduler-tick --json\n`;
 }
 
 function schedulerTimerSource({ queue, language }) {
