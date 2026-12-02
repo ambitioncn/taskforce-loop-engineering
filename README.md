@@ -1330,7 +1330,9 @@ loop-engineering code-worktree-cleanup --queue code-tasks --confirm-cleanup --in
 It reruns `code-worktree-cleanup-plan` and removes only gated candidates with
 `git worktree remove`. Dirty worktrees require a default exported patch,
 successful `code-patch-verify`, and an existing review bundle Markdown plus
-JSON sidecar. Orphan worktree directories are skipped unless `--include-orphans`
+JSON sidecar. A dirty worktree whose export holds a submodule (gitlink)
+change is skipped (`submodule_change_unsupported`), since a patch cannot move a
+submodule. Orphan worktree directories are skipped unless `--include-orphans`
 is supplied. The command does not stage, commit, push, merge, delete branches,
 or change queue state.
 
@@ -1419,14 +1421,25 @@ the task is active, and keeps the worktree of a queued task while another
 runner holds the lock. Before applying anything it checks that the export
 reproduces the worktree exactly, as git stores it (`export_does_not_match_worktree`
 otherwise), and refuses submodule pointer changes, which a patch cannot move
-(`submodule_change_unsupported`). After applying, and before removing the
-worktree, it checks that the change reverse-applies cleanly in the checkout
-with every path at the right type and executable bit; other commits that
-touched the same files since the worktree was created are fine. If that check
-fails it reports `applied_changes_mismatch` and keeps the worktree. A finish
-that stopped can be rerun without `--force` (its `needs_attention` record is
-replaced); when the patch is already in the checkout, the rerun only verifies
-and removes the worktree. A `finished` record needs `--force`. Patch exports
+(`submodule_change_unsupported`). Also before applying, it works out exactly
+what each changed path must hold afterwards: the worktree's version where the
+checkout has not touched the path since the worktree's base, or, for a text
+file the checkout changed (another commit, or local edits with
+`--allow-dirty`), the clean 3-way merge of the checkout's version with the
+agent's change, which `git apply` must be shown to produce on a scratch copy.
+A conflict, a hunk that would land on another identical block, or any other
+path the checkout changed refuses with nothing applied (`apply-check` step:
+`checkout_conflicts_with_export`, `patch_would_misplace_change`,
+`checkout_already_has_change`). After applying, and before removing the
+worktree, every changed path must be exactly in that state; otherwise it
+reports `applied_changes_mismatch` and keeps the worktree. `--timeout-ms`
+bounds all of these checks. A finish that stopped can be rerun without
+`--force` (its `needs_attention` record is replaced); when its record shows it
+applied this exact export and the checkout still holds exactly what it
+applied, the rerun only verifies and removes the worktree. A patch applied by
+hand is not taken as applied: check the checkout, then remove the worktree
+with `git worktree remove --force <worktree>`. A `finished` record needs
+`--force`. Patch exports
 are byte-exact: any size, any text encoding, any `diff.noprefix` or
 `diff.mnemonicPrefix` setting.
 

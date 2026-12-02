@@ -180,14 +180,19 @@ test('finish can be rerun after it stopped at a gate, without --force', async (t
   await assert.rejects(finishTask(task), /Finish artifact already exists: .*already finished/);
 });
 
-test('finish verifies and cleans up when the patch is already in the checkout', async (t) => {
+// Since round 6 only a finish record of this task proves an earlier apply
+// (scripts/codeverify-self-test.mjs covers the rerun); a patch someone
+// applied by hand is reported, not taken as applied from the content alone.
+test('finish refuses, without applying, when the change is already in the checkout but no finish applied it', async (t) => {
   const task = await runWorkerTask(t, {}, W(`const t = await readFile('a.txt', 'utf8'); await writeFile('a.txt', t.replace('line 9\\n', 'line 9 AGENT\\n')); await writeFile('new.txt', 'n\\n');`));
   const exported = await exportAndReview(task);
-  // As if an earlier finish applied the patch and then stopped before removal.
   const applied = await codePatchApply(task.root, { patch: exported.patchFile, confirmApply: true });
   assert.equal(applied.applied, true);
   const finish = await finishTask(task);
-  await assertLanded(task, finish, { 'a.txt': LINES.replace('line 9\n', 'line 9 AGENT\n'), 'new.txt': 'n\n' });
-  assert.equal(finish.safety.patchAlreadyApplied, true);
+  assert.equal(finish.status, 'needs_attention');
+  assert.ok(finish.errors.some((e) => /checkout_already_has_change: .*git worktree remove --force/.test(e.message)), JSON.stringify(finish.errors));
+  assert.equal(finish.safety.patchAlreadyApplied, false);
   assert.equal(finish.safety.appliedPatch, false);
+  assert.equal(await readFile(path.join(task.root, 'a.txt'), 'utf8'), LINES.replace('line 9\n', 'line 9 AGENT\n'));
+  assert.equal(await present(task.worktree), true);
 });
