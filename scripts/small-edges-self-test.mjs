@@ -104,7 +104,9 @@ test('code-task-finish keeps the worktree of a queued task while a runner holds 
   const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true });
   assert.equal(await present(worktree), true, 'the worktree survives');
   assert.equal(finish.ok, false);
-  assert.equal(finish.cleanup?.reason, 'task_in_progress');
+  // A queued task continues in this worktree, so finish refuses before applying.
+  assert.equal(finish.gates.cleanupGate.reason, 'task_in_progress');
+  assert.equal(finish.patchApply, null, 'nothing was applied');
   assert.deepEqual(await readJsonFile(lockFile), lock, 'the runner lock is untouched');
 });
 
