@@ -154,7 +154,7 @@ function parseArgs(argv) {
     else if (a === '--dispatcher') args.dispatcher = value();
     else if (a === '--preflight-config') args.preflightConfig = value();
     else if (a === '--timeout-ms') args.timeoutMs = positiveMs();
-    else if (a === '--lease-ms') args.leaseMs = positiveMs();
+    else if (a === '--lease-ms') args.leaseMs = integer(value(), { min: 1000, max: MAX_TIMER_MS });
     else if (a === '--stale-active-ms') args.staleActiveMs = positiveMs();
     else if (a === '--initial-interval') args.initialIntervalMs = value();
     else if (a === '--min-interval') args.minIntervalMs = value();
