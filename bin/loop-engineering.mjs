@@ -305,6 +305,17 @@ function parseArgs(argv) {
       const hint = a.includes('=') ? ` Pass the value as a separate argument: ${a.slice(0, a.indexOf('='))} <value>.` : '';
       throw new Error(`Unknown flag: ${a}.${hint} Run loop-engineering --help for usage.`);
     }
+    // `—max-tasks 1` (an em dash from copy-paste) or `-max-tasks 1` used to be
+    // a silently ignored positional, so a drain processed every task.
+    else if (/^[-—–‒―−]/.test(a)) {
+      const name = a.replace(/^[-—–‒―−]+/, '');
+      const hint = /^[—–‒―−]/.test(a)
+        ? ` It starts with a dash character that is not an ASCII hyphen (often an em dash from copy-paste); type it as --${name}.`
+        : name ? ` Did you mean --${name}?` : '';
+      throw new Error(`Unknown flag: ${a}.${hint} Run loop-engineering --help for usage.`);
+    }
+    // No command takes positional arguments after its name.
+    else if (args._.length) throw new Error(`Unexpected argument: ${JSON.stringify(a)} (command ${JSON.stringify(args._[0])} takes only --flags). Run loop-engineering --help for usage.`);
     else args._.push(a);
   }
   return args;
