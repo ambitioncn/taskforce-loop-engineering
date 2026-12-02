@@ -1392,7 +1392,10 @@ flags, and still does not stage, commit, push, merge, delete branches, or
 change queue state. Like `code-worktree-cleanup`, it removes the worktree under
 the queue lock: it refuses (`task_in_progress`) before applying anything while
 the task is active, and keeps the worktree of a queued task while another
-runner holds the lock.
+runner holds the lock. Before removing the worktree it checks that every path
+the worktree changed is in the checkout with the same bytes (and every deleted
+path is gone); if not, it reports `applied_changes_mismatch` and keeps the
+worktree. Patch exports are byte-exact: any size, any text encoding.
 
 `v0.3.15` makes finish artifacts visible in status and dashboard views:
 
