@@ -154,7 +154,10 @@ await writeFile('keep-b.txt', 'B\\n');`);
     await writeFile(`${file}.json`, JSON.stringify(manifest));
   });
   assert.equal(finish.status, 'needs_attention');
-  assert.ok(finish.errors.some((e) => /applied_changes_mismatch/.test(e.message)), JSON.stringify(finish.errors));
+  // Refused before anything is applied: the export does not reproduce the worktree.
+  assert.ok(finish.errors.some((e) => /export_does_not_match_worktree: .*keep-b\.txt/.test(e.message)), JSON.stringify(finish.errors));
+  assert.equal(finish.safety.appliedPatch, false);
+  assert.equal(await present(path.join(task.root, 'keep-a.txt')), false, 'nothing may be applied');
   assert.equal(await present(task.worktree), true, 'the worktree must be kept');
   assert.equal(await present(path.join(task.worktree, 'keep-b.txt')), true);
 });
