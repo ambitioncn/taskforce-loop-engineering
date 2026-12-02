@@ -38,7 +38,7 @@ test('redaction masks credential keys and secret-shaped string values', () => {
     token_value: 'opaque-value', refreshTokens: ['r1', 'r2'], github_pat: 'opaque-value',
     url: 'https://u:pass@h.example.com/path?access_token=abc&page=2',
     stderr: `curl failed: Authorization: Bearer ${ghp}`,
-    dsn: 'postgres://u:pw@h.example.com:5432/db',
+    endpoint: 'postgres://u:pw@h.example.com:5432/db',
     slack: 'posted with xoxb-123456789012-abcdefABCDEF', aws: 'used AKIAIOSFODNN7EXAMPLE'
   }, { sortKeys: true });
   const text = JSON.stringify(out);
@@ -46,7 +46,7 @@ test('redaction masks credential keys and secret-shaped string values', () => {
   for (const key of ['pwd', 'auth', 'openAIKey', 'token_value', 'refreshTokens', 'github_pat']) assert.equal(out[key], '[REDACTED]', key);
   assert.match(out.url, /^https:\/\/\[REDACTED\]@h\.example\.com\/path\?access_token=\[REDACTED\]&page=2$/);
   assert.match(out.stderr, /^curl failed: Authorization: Bearer \[REDACTED\]$/);
-  assert.equal(out.dsn, 'postgres://[REDACTED]@h.example.com:5432/db');
+  assert.equal(out.endpoint, 'postgres://[REDACTED]@h.example.com:5432/db');
   // Ordinary text, hashes and counters stay readable.
   const plain = {
     note: 'the token expired; refresh the token and retry', commit: 'f8eadc9a1b2c3d4e5f60718293a4b5c6d7e8f901',
