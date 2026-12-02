@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Data integrity and redaction:
+  - Execution ledger: reused step outputs and resumed checkpoint state round-trip exactly (presigned URLs, page and resume tokens). The exact copy is kept in owner-only payload files (`runtime/loops/execution-ledger/payloads/`, 0600/0700) beside the still-redacted step record; the dashboard and doctor read only the redacted record.
+  - Runtime adapter SDK: payloads reach the runtime unchanged (`max_tokens`, `tokenizer`, `resumeToken`, `nextPageToken` were sent as `[REDACTED]`); telemetry and errors stay masked using the shared credential-key rules.
+  - Production evidence: thresholds are evaluated on the real metric values, so a metric named like a secret (`secret_leaks`) can pass; a keyed bundle's public summary is verified with the key.
+  - Redaction also masks credentials in JSON-in-string headers and members, env and `--flag=` assignments, `redis://:pw@host` URLs and passwords containing `@`; identifiers such as `task-sk-0123…` are no longer masked.
+  - Business outcomes: ready checkpoints written without an integer sequence before enforcement stay accepted (recorded by content hash on the first review pass); new or edited ones still need one.
+  - Supervised verification: a suite that finishes during the systemd probe is no longer reported stale and relaunched.
+  - Source impact: the record is fsynced before its enrollment marker; a marker without a record stops the task for the operator (`needs_human_input`) with explicit recovery steps instead of a generic `runtime_error`.
+  - Upgrade note: ledger records written earlier hold only the redacted output; if redaction changed it, replay returns `divergence` / `reusable_output_unrecoverable` (re-run or reconcile those steps). Payload files may contain secrets and are owner-only. `publicEvidenceSummary` takes an optional `{ key }`.
 - Code queues (follow-up):
   - `code-task-finish` checks the patch file against its export manifest before applying it and refuses on a mismatch, naming the re-export command; a trimmed or truncated patch is no longer partly applied while its worktree is deleted. `code-worktree-cleanup` applies the same check to dirty worktrees.
   - `code-task-finish` re-runs the cleanup gate under the queue lock right before removing the worktree.
