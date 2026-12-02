@@ -6,14 +6,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { access, mkdir, mkdtemp, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { access, mkdir, mkdtemp, readFile, readdir, rmdir, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
-import { enqueueTask, runCommand, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
+import { enqueueTask, loadQueueConfig, runCommand, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
 import { acquireFileMutex, releaseFileMutex } from '../lib/file-mutex.mjs';
 import { TransactionalStateKernel } from '../lib/transactional-state-kernel.mjs';
 import { createHumanGate, executeGateCommand } from '../lib/human-gate-command.mjs';
-import { currentBootId, lockOwnerIdentity, ownerLiveness, processStartTime } from '../lib/lock-owner.mjs';
+import { currentBootId, currentPidNamespace, lockOwnerIdentity, ownerLiveness, processStartTime } from '../lib/lock-owner.mjs';
 
 const temp = (prefix) => mkdtemp(path.join(tmpdir(), prefix));
 const linux = Boolean(currentBootId() && processStartTime(process.pid));
@@ -208,4 +209,119 @@ test('runCommand removes its abort listener once the command has finished', asyn
   const controller = new AbortController();
   for (let i = 0; i < 3; i++) await runCommand('true', { signal: controller.signal, timeoutMs: 5000 });
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+});
+
+// ---- Round 4: PID namespaces, expired leases, timers, output ----
+
+test('a lock from another PID namespace is judged by its heartbeat, not by a local pid probe', async () => {
+  const ns = currentPidNamespace();
+  if (!ns) return; // no /proc: the namespace is never recorded
+  const other = { pid: 999999999, host: hostname(), boot_id: currentBootId(), pid_ns: 'pid:[1]', start_time: '1' };
+  assert.equal(ownerLiveness(other), 'foreign', 'pid 999999999 does not exist here, but it may in its own namespace');
+  assert.equal(lockOwnerIdentity().pid_ns, ns);
+  const dir = await temp('lock-lease-pidns-');
+  const lock = path.join(dir, 'state.lock');
+  await mkdir(lock);
+  await writeFile(path.join(lock, 'owner.json'), JSON.stringify({ ...other, token: 'live-elsewhere' }));
+  await assert.rejects(acquireFileMutex(lock, { timeoutMs: 300, staleMs: 30_000, label: 'ns mutex' }), /Timed out acquiring ns mutex/);
+  await utimes(lock, old(60_000), old(60_000));
+  const handle = await acquireFileMutex(lock, { timeoutMs: 500, staleMs: 30_000 });
+  await releaseFileMutex(handle);
+});
+
+test('a queue lock from another PID namespace is kept until its lease expires', async () => {
+  if (!currentPidNamespace()) return;
+  const { root, opts, dispatchCount } = await queueWorkspace('pidns', 'await checkpoint();');
+  await mkdir(path.join(root, 'runtime/loops/pidns'), { recursive: true });
+  await writeFile(path.join(root, 'runtime/loops/pidns/queue.lock'), JSON.stringify({ version: 1, queue: 'pidns', pid: 999999999, host: hostname(), boot_id: currentBootId(), pid_ns: 'pid:[1]', token: 't', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }));
+  assert.equal((await runQueueOnce(root, opts())).status, 'locked');
+  assert.equal(await dispatchCount(), 0);
+});
+
+test('a runner whose lease expired while it was stopped does not move the task while another runner is reclaiming', { skip: !linux && 'needs /proc and SIGSTOP' }, async () => {
+  const root = await temp('lock-lease-stop-');
+  await enqueueTask(root, { queue: 'q', title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const runner = path.join(root, 'runner.mjs');
+  // The dispatcher stops its own runner (its parent's parent is the node process).
+  await writeFile(runner, `import { runQueueOnce } from ${JSON.stringify(new URL('../lib/core.mjs', import.meta.url).href)};
+const r = await runQueueOnce(${JSON.stringify(root)}, { queue: 'q', dispatcher: 'kill -STOP $PPID; exit 0', leaseMs: 1000, timeoutMs: 600000, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+console.log(JSON.stringify({ status: r.status }));`);
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, [runner], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = ''; child.stdout.on('data', (d) => { out += d; });
+  const state = () => { try { const s = readFileSync(`/proc/${child.pid}/stat`, 'utf8'); return s.slice(s.lastIndexOf(')') + 2).split(' ')[0]; } catch { return null; } };
+  const started = Date.now();
+  while (state() !== 'T' && Date.now() - started < 20_000) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(state(), 'T', 'the runner stopped itself');
+  await new Promise((resolve) => setTimeout(resolve, 1500)); // the 1000 ms lease expires
+  const lockFile = path.join(root, 'runtime/loops/q/queue.lock');
+  await mkdir(`${lockFile}.reclaim`); // another runner is inside its reclaim
+  process.kill(child.pid, 'SIGCONT');
+  await new Promise((resolve) => child.on('exit', resolve));
+  await rmdir(`${lockFile}.reclaim`);
+  assert.equal(JSON.parse(out.trim()).status, 'lease_lost');
+  const active = await readdir(path.join(root, 'runtime/loops/q/active'));
+  assert.equal(active.length, 1, 'the task is left for the runner taking over the queue');
+});
+
+test('queue config rejects timer values Node cannot schedule and leases too short to renew', async () => {
+  const root = await temp('lock-lease-config-');
+  const write = async (extra) => {
+    await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+    const file = path.join(root, 'configs/loops/queues/q.json');
+    await writeFile(file, JSON.stringify({ queue: 'q', dispatcher: 'true', ...extra }));
+    return 'configs/loops/queues/q.json';
+  };
+  await assert.rejects(loadQueueConfig(root, await write({ progressHeartbeatMs: 3_000_000_000 })), /progressHeartbeatMs/);
+  await assert.rejects(loadQueueConfig(root, await write({ checkpointPollMs: 3_000_000_000 })), /checkpointPollMs/);
+  await assert.rejects(loadQueueConfig(root, await write({ progressNotifyTimeoutMs: 3_000_000_000 })), /progressNotifyTimeoutMs/);
+  await assert.rejects(loadQueueConfig(root, await write({ leaseMs: 200 })), /leaseMs must be at least 1000/);
+  await loadQueueConfig(root, await write({ progressHeartbeatMs: 0, checkpointPollMs: 0, leaseMs: 1000 }));
+});
+
+test('an oversized heartbeat interval passed to the library does not fire every millisecond', async () => {
+  const root = await temp('lock-lease-heartbeat-');
+  await enqueueTask(root, { queue: 'hb', title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const result = await runQueueOnce(root, { queue: 'hb', dispatcher: 'sleep 1', checkpointPollMs: 3_000_000_000, progressHeartbeatMs: 3_000_000_000 });
+  assert.ok(result.progress.filter((event) => event.status === 'heartbeat').length <= 1);
+});
+
+test('a short lease is renewed often enough that a second runner cannot take a live task', async () => {
+  const root = await temp('lock-lease-short-');
+  await enqueueTask(root, { queue: 'short', title: 'demo', task: 'Fix the login redirect bug in the auth module.' });
+  const a = runQueueOnce(root, { queue: 'short', dispatcher: 'sleep 2', leaseMs: 200, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const others = [];
+  for (let i = 0; i < 15; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    others.push(await runQueueOnce(root, { queue: 'short', dispatcher: 'true', leaseMs: 200, checkpointPollMs: 0, progressHeartbeatMs: 0 }));
+  }
+  const first = await a;
+  assert.notEqual(first.status, 'lease_lost');
+  assert.deepEqual(others.filter((r) => r.processed).map((r) => r.status), [], 'no other runner processed the live task');
+});
+
+test('progress heartbeats of a retry attempt are sent, not suppressed as duplicates', async () => {
+  const root = await temp('lock-lease-hbkey-');
+  const log = path.join(root, 'notify.log');
+  await enqueueTask(root, { queue: 'hbk', title: 'demo', task: 'Fix the login redirect bug in the auth module.', sourceChannel: 'chat', sourceTarget: 'room' });
+  const result = await runQueueOnce(root, { queue: 'hbk', dispatcher: 'sleep 1.3; exit 7', timeoutMs: 60_000, checkpointPollMs: 0,
+    retry: { maxAttempts: 2 }, progressHeartbeatMs: 1000, progressNotifyCommand: `sh -c 'printf "%s\\n" "$1" >> "${log}"' x` });
+  const heartbeats = result.progress.map((event, index) => ({ event, index })).filter(({ event }) => event.status === 'heartbeat');
+  assert.ok(heartbeats.length >= 2);
+  const sentFor = (attempt) => (result.progressNotifications ?? []).some((n, i) => n?.outcome === 'sent' && n.file && n.file.includes(`heartbeat-${attempt}-1`));
+  assert.ok(sentFor(1), 'attempt 1 heartbeat sent');
+  assert.ok(sentFor(2), 'attempt 2 heartbeat sent');
+});
+
+test('runCommand keeps the tail of very large output without slowing down', async () => {
+  const started = Date.now();
+  const result = await runCommand(`head -c ${128 * 1024 * 1024} /dev/zero | tr '\\0' a`, { timeoutMs: 120_000 });
+  const elapsed = Date.now() - started;
+  assert.equal(result.outputTruncated, true);
+  assert.equal(result.stdout.length, 16 * 1024 * 1024);
+  assert.ok(elapsed < 8000, `took ${elapsed}ms`);
+  const small = await runCommand('printf out; printf err >&2');
+  assert.equal(small.stdout, 'out');
+  assert.equal(small.stderr, 'err');
+  assert.equal(small.outputTruncated, undefined);
 });

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Locks and leases (follow-up):
+  - Locks record the holder's PID namespace. Two runners that share a kernel, a hostname and a workspace volume but number processes separately (containers with the same hostname, `--network host`, a container next to a host process) used to judge each other's live locks dead and take them over, running the same task twice; such a lock is now treated like one from another host and kept until its lease or heartbeat expires.
+  - A runner whose lease expired while it was paused (sleep, SIGSTOP, VM pause, a stalled filesystem) no longer moves its task while another runner is taking the queue over: a lease counts only until the expiry this runner last wrote, so a renewal that cannot run is no longer taken as proof of ownership.
+  - Releasing the queue lock compares and removes it inside the reclaim mutex, so a runner can no longer delete the lock another runner has just created.
+  - Leases are renewed every third of their length with no fixed floor; before, a lease shorter than about 750 ms expired between renewals and a second runner took the live task. Queue config and `--lease-ms` now require at least 1000 ms.
+  - Queue config `progressHeartbeatMs`, `checkpointPollMs` and `progressNotifyTimeoutMs` are validated (up to 2147483647 ms; the first two accept 0 for off) and clamped at run time; a larger value made Node fire the heartbeat every millisecond (about 900 events and notifications per second).
+  - Live progress heartbeats of a retry attempt are sent; they used to share keys with the first attempt's heartbeats and were suppressed.
+  - Commands with very large output no longer slow the runner: output beyond the 16 MiB cap was re-copied for every chunk (256 MB of output took 47 s, now about 1 s).
+  - Upgrade note: queue configs or commands with `leaseMs` / `--lease-ms` below 1000 (including `todo-claim` and step claims) are now rejected. Locks written by earlier versions carry no PID namespace and are judged as before.
 - Installers and dashboard (follow-up):
   - `openclaw-doctor` and `openclaw-smoke` check the worker agent recorded at install (and the installed queue) when `--worker-agent` is omitted, instead of assuming `main`: a workspace installed with another agent no longer gets a false `worker_agent` failure, and a deleted worker agent is no longer hidden when an agent named `main` exists. The report names where the agent came from (`workerAgentSource`).
   - A Tailscale dashboard also answers the machine's MagicDNS names (from `tailscale status --json`; if they cannot be discovered the installer prints a hint and keeps the address only). `dashboard-autostart-install`, `openclaw-install` and `hermes-install` accept `--allowed-host name[:port]` (repeatable); installers record them and reruns and upgrades keep them.
