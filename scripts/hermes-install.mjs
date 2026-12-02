@@ -4,7 +4,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, integrationQueueConflict, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 import { dispatcherSource, notifierSource, text, wrapperSource } from './hermes-sources.mjs';
 
 function parseArgs(argv) {
@@ -123,7 +123,7 @@ async function main() {
   const previousManifest = await readFile(files.manifest, 'utf8').then(JSON.parse).catch(() => null);
   const previousQueue = previousManifest?.queue;
   const queueSwitch = previousQueue !== undefined && previousQueue !== args.queue
-    ? `This workspace's Hermes integration manages queue ${previousQueue}. Uninstall it first (loop-engineering-hermes-manage --action uninstall --confirm-uninstall), then install queue ${args.queue}.`
+    ? `This workspace's Hermes integration manages queue ${previousQueue}. Uninstall it first (${await manageCommand({ root: args.root, platform: 'hermes', manifest: previousManifest, action: 'uninstall' })}), then install queue ${args.queue}.`
     : null;
   if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
   const schedulerConflict = await schedulerCollision({ root: args.root, serviceFile: files.schedulerService, queue: args.queue });
