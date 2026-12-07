@@ -4,7 +4,7 @@
 // in a result entry; exit 0 with "Authentication required" when logged out).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -59,16 +59,40 @@ test('the installer only plans without --confirm-install and writes the integrat
   // WorkBuddy runs a scheduled task at most once an hour.
   assert.match(report.automation.instruction, /every hour, run exactly/);
   assert.equal(report.automation.intervalHours, 1);
-  for (const file of ['configs/loops/queues/agent-tasks.json', 'scripts/loops/workbuddy-loop-dispatch.mjs', 'scripts/loops/workbuddy-loop.mjs', '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md', 'runtime/loop-engineering-workbuddy-install.json']) {
+  for (const file of ['configs/loops/queues/agent-tasks.json', 'scripts/loops/workbuddy-loop-dispatch.mjs', 'scripts/loops/workbuddy-loop.mjs', 'runtime/loop-engineering-workbuddy-install.json']) {
     assert.ok(await exists(path.join(box.root, file)), file);
   }
-  const skill = await readFile(path.join(box.root, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md'), 'utf8');
+  // The skill is user-level, so WorkBuddy offers it in every workspace.
+  assert.equal(await exists(path.join(box.root, '.workbuddy')), false, 'no workspace-level skill');
+  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  const skill = await readFile(skillFile, 'utf8');
   assert.match(skill, /^---\nname: taskforce-loop-workbuddy\ndescription: /, 'WorkBuddy needs the folder name in the frontmatter');
+  assert.match(skill, /scripts\/loops\/workbuddy-loop\.mjs` exists/, 'the skill checks whether the workspace is installed');
+  assert.match(skill, /--confirm-install` only after they explicitly agree/);
+  assert.equal(report.userSkill.action, 'create');
   const queue = JSON.parse(await readFile(path.join(box.root, 'configs/loops/queues/agent-tasks.json'), 'utf8'));
   assert.equal(queue.dispatcher, 'node scripts/loops/workbuddy-loop-dispatch.mjs');
   assert.equal(queue.scheduler.heartbeatMaxAge, '3h', 'three missed hourly ticks before scheduler_missing');
   // A rerun without --force refuses to overwrite; with --force it upgrades.
   assert.equal((await box.install('--confirm-install')).code, 1);
+  assert.equal((await box.install('--confirm-install', '--force')).code, 0);
+  // A second workspace reuses the same skill; another language rewrites it.
+  const other = path.join(box.base, 'ws2'); await mkdir(other);
+  const second = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', other, '--language', 'en', '--confirm-install', '--json'], { cwd: other, env: box.env });
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).userSkill.action, 'unchanged');
+  const zh = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', other, '--language', 'zh', '--confirm-install', '--force', '--json'], { cwd: other, env: box.env });
+  assert.equal(JSON.parse(zh.stdout).userSkill.action, 'update');
+  assert.match(await readFile(skillFile, 'utf8'), /走 loop/);
+  // A skill of that name the user wrote is not overwritten without --force.
+  await writeFile(skillFile, '---\nname: taskforce-loop-workbuddy\ndescription: mine\n---\n');
+  const mine = await box.install('--confirm-install', '--force', '--json');
+  assert.equal(mine.code, 0, 'with --force');
+  await writeFile(skillFile, '---\nname: taskforce-loop-workbuddy\ndescription: mine\n---\n');
+  await rm(path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json'));
+  for (const file of ['configs/loops/queues/agent-tasks.json', 'scripts/loops/workbuddy-loop-dispatch.mjs', 'scripts/loops/workbuddy-loop.mjs']) await rm(path.join(box.root, file));
+  const refusedSkill = await box.install('--confirm-install');
+  assert.equal(refusedSkill.code, 1); assert.match(refusedSkill.stderr, /Refusing to overwrite: .*SKILL\.md/);
   assert.equal((await box.install('--confirm-install', '--force')).code, 0);
   const slow = await box.install('--confirm-install', '--force', '--automation-hours', '2', '--json');
   assert.equal(slow.code, 0, slow.stderr);
@@ -168,6 +192,11 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   assert.match(report.checks.find((check) => check.id === 'codebuddy_login').detail, /not logged in/);
   const noCli = await box.doctor('--codebuddy-bin', path.join(box.base, 'missing'));
   assert.ok(noCli.report.failed.includes('codebuddy_cli'));
+  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  await writeFile(skillFile, `${await readFile(skillFile, 'utf8')}\nold text\n`);
+  assert.ok((await box.doctor()).report.warnings.some((warning) => warning.id === 'user_skill_outdated'));
+  await rm(skillFile);
+  assert.ok((await box.doctor()).report.failed.includes('user_skill'));
 });
 
 test('the manager removes only unchanged managed files, keeps queue runtime and names the scheduled task', async () => {
@@ -186,8 +215,16 @@ test('the manager removes only unchanged managed files, keeps queue runtime and 
   const plan = JSON.parse(done.stdout);
   assert.equal(plan.status, 'uninstalled');
   assert.match(plan.scheduledTask, /WorkBuddy scheduled task/);
-  for (const file of ['scripts/loops/workbuddy-loop-dispatch.mjs', 'configs/loops/queues/agent-tasks.json', '.workbuddy/skills/taskforce-loop-workbuddy', 'runtime/loop-engineering-workbuddy-install.json']) {
+  for (const file of ['scripts/loops/workbuddy-loop-dispatch.mjs', 'configs/loops/queues/agent-tasks.json', 'runtime/loop-engineering-workbuddy-install.json']) {
     assert.equal(await exists(path.join(box.root, file)), false, file);
   }
   assert.ok(await exists(path.join(box.root, 'runtime/loops/agent-tasks/inbox')), 'queue runtime is kept');
+  // The user-level skill serves other workspaces: kept unless asked.
+  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  assert.ok(await exists(skillFile));
+  assert.match(plan.userSkill.path, /taskforce-loop-workbuddy/);
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  const all = await box.manage('--action', 'uninstall', '--confirm-uninstall', '--remove-user-skill', '--json');
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(await exists(path.dirname(skillFile)), false, 'skill folder removed');
 });

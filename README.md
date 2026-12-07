@@ -373,11 +373,13 @@ loop-engineering-workbuddy-smoke --root /path/to/workspace
 
 The confirmed install writes the queue config, `scripts/loops/workbuddy-loop-dispatch.mjs`
 (the worker dispatcher), `scripts/loops/workbuddy-loop.mjs` (route, run-once and
-scheduler-tick), the workspace skill `.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`
-and an install manifest. It installs no system services. WorkBuddy loads the
-workspace skill in conversations opened on this workspace, but its Skills
-panel lists only user-level skills (`~/.workbuddy/skills`), so the skill does
-not appear there. It prints the message
+scheduler-tick) and an install manifest in the workspace, plus the user-level
+skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`, which WorkBuddy
+shows in its Skills panel and loads in every workspace. The skill is the same
+for all workspaces: in one that has the integration it routes Loop Engineering
+requests; in one that does not, it offers to install it there (plan first,
+`--confirm-install` only after the user agrees). It installs no system
+services. It prints the message
 to send WorkBuddy, with this workspace open, to create the scheduled task
 (every hour by default, `--automation-hours N`; WorkBuddy runs a scheduled
 task at most once an hour): WorkBuddy keeps scheduled tasks in its own
@@ -408,7 +410,9 @@ reports `scheduler_missing`.
 Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
 --action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
 removes only unchanged managed files, keeps queue runtime and evidence, and
-reminds you to delete the scheduled task in WorkBuddy.
+reminds you to delete the scheduled task in WorkBuddy. The user-level skill
+stays, since it serves every workspace; add `--remove-user-skill` to remove it
+too.
 
 ## Commands
 

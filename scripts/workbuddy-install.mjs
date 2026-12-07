@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Installs the WorkBuddy integration into a workspace: a queue whose worker is
-// the standalone CodeBuddy CLI, a wrapper that a WorkBuddy scheduled task runs,
-// and a workspace skill that tells WorkBuddy how to route Loop Engineering
-// requests. Plan-only unless --confirm-install. See workbuddy-sources.mjs.
+// the standalone CodeBuddy CLI and a wrapper that a WorkBuddy scheduled task
+// runs, plus the user-level skill (~/.workbuddy/skills) that tells WorkBuddy,
+// in every workspace, how to route Loop Engineering requests or install the
+// integration. Plan-only unless --confirm-install. See workbuddy-sources.mjs.
 import { fileURLToPath } from 'node:url';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { integrationQueueConflict, manageCommand } from './install-shared.mjs';
-import { DEFAULT_AUTOMATION_HOURS, PERMISSION_MODES, automationInstruction, dispatcherSource, queueConfigSource, skillSource, text, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { DEFAULT_AUTOMATION_HOURS, PERMISSION_MODES, SKILL_MARKER, automationInstruction, dispatcherSource, queueConfigSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', codebuddyBin: 'codebuddy', permissionMode: 'auto', model: null, automationHours: DEFAULT_AUTOMATION_HOURS, language: 'auto', json: false, confirmInstall: false, force: false };
@@ -62,8 +63,8 @@ function run(command, args, options = {}) {
 }
 
 function formatSummary(summary, language) {
-  if (language === 'zh') return ['安装确认', `  目标平台：${summary.targetPlatform}`, `  执行 CLI：${summary.platformCli}`, `  工作区：${summary.workspace}`, `  队列：${summary.queue}`, `  调度：${summary.scheduler}`, `  权限模式：${summary.permissionMode}`, `  通知：${summary.notifications}`, `  允许写入：${summary.writesEnabled ? '是' : '否（仅生成计划）'}`].join('\n');
-  return ['Installation confirmation', `  target platform: ${summary.targetPlatform}`, `  worker CLI: ${summary.platformCli}`, `  workspace: ${summary.workspace}`, `  queue: ${summary.queue}`, `  scheduler: ${summary.scheduler}`, `  permission mode: ${summary.permissionMode}`, `  notifications: ${summary.notifications}`, `  writes enabled: ${summary.writesEnabled ? 'yes' : 'no (plan only)'}`].join('\n');
+  if (language === 'zh') return ['安装确认', `  目标平台：${summary.targetPlatform}`, `  执行 CLI：${summary.platformCli}`, `  工作区：${summary.workspace}`, `  队列：${summary.queue}`, `  技能：${summary.skill}`, `  调度：${summary.scheduler}`, `  权限模式：${summary.permissionMode}`, `  通知：${summary.notifications}`, `  允许写入：${summary.writesEnabled ? '是' : '否（仅生成计划）'}`].join('\n');
+  return ['Installation confirmation', `  target platform: ${summary.targetPlatform}`, `  worker CLI: ${summary.platformCli}`, `  workspace: ${summary.workspace}`, `  queue: ${summary.queue}`, `  skill: ${summary.skill}`, `  scheduler: ${summary.scheduler}`, `  permission mode: ${summary.permissionMode}`, `  notifications: ${summary.notifications}`, `  writes enabled: ${summary.writesEnabled ? 'yes' : 'no (plan only)'}`].join('\n');
 }
 
 async function main() {
@@ -86,6 +87,14 @@ async function main() {
     ? `This workspace's WorkBuddy integration manages queue ${previousQueue}. Uninstall it first (${await manageCommand({ root: args.root, platform: 'workbuddy', manifest: previousManifest, action: 'uninstall' })}), then install queue ${args.queue}.`
     : null;
   if (queueSwitch) conflicts.push(path.relative(args.root, files.manifest));
+  // The user-level skill is shared by every workspace. A copy this package
+  // wrote (it carries SKILL_MARKER) is rewritten; any other file of that name
+  // is the user's and needs --force.
+  const skillFile = userSkillFile();
+  const skillContent = skillSource({ language: args.language });
+  const currentSkill = await readFile(skillFile, 'utf8').catch(() => null);
+  const userSkill = { path: skillFile, action: currentSkill === null ? 'create' : currentSkill === skillContent ? 'unchanged' : currentSkill.includes(SKILL_MARKER) ? 'update' : 'conflict' };
+  if (userSkill.action === 'conflict') conflicts.push(skillFile);
   const queueConflict = await integrationQueueConflict({ root: args.root, platform: 'workbuddy', queue: args.queue });
   const instruction = automationInstruction({ root: args.root, language: args.language, automationHours: args.automationHours });
   const summary = {
@@ -93,6 +102,7 @@ async function main() {
     platformCli: args.codebuddyBin,
     workspace: args.root,
     queue: args.queue,
+    skill: text(args.language, `${skillFile} (${userSkill.action}; loaded in every WorkBuddy workspace)`, `${skillFile}（${userSkill.action}；在所有 WorkBuddy 工作区生效）`),
     scheduler: text(args.language, `a WorkBuddy scheduled task every ${args.automationHours} hour(s) (created in WorkBuddy)`, `WorkBuddy 定时任务，每 ${args.automationHours} 小时（在 WorkBuddy 中创建）`),
     permissionMode: args.permissionMode,
     notifications: text(args.language, 'operator dashboard (loop-engineering dashboard-serve)', '运维仪表盘（loop-engineering dashboard-serve）'),
@@ -105,6 +115,7 @@ async function main() {
     automation: { intervalHours: args.automationHours, instruction, command: 'node scripts/loops/workbuddy-loop.mjs scheduler-tick --json' },
     confirmationSummary: summary,
     files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])),
+    userSkill,
     conflicts
   };
   if (queueSwitch) report.queueSwitch = queueSwitch;
@@ -114,23 +125,24 @@ async function main() {
   if (conflicts.length && !args.force && args.confirmInstall) throw new Error(`Refusing to overwrite: ${conflicts.join(', ')}. Use --force after review.`);
   if (!args.json) console.log(formatSummary(summary, args.language));
   if (args.confirmInstall) {
-    await mkdir(path.dirname(files.queueConfig), { recursive: true }); await mkdir(path.dirname(files.dispatcher), { recursive: true }); await mkdir(path.dirname(files.skill), { recursive: true }); await mkdir(path.join(args.root, 'runtime', 'loops', args.queue), { recursive: true });
+    await mkdir(path.dirname(files.queueConfig), { recursive: true }); await mkdir(path.dirname(files.dispatcher), { recursive: true }); await mkdir(path.join(args.root, 'runtime', 'loops', args.queue), { recursive: true });
     if (!await exists(files.workspaceHealth)) await writeFile(files.workspaceHealth, `${JSON.stringify({ id: 'workspace-health', goal: 'Keep this workspace loop-ready and detect obvious drift.', level: 'L1', mode: 'report-only', maxRuntimeMs: 120000, breaker: { maxConsecutiveFailures: 3, sameFailureThreshold: 2 }, checks: [{ id: 'workspace-root', type: 'files', paths: ['.'] }] }, null, 2)}\n`);
     const contents = {
       queueConfig: queueConfigSource({ queue: args.queue, language: args.language, automationHours: args.automationHours }),
       dispatcher: dispatcherSource({ codebuddyBin: args.codebuddyBin, permissionMode: args.permissionMode, model: args.model, language: args.language }),
-      wrapper: wrapperSource({ queue: args.queue, loopBin, language: args.language }),
-      skill: skillSource({ queue: args.queue, language: args.language, automationHours: args.automationHours })
+      wrapper: wrapperSource({ queue: args.queue, loopBin, language: args.language })
     };
     const manifest = {
       version: 1, status: 'installing', platform: 'workbuddy', language: args.language, installedAt: new Date().toISOString(), root: args.root, queue: args.queue,
       codebuddyBin: args.codebuddyBin, permissionMode: args.permissionMode, model: args.model, automationHours: args.automationHours,
-      files: Object.entries(contents).map(([kind, content]) => ({ kind, path: files[kind], sha256: sha256(content) }))
+      files: Object.entries(contents).map(([kind, content]) => ({ kind, path: files[kind], sha256: sha256(content) })),
+      userSkill: { path: skillFile, sha256: sha256(skillContent) }
     };
     const writeManifest = async () => { await mkdir(path.dirname(files.manifest), { recursive: true }); await writeFile(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`); };
     // Record ownership first, so a failure part-way still leaves a manifest.
     await writeManifest();
     for (const [kind, content] of Object.entries(contents)) await writeFile(files[kind], content);
+    if (userSkill.action !== 'unchanged') { await mkdir(path.dirname(skillFile), { recursive: true }); await writeFile(skillFile, skillContent); }
     manifest.status = 'installed';
     await writeManifest();
   }

@@ -10,6 +10,7 @@
 // cannot be the worker: it only receives credentials when the app itself
 // starts it.
 
+import os from 'node:os';
 import path from 'node:path';
 
 export const text = (language, en, zh) => language === 'zh' ? zh : en;
@@ -31,7 +32,6 @@ export function workbuddyFiles(root, queue) {
     queueConfig: path.join(root, 'configs/loops/queues', `${queue}.json`),
     dispatcher: path.join(root, 'scripts/loops/workbuddy-loop-dispatch.mjs'),
     wrapper: path.join(root, 'scripts/loops/workbuddy-loop.mjs'),
-    skill: path.join(root, '.workbuddy/skills', SKILL_NAME, 'SKILL.md'),
     manifest: path.join(root, 'runtime/loop-engineering-workbuddy-install.json')
   };
 }
@@ -155,28 +155,45 @@ if (command === 'route') {
 `;
 }
 
-// The workspace skill WorkBuddy loads from .workbuddy/skills/<name>/SKILL.md
-// when this workspace is open. The directory name must equal `name`.
-export function skillSource({ queue, language, automationHours = DEFAULT_AUTOMATION_HOURS }) {
+// The skill WorkBuddy loads from ~/.workbuddy/skills/<name>/SKILL.md in every
+// workspace (its Skills panel lists only these user-level skills). It is the
+// same file for every workspace: in a workspace without the integration it
+// offers the install, in an installed one it routes requests. The directory
+// name must equal `name`.
+export const SKILL_MARKER = '<!-- Managed by taskforce-loop-engineering: loop-engineering-workbuddy-install rewrites this file. -->';
+
+export function userSkillFile(home = os.homedir()) {
+  return path.join(home, '.workbuddy', 'skills', SKILL_NAME, 'SKILL.md');
+}
+
+export function skillSource({ language }) {
   const tick = 'node scripts/loops/workbuddy-loop.mjs scheduler-tick --json';
+  const install = 'loop-engineering-workbuddy-install --root .';
+  const npxInstall = 'npx -y -p taskforce-loop-engineering loop-engineering-workbuddy-install --root .';
   if (language === 'zh') return `---
 name: ${SKILL_NAME}
-description: 当用户明确要求用 Loop Engineering 处理任务（如"走 loop"、"用 loop 处理"）、查询或继续 loop 任务、或者定时任务要求运行 loop 调度时使用。不要用于普通聊天或已由 loop 管理的任务。
+description: 当用户明确要求用 Loop Engineering 处理任务（如"走 loop"、"用 loop 处理"）、查询或继续 loop 任务、要求在当前工作区安装 Loop Engineering，或者定时任务要求运行 loop 调度时使用。不要用于普通聊天或已由 loop 管理的任务。
 ---
+${SKILL_MARKER}
 
 # Loop Engineering（WorkBuddy）
 
-本工作区由 Loop Engineering 管理，队列：\`${queue}\`。任务由独立的 CodeBuddy CLI 执行，WorkBuddy 只负责入队和定时调度。
+Loop Engineering 把任务放进当前工作区的队列，由独立的 CodeBuddy CLI 执行；WorkBuddy 只负责入队和定时调度。下面的命令都在当前工作区根目录运行。
+
+## 先看本工作区是否已安装
+- 存在 \`scripts/loops/workbuddy-loop.mjs\` 说明已安装，直接按"路由请求"处理。
+- 否则还没有安装。告诉用户需要先把 Loop Engineering 安装到本工作区，然后只运行安装计划（不写文件）：\`${install}\`（找不到命令时用 \`${npxInstall}\`）。把计划摘要给用户看，用户明确同意后再加 \`--confirm-install\` 运行。未经同意不要安装。
+- 安装完成后，按安装输出为本工作区创建定时任务，再路由用户原来的请求。安装需要已登录的 CodeBuddy CLI（\`npm install -g @tencent-ai/codebuddy-code\`，在终端运行一次 \`codebuddy\` 并输入 /login）。
 
 ## 路由请求
 - 仅路由明确的 Loop Engineering 请求；已由 loop 管理的任务不能再次路由。
-- 运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<完整用户消息>"\`。请求会入队，由下一次定时任务执行（最长约${automationHours === 1 ? '一' : ` ${automationHours} `}小时后）。
+- 运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<完整用户消息>"\`，并把输出如实告诉用户：已入队的请求由下一次定时任务执行（默认每小时一次）；输出说未入队时按提示处理。
 - 用户要求立即执行时，再运行 \`node scripts/loops/workbuddy-loop.mjs run-once\`（可能持续较长时间）。
 - 外部、破坏性、生产环境、凭据相关的操作仍需单独确认。
 
 ## 定时任务
 - 定时任务每次只运行：\`${tick}\`，然后简要报告结果，不做其他事情。
-- 如果还没有定时任务，请为本工作区创建一个：${every('zh', automationHours)}运行上面这条命令。
+- 已安装但还没有定时任务时，为本工作区创建一个：每小时运行上面这条命令。
 
 ## 查看进度与人工门禁
 - 运行 \`loop-engineering dashboard-serve --root .\` 后在 http://127.0.0.1:4174/ 查看任务、检查点和待回答的问题。
@@ -184,22 +201,28 @@ description: 当用户明确要求用 Loop Engineering 处理任务（如"走 lo
 `;
   return `---
 name: ${SKILL_NAME}
-description: Use when the user explicitly asks to run a task through Loop Engineering ("use Loop Engineering", "run this through the loop"), asks about or continues a loop task, or when a scheduled task asks to run the loop scheduler. Not for ordinary chat or for tasks the loop already manages.
+description: Use when the user explicitly asks to run a task through Loop Engineering ("use Loop Engineering", "run this through the loop"), asks about or continues a loop task, asks to install Loop Engineering in this workspace, or when a scheduled task asks to run the loop scheduler. Not for ordinary chat or for tasks the loop already manages.
 ---
+${SKILL_MARKER}
 
 # Loop Engineering (WorkBuddy)
 
-This workspace is managed by Loop Engineering, queue \`${queue}\`. Tasks are executed by the standalone CodeBuddy CLI; WorkBuddy only queues requests and runs the schedule.
+Loop Engineering queues tasks in the current workspace and the standalone CodeBuddy CLI executes them; WorkBuddy only queues requests and runs the schedule. Run every command below in the workspace root.
+
+## First check that this workspace has it installed
+- If \`scripts/loops/workbuddy-loop.mjs\` exists, it is installed: go to "Routing a request".
+- Otherwise it is not. Tell the user Loop Engineering must be installed in this workspace first, and run only the install plan (it writes nothing): \`${install}\` (if the command is not found, \`${npxInstall}\`). Show the user the plan summary and rerun with \`--confirm-install\` only after they explicitly agree. Never install without that agreement.
+- After installing, create the scheduled task for this workspace as the install output describes, then route the user's original request. The install needs a logged-in CodeBuddy CLI (\`npm install -g @tencent-ai/codebuddy-code\`, then run \`codebuddy\` once in Terminal and type /login).
 
 ## Routing a request
 - Route only explicit Loop Engineering requests. Never route a task the loop already manages.
-- Run \`node scripts/loops/workbuddy-loop.mjs route --message "<full user message>"\`. The request is queued and the next scheduled run executes it (up to ${automationHours === 1 ? 'an hour' : `${automationHours} hours`} later).
+- Run \`node scripts/loops/workbuddy-loop.mjs route --message "<full user message>"\` and tell the user what its output says: a queued request runs at the next scheduled run (every hour by default); if it says the request was not queued, follow its advice.
 - When the user asks to run it now, also run \`node scripts/loops/workbuddy-loop.mjs run-once\` (it can take a long time).
 - External, destructive, production and credential actions still need separate confirmation.
 
 ## Scheduled task
 - Each scheduled run executes only: \`${tick}\`, then reports the result briefly and does nothing else.
-- If this workspace has no scheduled task yet, create one that runs that command ${every('en', automationHours)}.
+- If the workspace is installed but has no scheduled task yet, create one that runs that command every hour.
 
 ## Progress and human gates
 - Run \`loop-engineering dashboard-serve --root .\` and open http://127.0.0.1:4174/ for tasks, checkpoints and open questions.

@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installedQueue, integrationManifests, sharedQueueAdvice } from './install-shared.mjs';
-import { dispatcherSource, queueConfigSource, skillSource, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { SKILL_MARKER, dispatcherSource, queueConfigSource, skillSource, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, codebuddyBin: null, probe: false, json: false };
@@ -40,8 +40,7 @@ function generatedFileWarnings({ root, manifest, queue, installed }) {
   const expected = {
     queueConfig: queueConfigSource({ queue, language, automationHours: manifest.automationHours }),
     dispatcher: dispatcherSource({ codebuddyBin: manifest.codebuddyBin, permissionMode: manifest.permissionMode, model: manifest.model ?? null, language }),
-    wrapper: wrapperSource({ queue, loopBin, language }),
-    skill: skillSource({ queue, language, automationHours: manifest.automationHours })
+    wrapper: wrapperSource({ queue, loopBin, language })
   };
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
@@ -65,7 +64,7 @@ async function main() {
   const checks = []; const warnings = [];
   checks.push({ id: 'manifest', ok: manifest?.platform === 'workbuddy' && manifest.status === 'installed', detail: integrationManifests.workbuddy });
   const installed = {};
-  for (const kind of ['queueConfig', 'dispatcher', 'wrapper', 'skill', 'workspaceHealth']) {
+  for (const kind of ['queueConfig', 'dispatcher', 'wrapper', 'workspaceHealth']) {
     installed[kind] = await readFile(files[kind], 'utf8').catch(() => null);
     checks.push({ id: `file:${path.relative(args.root, files[kind])}`, ok: installed[kind] !== null });
   }
@@ -73,6 +72,12 @@ async function main() {
     try { const queue = JSON.parse(installed.queueConfig); checks.push({ id: 'queue_config', ok: queue.queue === args.queue && queue.dispatcher === 'node scripts/loops/workbuddy-loop-dispatch.mjs' }); }
     catch (error) { checks.push({ id: 'queue_config', ok: false, detail: error.message }); }
   }
+  // The user-level skill is what makes WorkBuddy route requests here.
+  const skillFile = userSkillFile();
+  const skillText = await readFile(skillFile, 'utf8').catch(() => null);
+  checks.push({ id: 'user_skill', ok: skillText !== null, detail: skillText !== null ? skillFile : `${skillFile} is missing; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force so WorkBuddy offers Loop Engineering.` });
+  if (skillText !== null && !skillText.includes(SKILL_MARKER)) warnings.push({ id: 'user_skill_unmanaged', detail: `${skillFile} was not written by Loop Engineering; WorkBuddy may not route requests as expected.` });
+  else if (skillText !== null && manifest && ![skillSource({ language: 'en' }), skillSource({ language: 'zh' })].includes(skillText)) warnings.push({ id: 'user_skill_outdated', detail: `${skillFile} was written by another Loop Engineering version; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force to update it.` });
   const cli = await run(codebuddyBin, ['--version'], { cwd: args.root, env: withoutCodebuddyEnv() });
   checks.push({ id: 'codebuddy_cli', ok: cli.code === 0, detail: cli.code === 0 ? `${codebuddyBin} ${(cli.stdout || cli.stderr).trim().slice(0, 100)}` : `${codebuddyBin}: ${(cli.stderr || cli.stdout).trim().slice(0, 300) || `exit ${cli.code}`}. Install it with npm install -g @tencent-ai/codebuddy-code.` });
   if (args.probe && cli.code === 0) {
