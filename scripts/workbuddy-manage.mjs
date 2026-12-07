@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { access, readFile, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { sharedQueueAdvice } from './install-shared.mjs';
-import { PLATFORMS, SKILL_MARKER, defaultSchedulerBin, scheduledJob, userSkillFile, workbuddyFiles } from './workbuddy-sources.mjs';
+import { PLATFORMS, SKILL_MARKER, decodeGeneratedFile, defaultSchedulerBin, stopQueueRunner, scheduledJob, userSkillFile, workbuddyFiles } from './workbuddy-sources.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
@@ -53,7 +53,7 @@ async function main() {
     if (!removable.has(entry.kind) || !expected[entry.kind]) throw new Error(`The install manifest lists an unknown file kind ${JSON.stringify(entry.kind)}; refusing.`);
     const file = expected[entry.kind];
     const present = await exists(file);
-    const current = present ? await readFile(file, 'utf8') : '';
+    const current = present ? decodeGeneratedFile(await readFile(file)) : '';
     files.push({ kind: entry.kind, path: file, present, clean: present && sha256(current) === entry.sha256 });
   }
   // The scheduled job's name and file are recomputed from the workspace and
@@ -82,8 +82,11 @@ async function main() {
   };
   if (args.action === 'uninstall') {
     if (!plan.ready) throw new Error(`Refusing uninstall because managed content changed: ${modified.join(', ')}${sharedQueue ? `. ${sharedQueue}` : ''}`);
-    // Unload first, so no tick starts while the files go away.
+    // Unload first, so no tick starts while the files go away, then stop a
+    // tick that is still running its worker (unloading alone does not).
+    if (job.stop) await run(job.stop[0], job.stop.slice(1));
     await run(job.unload[0], job.unload.slice(1));
+    await stopQueueRunner(args.root, queue);
     if (jobPresent) await rm(job.file, { force: true });
     for (const item of files) if (item.present && item.clean) await rm(item.path, { force: true });
     if (userSkill.remove) { await rm(skillFile, { force: true }); await rmdir(path.dirname(skillFile)).catch(() => {}); }

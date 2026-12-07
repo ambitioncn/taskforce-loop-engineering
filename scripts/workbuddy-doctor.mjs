@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installedQueue, integrationManifests, sharedQueueAdvice } from './install-shared.mjs';
 import { windowsShell } from '../lib/process-tree.mjs';
-import { PLATFORMS, SKILL_MARKER, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, codebuddyCommand, resolveExecutable, skillSource, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { PLATFORMS, SKILL_MARKER, decodeGeneratedFile, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, codebuddyCommand, resolveExecutable, skillSource, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, codebuddyBin: null, schedulerBin: null, probe: false, json: false };
@@ -82,7 +82,7 @@ async function main() {
   checks.push({ id: 'manifest', ok: manifest?.platform === 'workbuddy' && manifest.status === 'installed', detail: integrationManifests.workbuddy });
   const installed = {};
   for (const kind of ['queueConfig', 'dispatcher', 'wrapper', ...(os === 'win32' ? ['launcher'] : []), 'workspaceHealth']) {
-    installed[kind] = await readFile(files[kind], 'utf8').catch(() => null);
+    installed[kind] = await readFile(files[kind]).then(decodeGeneratedFile, () => null);
     checks.push({ id: `file:${path.relative(args.root, files[kind])}`, ok: installed[kind] !== null });
   }
   if (installed.queueConfig !== null) {

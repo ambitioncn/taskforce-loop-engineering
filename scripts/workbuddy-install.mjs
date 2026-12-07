@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { integrationQueueConflict, manageCommand } from './install-shared.mjs';
-import { PERMISSION_MODES, PLATFORMS, SKILL_MARKER, codebuddyCommand, defaultSchedulerBin, resolveExecutable, dispatcherSource, jobFileBytes, launchAgentSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, scheduledTaskSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { PERMISSION_MODES, PLATFORMS, SKILL_MARKER, codebuddyCommand, generatedFileBytes, stopQueueRunner, defaultSchedulerBin, resolveExecutable, dispatcherSource, jobFileBytes, launchAgentSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, scheduledTaskSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', codebuddyBin: 'codebuddy', schedulerBin: null, platform: null, permissionMode: 'auto', model: null, language: 'auto', json: false, confirmInstall: false, force: false };
@@ -86,6 +86,12 @@ async function main() {
   args.schedulerBin = await resolveExecutable(args.schedulerBin ?? defaultSchedulerBin(platform), 'Pass --scheduler-bin.');
   const loopBin = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
   const nodeBin = await resolveNode();
+  // The Windows launcher runs node through cmd.exe, which (like Windows Script
+  // Host) expands %NAME% even inside quotes: such a path would silently change.
+  if (platform === 'win32') {
+    const percent = [args.root, nodeBin, loopBin].find((value) => value.includes('%'));
+    if (percent) throw new Error(`The Windows scheduled task cannot run from a path containing "%": ${percent}. Move it to a folder without "%".`);
+  }
   const cbCommand = await codebuddyCommand(platform, args.codebuddyBin, nodeBin);
   const cli = await run(cbCommand[0], [...cbCommand.slice(1), '--version'], { cwd: args.root });
   if (cli.code !== 0) throw new Error(`Cannot run the CodeBuddy CLI with ${cbCommand.join(' ')}: ${(cli.stderr || cli.stdout).trim() || `exit ${cli.code}`}`);
@@ -163,15 +169,19 @@ async function main() {
     const writeManifest = async () => { await mkdir(path.dirname(files.manifest), { recursive: true }); await writeFile(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`); };
     // Record ownership first, so a failure part-way still leaves a manifest.
     await writeManifest();
-    for (const [kind, content] of Object.entries(contents)) await writeFile(files[kind], content);
+    for (const [kind, content] of Object.entries(contents)) await writeFile(files[kind], generatedFileBytes(kind, content));
     if (userSkill.action !== 'unchanged') { await mkdir(path.dirname(skillFile), { recursive: true }); await writeFile(skillFile, skillContent); }
     await mkdir(path.dirname(job.file), { recursive: true });
     await writeFile(job.file, jobBytes);
     // Reload the job only when its definition changed or it is not loaded:
-    // unloading stops a tick that is running a task. The unload fails
-    // harmlessly when the job is not loaded.
+    // reloading stops a tick that is running a task (the task is recovered by
+    // the next tick). The unload fails harmlessly when the job is not loaded.
     const running = scheduler.action === 'unchanged' && (await run(job.check[0], job.check.slice(1))).code === 0;
-    if (!running) await run(job.unload[0], job.unload.slice(1));
+    if (!running) {
+      if (job.stop) await run(job.stop[0], job.stop.slice(1));
+      await run(job.unload[0], job.unload.slice(1));
+      await stopQueueRunner(args.root, args.queue);
+    }
     let loaded = { code: 0 };
     for (const step of running ? [] : job.load) { loaded = await run(step[0], step.slice(1)); if (loaded.code !== 0) break; }
     if (loaded.code !== 0) {
