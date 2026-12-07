@@ -198,7 +198,7 @@ function processCommand(pid) {
 export async function stopQueueRunner(root, queue, { waitMs = 15000 } = {}) {
   const lock = await readFile(path.join(root, 'runtime', 'loops', queue, 'queue.lock'), 'utf8').then(JSON.parse, () => null);
   if (!lock || lock.pid === process.pid || !(Date.parse(lock.expiresAt) > Date.now()) || ownerLiveness(lock) !== 'alive') return null;
-  if (!/node/i.test(await processCommand(lock.pid) ?? '')) return null;
+  if (!/node|loop-engineering/i.test(await processCommand(lock.pid) ?? '')) return null;
   if (process.platform === 'win32') killProcessTree(lock.pid);
   else { try { process.kill(lock.pid, 'SIGTERM'); } catch { return null; } }
   for (const until = Date.now() + waitMs; Date.now() < until && ownerLiveness(lock) === 'alive'; ) await new Promise((resolve) => setTimeout(resolve, 100));

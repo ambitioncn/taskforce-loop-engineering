@@ -237,7 +237,7 @@ test('a later checkpoint recording the authorization settles the same gate on an
 });
 
 test('a checkpoint asking for a human review stops the task for review instead of finishing or continuing', async () => {
-  for (const action of ['human review', 'Awaiting human acceptance', '等待人工验收']) {
+  for (const action of ['human review', 'Awaiting human acceptance', '等待人工验收', 'Await human review of the PR', 'Human review required', 'Ready for human review: all milestones done', 'awaiting review', 'Waiting for human approval to deploy', '请人工验收登录功能', '需要人工审核后上线', '等待负责人确认部署']) {
     const box = await setup(`() => ({ risks: ['layout untested on mobile'], next_action: ${JSON.stringify(action)} })`);
     await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
     assert.equal((await box.run()).status, 'ready_for_human_review', action);
@@ -286,7 +286,7 @@ test('a stopped runner leaves the task for the next run: no failure, no retry, n
 });
 
 test('a next action that merely mentions reviews or approvals is not a review request', async () => {
-  for (const action of ['implement the user review form and star ratings', 'add the manual approval workflow for refunds', 'write tests for the owner approval API', '实现评论的人工审核功能', '请继续实现验收脚本']) {
+  for (const action of ['implement the user review form and star ratings', 'add the manual approval workflow for refunds', 'write tests for the owner approval API', '实现评论的人工审核功能', '请继续实现验收脚本', 'fix the PR awaiting review comments, then build the export page']) {
     const box = await setup(`() => ({ files_changed: ['src/a.js'], risks: ['not finished'], next_action: ${JSON.stringify(action)} })`);
     await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
     assert.equal((await box.run()).status, 'project_in_progress', action);
