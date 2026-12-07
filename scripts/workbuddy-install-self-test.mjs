@@ -4,7 +4,7 @@
 // in a result entry; exit 0 with "Authentication required" when logged out).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -110,6 +110,26 @@ test('the dispatcher runs the standalone CLI without WorkBuddy\'s CODEBUDDY_* va
   const [call] = await box.calls();
   assert.deepEqual(call.args, ['-p', '--output-format', 'json', '--permission-mode', 'acceptEdits', '--model', 'glm-5.1']);
   assert.deepEqual(call.leaked, [], 'no CODEBUDDY_* variable reaches the worker');
+});
+
+test('route reports what the router did instead of always saying queued', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  const inbox = path.join(box.root, 'runtime/loops/agent-tasks/inbox');
+  const plain = await box.wrapper(['route', '--message', 'fix the typo in README']);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.match(plain.stdout, /Not queued/);
+  assert.doesNotMatch(plain.stdout, /^Queued/m);
+  assert.deepEqual(await readdir(inbox).catch(() => []), []);
+  const explicit = await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+  assert.equal(explicit.code, 0, explicit.stderr);
+  assert.match(explicit.stdout, /^task: /m);
+  assert.match(explicit.stdout, /^Queued\./m);
+  assert.equal((await readdir(inbox)).length, 1);
+  const json = await box.wrapper(['route', '--message', 'fix the README', '--json']);
+  const parsed = JSON.parse(json.stdout);
+  assert.equal(parsed.action, 'handle_directly');
+  assert.match(parsed.message, /Not queued/);
 });
 
 test('a logged-out CLI (exit 0, no result) stops the task for a person instead of passing', async () => {
