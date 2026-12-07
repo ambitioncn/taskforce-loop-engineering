@@ -25,6 +25,13 @@ import {
   writeJson
 } from '../lib/core.mjs';
 
+assert.deepEqual(classifyLoopMessage('你用loop engineering把刚才那个前台任务跑完'), {
+  intent: 'execute', risk: 'model_assessed', enqueue: true, readOnly: false
+});
+assert.deepEqual(classifyLoopMessage('你看下loop engineering状态'), {
+  intent: 'status', risk: 'model_assessed', enqueue: false, readOnly: true
+});
+
 const root = await mkdtemp(path.join(tmpdir(), 'loop-route-notify-'));
 const queue = 'route-smoke';
 
