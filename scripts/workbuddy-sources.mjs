@@ -20,6 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import { access, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { ownerLiveness } from '../lib/lock-owner.mjs';
 import { killProcessTree } from '../lib/process-tree.mjs';
 import os from 'node:os';
@@ -182,9 +183,22 @@ export async function codebuddyCommand(platform, bin, nodeBin) {
 // leaves the worker running: it is in its own process group (POSIX), and
 // deleting a Windows task stops nothing. On POSIX the runner gets SIGTERM and
 // stops its workers' process groups; on Windows taskkill /T ends the tree.
+// The command line of a running process, or null. macOS and Windows record no
+// process start time in the lock, so the runner is also recognised by name:
+// a PID reused by another program (after a crash and reboot within the
+// lease) is never signalled.
+function processCommand(pid) {
+  return new Promise((resolve) => {
+    const [command, args] = process.platform === 'win32'
+      ? ['tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH']]
+      : ['ps', ['-o', 'command=', '-p', String(pid)]];
+    execFile(command, args, { windowsHide: true, timeout: 10000 }, (error, stdout) => resolve(error ? null : String(stdout).trim() || null));
+  });
+}
 export async function stopQueueRunner(root, queue, { waitMs = 15000 } = {}) {
   const lock = await readFile(path.join(root, 'runtime', 'loops', queue, 'queue.lock'), 'utf8').then(JSON.parse, () => null);
   if (!lock || lock.pid === process.pid || !(Date.parse(lock.expiresAt) > Date.now()) || ownerLiveness(lock) !== 'alive') return null;
+  if (!/node/i.test(await processCommand(lock.pid) ?? '')) return null;
   if (process.platform === 'win32') killProcessTree(lock.pid);
   else { try { process.kill(lock.pid, 'SIGTERM'); } catch { return null; } }
   for (const until = Date.now() + waitMs; Date.now() < until && ownerLiveness(lock) === 'alive'; ) await new Promise((resolve) => setTimeout(resolve, 100));

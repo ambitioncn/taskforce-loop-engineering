@@ -112,8 +112,15 @@ async function main() {
   const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'openclaw', queue: args.queue });
   if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
   const failed = checks.filter((check) => !check.ok);
-  const report = { version: 1, status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
-  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${sharedQueue ? `\n${sharedQueue}` : ''}`);
+  // A dispatcher written before the completion rules does not tell the
+  // worker how to finish a task (0.16.12); the installer rewrites it.
+  const warnings = [];
+  const dispatcherText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
+  if (dispatcherText !== null && !dispatcherText.includes('completion_rules')) {
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+  }
+  const report = { version: 1, status: failed.length ? 'fail' : 'ok', warnings, readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
+  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${warnings.map((warning) => `\nwarning: ${warning.detail}`).join('')}${sharedQueue ? `\n${sharedQueue}` : ''}`);
   if (failed.length) process.exitCode = 1;
 }
 

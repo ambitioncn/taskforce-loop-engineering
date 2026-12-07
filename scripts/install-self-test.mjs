@@ -206,6 +206,13 @@ test('doctors check the installed queue when --queue is omitted', async () => {
   assert.equal((await ws.hermesInstall('--queue', 'h-tasks', '--confirm-install')).code, 0);
   const openclaw = await ws.openclawDoctor();
   assert.equal(openclaw.queue, 'oc-tasks');
+  assert.deepEqual(openclaw.warnings, [], 'a fresh dispatcher is current');
+  // A dispatcher from before the completion rules is reported as outdated.
+  const dispatcher = path.join(ws.root, 'scripts/loops/openclaw-loop-dispatch.mjs');
+  const current = await readFile(dispatcher, 'utf8');
+  await writeFile(dispatcher, current.replaceAll('completion_rules', 'completion rules'));
+  assert.deepEqual((await ws.openclawDoctor()).warnings.map((warning) => warning.id), ['generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs']);
+  await writeFile(dispatcher, current);
   assert.ok(!openclaw.failed.some((id) => id.includes('scheduler') || id.includes('queues/')), JSON.stringify(openclaw.failed));
   const hermes = await ws.hermesDoctor();
   assert.equal(hermes.queue, 'h-tasks');
