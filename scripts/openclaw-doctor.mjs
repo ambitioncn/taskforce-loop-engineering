@@ -117,10 +117,16 @@ async function main() {
   // worker how to finish a task (0.16.12); the installer rewrites it.
   const warnings = [];
   const dispatcherText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
-  if (dispatcherText !== null && !dispatcherText.includes('completion_rules')) {
-    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+  if (dispatcherText !== null && (!dispatcherText.includes('completion_rules') || !dispatcherText.includes('LOOP_HUMAN_INPUT_CONTEXT_FILE'))) {
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task or where a person's answers are. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
   }
-  const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `openclaw-loop-${args.queue}-scheduler.timer` });
+  // A wrapper from before 0.16.16 starts a worker even for a status question.
+  const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);
+  if (wrapperText !== null && !wrapperText.includes('inboxTasks')) {
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: it starts a worker even when nothing was queued. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+  }
+  const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
+  const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `openclaw-loop-${args.queue}-scheduler.timer`, language: queueLanguage });
   if (timerWarning) warnings.push(timerWarning);
   const report = { version: 1, status: failed.length ? 'fail' : 'ok', warnings, readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
   console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${failed.filter((check) => check.detail).map((check) => `\n  ${check.id}: ${check.detail}`).join('')}${warnings.map((warning) => `\nwarning: ${warning.detail}`).join('')}${sharedQueue ? `\n${sharedQueue}` : ''}`);

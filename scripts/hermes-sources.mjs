@@ -57,7 +57,7 @@ async function launchWorker() {
     const child = spawn(process.execPath, [process.argv[1], 'run-background'], { cwd: process.cwd(), env: process.env, detached: true, stdio: ['ignore', fd, fd] });
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     child.unref();
-    console.log(JSON.stringify({ status: 'worker_started', pid: child.pid, log }));
+    console.log(JSON.stringify({ status: 'worker_started', pid: child.pid, log, accepted: false }));
   } finally { closeSync(fd); }
 }
 function run(args, inspectLock = false) { return new Promise((resolve) => { const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: inspectLock ? ['ignore', 'pipe', 'inherit'] : 'inherit' }); let stdout = ''; let overflow = false; if (inspectLock) child.stdout.on('data', (chunk) => { process.stdout.write(chunk); if (!overflow && stdout.length + chunk.length <= 1024 * 1024) stdout += chunk; else { stdout = ''; overflow = true; } }); child.on('error', (error) => { console.error(error.message); resolve(inspectLock ? { code: 1, locked: false } : 1); }); child.on('close', (code, signal) => { code = code ?? (signal ? 128 : 1); let result; if (inspectLock && !overflow) { try { result = JSON.parse(stdout); } catch {} } resolve(inspectLock ? { code, locked: code === 2 && result?.status === 'locked' && result?.processed === false } : code); }); }); }

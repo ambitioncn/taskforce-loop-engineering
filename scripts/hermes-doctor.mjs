@@ -81,7 +81,8 @@ async function main() {
   const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'hermes', queue: args.queue });
   if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
   const warnings = await generatedFileWarnings(args.root, args.queue, sharedQueue);
-  const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `hermes-loop-${args.queue}-scheduler.timer` });
+  const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
+  const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `hermes-loop-${args.queue}-scheduler.timer`, language: queueLanguage });
   if (timerWarning) warnings.push(timerWarning);
   const failed = checks.filter((check) => !check.ok); const report = { version: 1, platform: 'hermes', status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, checks, failed: failed.map((check) => check.id), warnings };
   console.log(args.json ? JSON.stringify(report, null, 2) : [`Hermes Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...failed.filter((check) => check.detail).map((check) => `  ${check.id}: ${check.detail}`), ...(sharedQueue ? [sharedQueue] : []), ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n')); if (failed.length) process.exitCode = 1;

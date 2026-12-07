@@ -2121,7 +2121,7 @@ async function routeMessageCommand(args) {
       gate_not_found: zh ? '没有等待这个回答的问题。' : 'No such question is waiting.',
       gate_reply_refused: zh ? '这个问题是在另一个会话里提出的，请在那里回答。' : 'This question was asked in another conversation; answer it there.'
     };
-    const note = result.action ? notes[result.action] : (result.enqueue ? null : notes.handle_directly);
+    const note = result.action ? notes[result.action] : null;
     if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
   }
   return 0;
@@ -2173,7 +2173,7 @@ async function runQueueDrainCommand(args) {
 async function queueStatusCommand(args) {
   const config = await loadQueueConfig(args.root, args.config);
   const options = mergeQueueOptions(config, args);
-  const result = await queueStatus(args.root, options.queue);
+  const result = await queueStatus(args.root, options.queue, { details: true });
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {

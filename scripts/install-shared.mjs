@@ -451,7 +451,7 @@ export async function sharedQueueAdvice({ root, platform, queue }) {
 // Whether the scheduler timer runs. A warning, not a failure: without a user
 // systemd session (CI, a container, an SSH login without lingering) the state
 // cannot be read, and then nothing is reported.
-export async function schedulerTimerWarning({ systemctlBin = 'systemctl', timer }) {
+export async function schedulerTimerWarning({ systemctlBin = 'systemctl', timer, language = 'en' }) {
   const { spawn } = await import('node:child_process');
   const result = await new Promise((resolve) => {
     let out = '';
@@ -461,5 +461,7 @@ export async function schedulerTimerWarning({ systemctlBin = 'systemctl', timer 
     child.on('close', (code) => resolve({ code, out: out.trim() }));
   });
   if (!result || result.code === 0 || /failed to connect|no medium|not been booted|bus/i.test(result.out)) return null;
-  return { id: 'scheduler_timer_inactive', detail: `${timer} is ${result.out || 'not active'}: queued tasks will not run on their own. Start it with systemctl --user enable --now ${timer}.` };
+  return { id: 'scheduler_timer_inactive', detail: language === 'zh'
+    ? `${timer} 当前状态为 ${result.out || '未运行'}：排队的任务不会自动运行。用 systemctl --user enable --now ${timer} 启动它。`
+    : `${timer} is ${result.out || 'not active'}: queued tasks will not run on their own. Start it with systemctl --user enable --now ${timer}.` };
 }

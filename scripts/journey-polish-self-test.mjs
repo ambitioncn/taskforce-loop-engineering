@@ -68,7 +68,7 @@ test('the dashboard counts done, review, waiting and canceled tasks and shows th
   assert.match(queue.tasks.find((task) => task.id === 'w').next_action, /Which database/);
 });
 
-test('a checkpoint written after an amendment must record that it applied it', async () => {
+test('a checkpoint that does not confirm an amendment stops for a review instead of finishing or looping', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-'));
   const worker = path.join(root, 'w.mjs');
   await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
@@ -82,7 +82,9 @@ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.
   await writeFile(path.join(amendments, '0001.json'), JSON.stringify({ sequence: 1, instruction: 'Also cover Windows.', requestedAt: new Date(Date.now() - 60000).toISOString() }));
   const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
   const ignored = await runQueueOnce(root, options);
-  assert.equal(ignored.status, 'needs_revision', 'ignoring the amendment is not accepted');
+  assert.equal(ignored.status, 'ready_for_human_review', 'an unconfirmed amendment is checked by a person, not looped on');
+  const judgement = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/tasks', task.id, 'final_judgement.json'), 'utf8'));
+  assert.match(judgement.reasons.join(' '), /does not confirm amendment 1/);
   const { queueRequeue } = await import('../lib/core.mjs');
   await queueRequeue(root, 'q', task.id);
   process.env.APPLY = '1';
@@ -145,4 +147,51 @@ test('a revision of a routed task keeps its risk assessment', async () => {
   const next = await queueRevisionNext(root, 'q', task.id, {});
   const child = JSON.parse(await readFile(path.join(root, next.file ?? next.taskFile ?? next.enqueued?.file), 'utf8'));
   assert.equal(child.riskAssessment, 'model_assessed');
+});
+
+test('an amendment made while a task runs updates the checkpoint template the worker copies', async () => {
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-template-'));
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await enqueueTask(root, { queue: 'q', title: 'readme', task: 'Inspect a local file, then verify.', ...source });
+  const worker = path.join(root, 'w.mjs');
+  const started = path.join(root, 'started');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+await writeFile(${JSON.stringify(started)}, '1');
+for (let i = 0; i < 100; i += 1) { const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); if (plan.amendment_version) break; await new Promise((r) => setTimeout(r, 50)); }
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ ...s, sequence: 1, created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'done', files_changed: [], verification: ['checked'], blockers: [], risks: [], next_action: 'complete' }));`);
+  const running = runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  for (let i = 0; i < 100 && !(await readFile(started, 'utf8').catch(() => '')); i += 1) await new Promise((r) => setTimeout(r, 50));
+  await routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：也检查 docs', ...source });
+  const result = await running;
+  assert.equal(result.status, 'completed', 'the copied template confirms the amendment');
+});
+
+test('a dispatcher path built by the shell is not checked; a CLI amendment only reaches CLI tasks', async () => {
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-dispatch-var-'));
+  await mkdir(path.join(root, 'w'), { recursive: true });
+  await writeFile(path.join(root, 'w/x.mjs'), 'process.exit(0)');
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  const result = await runQueueOnce(root, { queue: 'q', dispatcher: 'node "$PWD/w/x.mjs"', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(result.processed, true, 'the dispatcher ran');
+  // A chat task is not amended from the CLI (no source).
+  await enqueueTask(root, { queue: 'q', title: 'chat', task: 'Inspect a local file.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: 'continue the current loop: also x' }), /No running or queued loop task/);
+});
+
+test('a revision carries the amendments of the round it revises', async () => {
+  const { queueRevisionNext } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-rev-amend-'));
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(1)');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  const amendments = path.join(root, 'runtime/loops/q/tasks', task.id, 'amendments');
+  await mkdir(amendments, { recursive: true });
+  await writeFile(path.join(amendments, '0001.json'), JSON.stringify({ sequence: 1, instruction: 'Also add a header.', requestedAt: new Date().toISOString() }));
+  await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0, retry: { maxAttempts: 1 } });
+  const next = await queueRevisionNext(root, 'q', task.id, {});
+  const child = JSON.parse(await readFile(path.join(root, next.file ?? next.taskFile ?? next.enqueued?.file), 'utf8'));
+  assert.match(child.body, /Amendments to the original task[\s\S]*Also add a header\./);
 });
