@@ -41,6 +41,7 @@ await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
 const checkpoint = path.join(e.LOOP_CHECKPOINTS_DIR, e.LOOP_RUN_ID + '.json');
 if (scenario.startsWith('project-') || scenario === 'terminal') {
   const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
+  await mkdir('notes', { recursive: true }); await writeFile('notes/inspection.md', 'inspected ' + e.LOOP_RUN_ID);
   for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: ['notes/inspection.md'], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue local inspection', ...(scenario === 'terminal' ? {} : { project_completion: { status: 'in_progress' } }) }));
   if (scenario !== 'project-no-usage') await writeFile(e.LOOP_CONTEXT_USAGE_FILE, JSON.stringify({ version: 1, taskId: e.LOOP_TASK_ID, runId: e.LOOP_RUN_ID, generation: Number(e.LOOP_SESSION_GENERATION), attempt: Number(e.LOOP_ATTEMPT), usage: { usedTokens: scenario === 'project-soft' ? 60 : 80, windowTokens: 100 } }));
   process.exit(0);
