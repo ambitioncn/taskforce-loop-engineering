@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.15 - 2026-12-07
 
 Fixes from two reviews of 0.16.14 (its changes, and the real user journeys for OpenClaw, Hermes, WorkBuddy and the plain CLI):
 
