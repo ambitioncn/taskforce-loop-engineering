@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Finishing tasks: a task with nothing left to do no longer re-runs its tests forever.
+  - Workers were never told how to end a project: the final judge settles a project only on `project_completion: accepted`, which no prompt or plan mentioned, so each continuation ran the tests again, wrote another accepted checkpoint (a new milestone, so it counted as progress) and continued, with no limit. The development plan now carries `completion_rules` (how to mark a task or project complete, and not to re-run verification already accepted), and the OpenClaw, Hermes and WorkBuddy dispatcher prompts point the worker at them.
+  - A continuation whose checkpoints change no files counts as idle; after `retry.maxIdleContinuations` idle continuations in a row (default 3; 0 turns it off) the task stops as `ready_for_human_review` with the reason in its final judgement, instead of continuing. A project that keeps changing files continues without limit; the optional `retry.maxProjectContinuations` (off by default) caps the continuations between reviews.
+  - A project could never finish once it had continued: every continuation is a new milestone, each keeping an effective review, and an older milestone's `in_progress` status contested a newer `project_completion: accepted` claim forever. Likewise a task whose checkpoint once named a continuation action kept being reopened by that checkpoint after a later one said `complete`. Whether a task goes on is now decided by the newest checkpoint: an in-progress status or continuation action that a later checkpoint (of any milestone) followed no longer counts. A newer in-progress status still contests an older claim, and clocks that disagree still never settle a project.
+  - Free-text terminal next actions (`None`, `no further action`, `done`, `无`, `已完成`, ...) next to a residual risk no longer reopen a finished task as a continuation.
+  - WorkBuddy: tasks that wait for a person could not be closed from WorkBuddy, and a project waiting on an authorization could loop. WorkBuddy tasks now carry a full source (`--source-account workbuddy`), and every scheduler tick turns a question or authorization a task waits on into a gate. The wrapper gains `pending` (questions, work waiting for review, stopped tasks), `approve`, `request-changes`, `answer` and `revise`, and the skill tells WorkBuddy to use them, never on the user's behalf.
+  - Dispatchers installed by earlier versions keep the old prompt (the Hermes and WorkBuddy doctors report them as outdated); rerun the OpenClaw, Hermes or WorkBuddy installer with `--confirm-install --force` to pick up the new one. The runner-side changes apply without reinstalling.
+- Windows: commands no longer fall back to `cmd.exe` when Git for Windows' `sh.exe` is missing. cmd reads POSIX-quoted text (a gate message's `<your input>`, a worker's blocker text) as redirections and command separators; without a POSIX shell a command now fails with advice to install Git for Windows or set `LOOP_ENGINEERING_SH`, and the WorkBuddy doctor checks for it on Windows.
+
 ## 0.16.11 - 2026-12-07
 
 - WorkBuddy integration (macOS; Windows experimental):
