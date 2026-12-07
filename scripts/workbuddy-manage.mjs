@@ -59,7 +59,7 @@ async function main() {
   // The scheduled job's name and file are recomputed from the workspace and
   // queue; only the recorded hash comes from the manifest. The scheduler tool
   // is never taken from the manifest.
-  const job = scheduledJob({ platform: os, root: args.root, queue, schedulerBin: args.schedulerBin ?? manifest?.schedulerBin ?? defaultSchedulerBin(os) });
+  const job = scheduledJob({ platform: os, root: args.root, queue, schedulerBin: args.schedulerBin ?? defaultSchedulerBin(os) });
   const jobPresent = await exists(job.file);
   const jobClean = jobPresent && sha256(await readFile(job.file)) === manifest.scheduler?.sha256;
   const scheduler = { kind: job.kind, id: job.id, path: job.file, present: jobPresent, clean: jobClean };

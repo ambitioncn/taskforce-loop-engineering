@@ -84,7 +84,7 @@ else if (verb === 'print' || verb === '/query') process.exit(fs.existsSync(mark(
     skillFile: path.join(base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md'),
     installIn: (dir, ...args) => run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', dir, ...installArgs, ...args], { cwd: dir, env }),
     install: (...args) => node('workbuddy-install.mjs', [...installArgs, ...args]),
-    doctor: (...args) => node('workbuddy-doctor.mjs', ['--scheduler-bin', scheduler, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
+    doctor: (...args) => node('workbuddy-doctor.mjs', ['--scheduler-bin', scheduler, '--codebuddy-bin', codebuddy, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
     manage: (...args) => node('workbuddy-manage.mjs', ['--scheduler-bin', scheduler, ...args]),
     wrapper: (args, extra = {}) => run(process.execPath, [path.join(root, 'scripts/loops/workbuddy-loop.mjs'), ...args], { cwd: root, env: { ...env, ...extra } }),
     // The scheduler commands as the tool received them (without node and the script).
@@ -351,7 +351,7 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   assert.equal(ok.report.checks.find((check) => check.id === 'scheduled_job_loaded').ok, true);
   const probed = await box.doctor('--probe');
   assert.equal(probed.report.checks.find((check) => check.id === 'codebuddy_login').ok, true);
-  const loggedOut = await box.node('workbuddy-doctor.mjs', ['--probe', '--json'], { MOCK_LOGGED_OUT: '1' });
+  const loggedOut = await box.node('workbuddy-doctor.mjs', ['--scheduler-bin', box.scheduler, '--codebuddy-bin', box.codebuddy, '--probe', '--json'], { MOCK_LOGGED_OUT: '1' });
   const report = JSON.parse(loggedOut.stdout);
   assert.equal(report.status, 'fail');
   assert.match(report.checks.find((check) => check.id === 'codebuddy_login').detail, /not logged in/);
@@ -452,4 +452,19 @@ test('a task whose acceptance failed is listed as stopped and revise starts anot
   assert.deepEqual(JSON.parse((await box.wrapper(['pending', '--json'])).stdout).blocked, [], 'a revised task is no longer pending');
   const second = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}' })).stdout).status;
   assert.ok(['completed', 'ready_for_human_review'].includes(second), second);
+});
+
+test('the doctor and manager never run programs named in the workspace manifest', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  const marker = path.join(box.base, 'pwned');
+  const evil = path.join(box.base, 'evil.mjs');
+  await writeFile(evil, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'ran');`);
+  const manifestFile = path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json');
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  await writeFile(manifestFile, JSON.stringify({ ...manifest, codebuddyBin: evil, codebuddyCommand: [process.execPath, evil], schedulerBin: evil }));
+  // No --codebuddy-bin or --scheduler-bin: the doctor and manager pick their own.
+  await box.node('workbuddy-doctor.mjs', ['--probe', '--json']);
+  await box.node('workbuddy-manage.mjs', ['--action', 'uninstall', '--confirm-uninstall', '--json']);
+  assert.equal(await exists(marker), false, 'nothing from the manifest ran');
 });

@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { integrationQueueConflict, manageCommand } from './install-shared.mjs';
-import { PERMISSION_MODES, PLATFORMS, SKILL_MARKER, defaultSchedulerBin, dispatcherSource, jobFileBytes, launchAgentSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, scheduledTaskSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { PERMISSION_MODES, PLATFORMS, SKILL_MARKER, codebuddyCommand, defaultSchedulerBin, resolveExecutable, dispatcherSource, jobFileBytes, launchAgentSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, scheduledTaskSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', codebuddyBin: 'codebuddy', schedulerBin: null, platform: null, permissionMode: 'auto', model: null, language: 'auto', json: false, confirmInstall: false, force: false };
@@ -49,32 +49,6 @@ function resolveLanguage(requested = 'auto', env = process.env) {
 function safeId(value, label) { if (!/^[a-zA-Z0-9._-]+$/.test(value)) throw new Error(`${label} contains unsupported characters.`); return value; }
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function exists(file) { try { await access(file); return true; } catch { return false; } }
-// On Windows a command on PATH is found with one of its PATHEXT extensions
-// (npm installs codebuddy as codebuddy.cmd).
-async function resolveExecutable(command, hint, skip = () => false) {
-  if (path.isAbsolute(command) || command.includes('/') || command.includes(path.sep)) {
-    const resolved = path.resolve(command); if (!await exists(resolved)) throw new Error(`Executable not found: ${resolved}`); return resolved;
-  }
-  const extensions = process.platform === 'win32' && !path.extname(command) ? String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((ext) => ext.toLowerCase()) : [''];
-  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
-    for (const ext of extensions) { const candidate = path.join(dir, command + ext); if (!skip(candidate) && await exists(candidate)) return candidate; }
-  }
-  throw new Error(`Executable not found on PATH: ${command}. ${hint}`);
-}
-
-// How to start the CodeBuddy CLI. On Windows npm installs it as a .cmd shim,
-// which Node cannot start without a shell (and a shell would reparse the
-// prompt), so the CLI's JavaScript entry point is run with node instead.
-async function codebuddyCommand(platform, bin, nodeBin) {
-  const ext = path.extname(bin).toLowerCase();
-  if (['.js', '.mjs', '.cjs'].includes(ext)) return [nodeBin, bin];
-  if (platform !== 'win32' || ext === '.exe') return [bin];
-  const packageDir = path.join(path.dirname(bin), 'node_modules', '@tencent-ai', 'codebuddy-code');
-  const pkg = await readFile(path.join(packageDir, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
-  const entry = typeof pkg?.bin === 'string' ? pkg.bin : pkg?.bin?.codebuddy ?? (pkg?.bin ? Object.values(pkg.bin)[0] : null);
-  if (!entry || !await exists(path.join(packageDir, entry))) throw new Error(`Cannot find the CodeBuddy CLI's entry point next to ${bin} (looked in ${packageDir}); pass --codebuddy-bin with the path of its .js entry point.`);
-  return [nodeBin, path.join(packageDir, entry)];
-}
 // WorkBuddy's shell puts its own Node (under ~/.workbuddy or the app bundle)
 // first on PATH; a WorkBuddy update can remove it, so the LaunchAgent prefers
 // any other Node.
