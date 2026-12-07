@@ -10,6 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installedQueue, integrationManifests, sharedQueueAdvice } from './install-shared.mjs';
+import { windowsShell } from '../lib/process-tree.mjs';
 import { PLATFORMS, SKILL_MARKER, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, skillSource, toolCommand, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
@@ -86,6 +87,11 @@ async function main() {
   if (skillText !== null && !skillText.includes(SKILL_MARKER)) warnings.push({ id: 'user_skill_unmanaged', detail: `${skillFile} was not written by Loop Engineering; WorkBuddy may not route requests as expected.` });
   else if (skillText !== null && manifest && ![skillSource({ language: 'en' }), skillSource({ language: 'zh' })].includes(skillText)) warnings.push({ id: 'user_skill_outdated', detail: `${skillFile} was written by another Loop Engineering version; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force to update it.` });
   const cli = await cb(['--version'], { cwd: args.root, env: withoutCodebuddyEnv() });
+  // On Windows every queue command runs through Git for Windows' sh.exe.
+  if (process.platform === 'win32' && os === 'win32') {
+    const sh = windowsShell();
+    checks.push({ id: 'posix_shell', ok: Boolean(sh), detail: sh ?? 'No sh.exe found: install Git for Windows, or set LOOP_ENGINEERING_SH to a sh.exe.' });
+  }
   checks.push({ id: 'codebuddy_cli', ok: cli.code === 0, detail: cli.code === 0 ? `${codebuddyBin} ${(cli.stdout || cli.stderr).trim().slice(0, 100)}` : `${codebuddyBin}: ${(cli.stderr || cli.stdout).trim().slice(0, 300) || `exit ${cli.code}`}. Install it with npm install -g @tencent-ai/codebuddy-code.` });
   if (args.probe && cli.code === 0) {
     // One tiny real call in an empty folder: the CLI exits 0 even when it is

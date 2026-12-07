@@ -342,7 +342,13 @@ if (command === 'route') {
   // What waits for the person: open questions, finished work to accept, and
   // tasks that stopped for a reason only a person can resolve.
   const gates = (await readJsonFiles(queueDir + '/human-input/gates')).filter((gate) => gate.status === 'waiting_for_human');
-  const stopped = await readJsonFiles(queueDir + '/failed');
+  // A stopped task that already has a revision queued, or a review decision,
+  // was handled: list only what still waits for the person.
+  const revised = new Set();
+  for (const dir of ['inbox', 'active', 'waiting', 'done', 'failed', 'canceled']) for (const task of await readJsonFiles(queueDir + '/' + dir)) if (task.revisionOf) revised.add(task.revisionOf);
+  const decided = async (task) => readFile(queueDir + '/tasks/' + task.id + '/human_review_decision.json').then(() => true, () => false);
+  const stopped = [];
+  for (const task of await readJsonFiles(queueDir + '/failed')) if (!revised.has(task.id) && !await decided(task)) stopped.push(task);
   const review = stopped.filter((task) => task.status === 'ready_for_human_review');
   const blocked = stopped.filter((task) => task.status !== 'ready_for_human_review');
   const judgement = async (task) => { try { return JSON.parse(await readFile(queueDir + '/tasks/' + task.id + '/final_judgement.json', 'utf8')); } catch { return null; } };

@@ -449,6 +449,7 @@ test('a task whose acceptance failed is listed as stopped and revise starts anot
   const revised = await box.wrapper(['revise', '--task-id', pending.blocked[0].task_id]);
   assert.equal(revised.code, 0, revised.stderr);
   assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the revision is queued');
+  assert.deepEqual(JSON.parse((await box.wrapper(['pending', '--json'])).stdout).blocked, [], 'a revised task is no longer pending');
   const second = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}' })).stdout).status;
   assert.ok(['completed', 'ready_for_human_review'].includes(second), second);
 });

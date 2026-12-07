@@ -140,3 +140,45 @@ test('the newest checkpoint decides: a newer in-progress status still contests a
   // Clocks that disagree keep both current, so they never settle the project.
   assert.equal(judge([{ ...older, sequence: 3 }, newer]).outcome, 'project_in_progress');
 });
+
+test('a newer checkpoint naming unfinished work contests an older completion claim', () => {
+  const plan = { rubric: [], automation: [] };
+  const review = (o) => ({ status: 'accepted', taskId: 't1', checkpointRisks: [], deferredGates: [], verification: ['npm test'], ...o });
+  const at = (n) => ({ checkpointId: 'cp' + n, milestoneId: 'cp' + n, sequence: n, checkpointCreatedAt: `2026-01-0${n}T00:00:00Z` });
+  const judge = (reviews) => buildFinalJudgement({ task_id: 't1', task_scope: 'project', requires_human_gate: false }, plan,
+    { checkpoints: reviews.map((r) => ({ id: r.checkpointId })) }, { count: reviews.length }, { reviews }, { dispatchStatus: 'completed' });
+  const claim = review({ ...at(2), projectCompletion: { status: 'accepted' } });
+  const followUp = review({ ...at(3), checkpointRisks: ['payment page broken'], checkpointNextAction: 'fix the payment page' });
+  assert.equal(judge([review({ ...at(1), projectCompletion: { status: 'in_progress' } }), claim, followUp]).outcome, 'project_in_progress');
+  // A later checkpoint that leaves nothing open does not undo the claim.
+  assert.equal(judge([claim, review({ ...at(3), checkpointNextAction: 'complete' })]).outcome, 'ready_to_apply');
+});
+
+test('an idle project waiting on an authorization needed now stops as blocked, not as an approvable review', async () => {
+  const gate = { action: 'deploy to production', required_authority: 'owner approval', authorization_state: 'missing', needed_when: 'now' };
+  const box = await setup(`() => ({ deferred_gates: [${JSON.stringify(gate)}], project_completion: { status: 'accepted', summary: 'done' }, next_action: 'complete' })`);
+  const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'project', task: '整体项目：做一个小工具' });
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'needs_human_input']);
+  const judgement = JSON.parse(await readFile(path.join(box.root, 'runtime/loops/cq/tasks', task.id, 'final_judgement.json'), 'utf8'));
+  assert.equal(judgement.outcome, 'blocked');
+  assert.match(judgement.next_actions[0], /authorization/);
+  const { queueHumanDecision } = await import('../lib/core.mjs');
+  await assert.rejects(queueHumanDecision(box.root, 'cq', task.id, { decision: 'approve' }), /Cannot approve/);
+});
+
+test('idle counts restart after any outcome that is not a continuation, and bad limits fall back to defaults', async () => {
+  const box = await setup(`(t) => t === 2 ? ({ status: 'needs_human_input', blockers: ['Which database?'], project_completion: { status: 'in_progress' } }) : ({ project_completion: { status: 'in_progress' } })`, { maxIdleContinuations: 'off', maxProjectContinuations: true });
+  const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'blocked']);
+  const [file] = (await readdir(path.join(box.root, 'runtime/loops/cq/failed'))).filter((name) => name.includes(task.id));
+  const stored = JSON.parse(await readFile(path.join(box.root, 'runtime/loops/cq/failed', file), 'utf8'));
+  assert.equal(stored.idleContinuationCount, 0);
+  assert.equal(stored.continuationsSinceReview, 0);
+  const { queueRequeue } = await import('../lib/core.mjs');
+  await queueRequeue(box.root, 'cq', task.id, { reason: 'answered' });
+  assert.equal((await box.run()).status, 'project_in_progress', 'the first run after the answer is not a false idle stop');
+});
