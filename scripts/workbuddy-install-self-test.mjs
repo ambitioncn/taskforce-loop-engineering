@@ -2,10 +2,10 @@
 // WorkBuddy integration: installer, dispatcher, doctor and manager against a
 // mock CodeBuddy CLI that behaves like the real one (a JSON transcript ending
 // in a result entry; exit 0 with "Authentication required" when logged out)
-// and a mock launchctl that records calls and which agents are loaded.
+// and a mock scheduler (launchctl or schtasks) that records calls and loaded jobs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,42 +23,68 @@ function run(command, args, { cwd, env = {} } = {}) {
   });
 }
 
-async function sandbox() {
-  const base = await mkdtemp(path.join(tmpdir(), 'workbuddy-install-'));
-  const bin = path.join(base, 'bin'); const root = path.join(base, 'ws'); const log = path.join(base, 'calls.log');
-  await mkdir(bin, { recursive: true }); await mkdir(root, { recursive: true });
-  await writeFile(path.join(bin, 'codebuddy'), `#!/usr/bin/env node
-const args = process.argv.slice(2);
+const uid = process.getuid?.() ?? 0;
+const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const CLI = (log) => `const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.189.0'); process.exit(0); }
 if (process.env.MOCK_LOGGED_OUT === '1') { console.error('Authentication required. Please use /login command to sign in to your account'); process.exit(0); }
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: args.slice(0, -1), leaked: Object.keys(process.env).filter((k) => k.startsWith('CODEBUDDY_')) }) + '\\n');
 if (process.env.MOCK_NO_OUTPUT === '1') process.exit(0);
 const error = process.env.MOCK_ERROR === '1';
 console.log(JSON.stringify([{ type: 'message', role: 'user' }, { type: 'result', subtype: error ? 'error_max_turns' : 'success', is_error: error, result: 'did the work' }]));
-`);
-  await chmod(path.join(bin, 'codebuddy'), 0o755);
-  // launchctl: bootstrap marks an agent loaded, bootout unloads it, print
-  // succeeds only while loaded; every call is logged.
-  const launchctl = path.join(bin, 'launchctl'); const launchLog = path.join(base, 'launchctl.log'); const loadedDir = path.join(base, 'loaded');
-  await writeFile(launchctl, `#!/usr/bin/env node
-const fs = require('fs'); const path = require('path');
+`;
+
+// A sandboxed HOME and workspace for one platform's integration ('darwin':
+// a LaunchAgent; 'win32': a Task Scheduler task), with JavaScript doubles
+// that run on any OS: the CodeBuddy CLI (on win32 laid out as npm installs it,
+// a codebuddy.cmd shim next to node_modules/@tencent-ai/codebuddy-code) and a
+// scheduler tool that understands launchctl's and schtasks's verbs, logs every
+// call and records which jobs are loaded.
+async function sandbox(os = 'darwin') {
+  const base = await mkdtemp(path.join(tmpdir(), 'workbuddy-install-'));
+  const bin = path.join(base, 'bin'); const root = path.join(base, 'ws'); const log = path.join(base, 'calls.log');
+  await mkdir(bin, { recursive: true }); await mkdir(root, { recursive: true });
+  let codebuddy;
+  if (os === 'win32') {
+    const pkg = path.join(bin, 'node_modules/@tencent-ai/codebuddy-code');
+    await mkdir(path.join(pkg, 'dist'), { recursive: true });
+    await writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: '@tencent-ai/codebuddy-code', bin: { codebuddy: 'dist/codebuddy.cjs' } }));
+    await writeFile(path.join(pkg, 'dist/codebuddy.cjs'), CLI(log));
+    codebuddy = path.join(bin, 'codebuddy.cmd');
+    await writeFile(codebuddy, '@echo off\r\nnode "%~dp0node_modules\\@tencent-ai\\codebuddy-code\\dist\\codebuddy.cjs" %*\r\n');
+  } else {
+    codebuddy = path.join(bin, 'codebuddy.cjs');
+    await writeFile(codebuddy, CLI(log));
+  }
+  const scheduler = path.join(bin, os === 'win32' ? 'schtasks.cjs' : 'launchctl.cjs');
+  const schedulerLog = path.join(base, 'scheduler-calls.log'); const loadedDir = path.join(base, 'loaded');
+  await writeFile(scheduler, `const fs = require('fs'); const path = require('path');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(launchLog)}, JSON.stringify(args) + '\\n');
+fs.appendFileSync(${JSON.stringify(schedulerLog)}, JSON.stringify(args) + '\\n');
 fs.mkdirSync(${JSON.stringify(loadedDir)}, { recursive: true });
-const mark = (target) => path.join(${JSON.stringify(loadedDir)}, target.split('/').pop());
-if (args[0] === 'bootstrap') { if (process.env.MOCK_LAUNCHD_REFUSES === '1') { console.error('Bootstrap failed: 5: Input/output error'); process.exit(5); } fs.writeFileSync(mark(path.basename(args[2], '.plist')), ''); }
-else if (args[0] === 'bootout') { try { fs.rmSync(mark(args[1])); } catch { process.exit(3); } }
-else if (args[0] === 'print') process.exit(fs.existsSync(mark(args[1])) ? 0 : 113);
+const mark = (id) => path.join(${JSON.stringify(loadedDir)}, id.split(/[\\\\/]/).pop().replace(/\\.plist$/, ''));
+const refuse = () => { console.error('ERROR: refused by the mock'); process.exit(5); };
+const verb = args[0].toLowerCase();
+if (verb === 'bootstrap') { if (process.env.MOCK_SCHEDULER_REFUSES === '1') refuse(); fs.writeFileSync(mark(args[2]), ''); }
+else if (verb === '/create') { if (process.env.MOCK_SCHEDULER_REFUSES === '1') refuse(); fs.readFileSync(args[args.indexOf('/XML') + 1]); fs.writeFileSync(mark(args[2]), ''); }
+else if (verb === 'bootout' || verb === '/delete') { try { fs.rmSync(mark(verb === 'bootout' ? args[1] : args[2])); } catch { process.exit(3); } }
+else if (verb === 'print' || verb === '/query') process.exit(fs.existsSync(mark(verb === 'print' ? args[1] : args[2])) ? 0 : 113);
 `);
-  await chmod(launchctl, 0o755);
-  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base };
+  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base, USERPROFILE: base };
   const node = (file, args, extra = {}) => run(process.execPath, [path.join(scripts, file), '--root', root, ...args], { cwd: root, env: { ...env, ...extra } });
-  return { base, root, log, env, node, launchctl,
-    install: (...args) => node('workbuddy-install.mjs', ['--language', 'en', '--launchctl-bin', launchctl, ...args]),
-    doctor: (...args) => node('workbuddy-doctor.mjs', ['--launchctl-bin', launchctl, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
-    manage: (...args) => node('workbuddy-manage.mjs', ['--launchctl-bin', launchctl, ...args]),
+  const installArgs = ['--language', 'en', '--platform', os, '--scheduler-bin', scheduler, '--codebuddy-bin', codebuddy];
+  return { base, root, log, env, node, scheduler, codebuddy, installArgs, os,
+    skillFile: path.join(base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md'),
+    installIn: (dir, ...args) => run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', dir, ...installArgs, ...args], { cwd: dir, env }),
+    install: (...args) => node('workbuddy-install.mjs', [...installArgs, ...args]),
+    doctor: (...args) => node('workbuddy-doctor.mjs', ['--scheduler-bin', scheduler, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
+    manage: (...args) => node('workbuddy-manage.mjs', ['--scheduler-bin', scheduler, ...args]),
     wrapper: (args, extra = {}) => run(process.execPath, [path.join(root, 'scripts/loops/workbuddy-loop.mjs'), ...args], { cwd: root, env: { ...env, ...extra } }),
-    launchCalls: async () => (await readFile(launchLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    // The scheduler commands as the tool received them (without node and the script).
+    unloadJob: (id) => run(process.execPath, os === 'win32' ? [scheduler, '/Delete', '/TN', id, '/F'] : [scheduler, 'bootout', `gui/${uid}/${id}`]),
+    kickCall: (id) => os === 'win32' ? ['/Run', '/TN', id] : ['kickstart', `gui/${uid}/${id}`],
+    unloadCall: (id) => os === 'win32' ? ['/Delete', '/TN', id, '/F'] : ['bootout', `gui/${uid}/${id}`],
+    schedulerCalls: async () => (await readFile(schedulerLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line)),
     calls: async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 
@@ -72,20 +98,23 @@ test('the installer only plans without --confirm-install and writes the integrat
   assert.equal(installed.code, 0, installed.stderr);
   const report = JSON.parse(installed.stdout);
   // A LaunchAgent runs the scheduler every minute outside WorkBuddy.
-  const agent = report.launchAgent;
-  assert.match(agent.label, /^com\.taskforce-loop-engineering\.workbuddy\.[0-9a-f]{16}$/);
-  assert.equal(agent.path, path.join(box.base, 'Library/LaunchAgents', `${agent.label}.plist`));
+  const agent = report.scheduler;
+  assert.equal(report.os, 'darwin');
+  assert.equal(agent.kind, 'launchd');
+  assert.match(agent.id, /^com\.taskforce-loop-engineering\.workbuddy\.[0-9a-f]{16}$/);
+  assert.equal(agent.path, path.join(box.base, 'Library/LaunchAgents', `${agent.id}.plist`));
   const plist = await readFile(agent.path, 'utf8');
-  assert.match(plist, new RegExp(`<string>${path.join(box.root, 'scripts/loops/workbuddy-loop.mjs')}</string>\\s*<string>scheduler-tick</string>`));
+  assert.match(plist, new RegExp(`<string>${escape(path.join(box.root, 'scripts/loops/workbuddy-loop.mjs'))}</string>\\s*<string>scheduler-tick</string>`));
   assert.match(plist, /<key>StartInterval<\/key><integer>60<\/integer>/);
-  assert.match(plist, new RegExp(`<key>WorkingDirectory</key><string>${box.root}</string>`));
-  assert.deepEqual((await box.launchCalls()).map((call) => call[0]), ['bootout', 'bootstrap']);
+  assert.match(plist, new RegExp(`<key>WorkingDirectory</key><string>${escape(box.root)}</string>`));
+  assert.match(plist, /scheduler\.log/);
+  assert.deepEqual((await box.schedulerCalls()).map((call) => call[0]), ['bootout', 'bootstrap']);
   for (const file of ['configs/loops/queues/agent-tasks.json', 'scripts/loops/workbuddy-loop-dispatch.mjs', 'scripts/loops/workbuddy-loop.mjs', 'runtime/loop-engineering-workbuddy-install.json']) {
     assert.ok(await exists(path.join(box.root, file)), file);
   }
   // The skill is user-level, so WorkBuddy offers it in every workspace.
   assert.equal(await exists(path.join(box.root, '.workbuddy')), false, 'no workspace-level skill');
-  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  const skillFile = box.skillFile;
   const skill = await readFile(skillFile, 'utf8');
   assert.match(skill, /^---\nname: taskforce-loop-workbuddy\ndescription: /, 'WorkBuddy needs the folder name in the frontmatter');
   assert.match(skill, /scripts\/loops\/workbuddy-loop\.mjs` exists/, 'the skill checks whether the workspace is installed');
@@ -99,15 +128,15 @@ test('the installer only plans without --confirm-install and writes the integrat
   // A rerun without --force refuses to overwrite; with --force it upgrades,
   // leaving a loaded, unchanged agent running (bootout stops a running task).
   assert.equal((await box.install('--confirm-install')).code, 1);
-  const before = (await box.launchCalls()).length;
+  const before = (await box.schedulerCalls()).length;
   assert.equal((await box.install('--confirm-install', '--force')).code, 0);
-  assert.deepEqual((await box.launchCalls()).slice(before).map((call) => call[0]), ['print']);
+  assert.deepEqual((await box.schedulerCalls()).slice(before).map((call) => call[0]), ['print']);
   // A second workspace reuses the same skill; another language rewrites it.
   const other = path.join(box.base, 'ws2'); await mkdir(other);
-  const second = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', other, '--language', 'en', '--launchctl-bin', box.launchctl, '--confirm-install', '--json'], { cwd: other, env: box.env });
+  const second = await box.installIn(other, '--confirm-install', '--json');
   assert.equal(second.code, 0, second.stderr);
   assert.equal(JSON.parse(second.stdout).userSkill.action, 'unchanged');
-  const zh = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', other, '--language', 'zh', '--launchctl-bin', box.launchctl, '--confirm-install', '--force', '--json'], { cwd: other, env: box.env });
+  const zh = await box.installIn(other, '--language', 'zh', '--confirm-install', '--force', '--json');
   assert.equal(JSON.parse(zh.stdout).userSkill.action, 'update');
   assert.match(await readFile(skillFile, 'utf8'), /走 loop/);
   // A skill of that name the user wrote is not overwritten without --force.
@@ -124,24 +153,91 @@ test('the installer only plans without --confirm-install and writes the integrat
   assert.ok(!doctor.report.warnings.some((w) => w.id.startsWith('generated_file_')), JSON.stringify(doctor.report.warnings));
 });
 
-test('a launchd refusal fails the install with the Terminal advice', async () => {
-  const box2 = await sandbox();
-  const failed = await box2.node('workbuddy-install.mjs', ['--language', 'en', '--launchctl-bin', box2.launchctl, '--confirm-install'], { MOCK_LAUNCHD_REFUSES: '1' });
-  assert.equal(failed.code, 1);
-  assert.match(failed.stderr, /launchd refused to load .*run the same install command with --confirm-install --force in Terminal/);
-  const manifest = JSON.parse(await readFile(path.join(box2.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8'));
-  assert.equal(manifest.status, 'installing');
-  assert.equal((await box2.install('--confirm-install', '--force')).code, 0, 'a rerun outside the sandbox completes it');
+test('a scheduler refusal fails the install with the Terminal advice', async () => {
+  for (const [os, name] of [['darwin', 'launchd'], ['win32', 'Task Scheduler']]) {
+    const box2 = await sandbox(os);
+    const failed = await box2.node('workbuddy-install.mjs', [...box2.installArgs, '--confirm-install'], { MOCK_SCHEDULER_REFUSES: '1' });
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, new RegExp(`${name} refused to load .*run the same install command with --confirm-install --force in Terminal`));
+    const manifest = JSON.parse(await readFile(path.join(box2.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8'));
+    assert.equal(manifest.status, 'installing');
+    assert.equal((await box2.install('--confirm-install', '--force')).code, 0, 'a rerun outside the sandbox completes it');
+  }
 });
 
-test('without --launchctl-bin the installer refuses platforms other than macOS', { skip: process.platform === 'darwin' }, async () => {
-  const box = await sandbox();
-  const refused = await box.node('workbuddy-install.mjs', ['--language', 'en']);
-  assert.equal(refused.code, 1); assert.match(refused.stderr, /supports macOS/);
+test('on Windows the installer writes a Task Scheduler task that runs a hidden tick, and the CLI through node', async () => {
+  const box = await sandbox('win32');
+  const installed = await box.install('--confirm-install', '--json');
+  assert.equal(installed.code, 0, installed.stderr);
+  const report = JSON.parse(installed.stdout);
+  assert.equal(report.os, 'win32');
+  assert.equal(report.scheduler.kind, 'schtasks');
+  assert.match(report.scheduler.id, /^\\TaskforceLoopEngineering\\WorkBuddy-[0-9a-f]{16}$/);
+  // npm's codebuddy.cmd shim is replaced by node and the package's entry point.
+  assert.deepEqual(report.codebuddyCommand, [process.execPath, path.join(box.base, 'bin/node_modules/@tencent-ai/codebuddy-code/dist/codebuddy.cjs')]);
+  const bytes = await readFile(report.scheduler.path);
+  assert.deepEqual([...bytes.subarray(0, 2)], [0xff, 0xfe], 'UTF-16LE with a byte order mark');
+  const definition = bytes.subarray(2).toString('utf16le');
+  const launcher = path.join(box.root, 'scripts', 'loops', 'workbuddy-tick.vbs');
+  assert.match(definition, /<Interval>PT1M<\/Interval>/);
+  assert.match(definition, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
+  assert.match(definition, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
+  assert.match(definition, /<LogonType>InteractiveToken<\/LogonType>/);
+  assert.match(definition, new RegExp(`<Arguments>//B //Nologo "${escape(launcher)}"</Arguments>`));
+  const vbs = await readFile(launcher, 'utf8');
+  assert.match(vbs, new RegExp(escape(`""${process.execPath}"" ""${path.join(box.root, 'scripts', 'loops', 'workbuddy-loop.mjs')}"" scheduler-tick --json >> ""${path.join(box.root, 'runtime/loops/agent-tasks/scheduler/scheduler.log')}"" 2>&1`)));
+  assert.match(vbs, /, 0, True\)/, 'hidden window, waits for the tick');
+  const calls = await box.schedulerCalls();
+  assert.deepEqual(calls.map((call) => call[0]), ['/Delete', '/Create']);
+  assert.deepEqual(calls[1], ['/Create', '/TN', report.scheduler.id, '/XML', report.scheduler.path, '/F']);
+  const manifest = JSON.parse(await readFile(path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8'));
+  assert.equal(manifest.os, 'win32');
+  assert.ok(manifest.files.some((file) => file.kind === 'launcher'));
+  const doctor = await box.doctor();
+  assert.equal(doctor.report.status, 'ok', JSON.stringify(doctor.report.failed));
+  assert.ok(!doctor.report.warnings.some((w) => w.id.startsWith('generated_file_')), JSON.stringify(doctor.report.warnings));
+  // An unchanged, loaded task is left alone on reinstall.
+  const before = (await box.schedulerCalls()).length;
+  assert.equal((await box.install('--confirm-install', '--force')).code, 0);
+  assert.deepEqual((await box.schedulerCalls()).slice(before).map((call) => call[0]), ['/Query']);
 });
 
-test('route kicks the LaunchAgent and the next tick runs the queue even after idle backoff', async () => {
+// The real Task Scheduler: registers, finds, starts and deletes the task.
+test('on Windows the real schtasks accepts the task, and the manager deletes it', { skip: process.platform !== 'win32' }, async (t) => {
+  const box = await sandbox('win32');
+  const install = (...args) => box.node('workbuddy-install.mjs', ['--language', 'en', '--codebuddy-bin', box.codebuddy, ...args]);
+  const installed = await install('--confirm-install', '--json');
+  assert.equal(installed.code, 0, installed.stderr);
+  const { scheduler } = JSON.parse(installed.stdout);
+  try {
+    const query = await run('schtasks', ['/Query', '/TN', scheduler.id, '/XML']);
+    assert.equal(query.code, 0, query.stderr);
+    assert.match(query.stdout, /wscript\.exe/i);
+    assert.equal((await install('--confirm-install', '--force')).code, 0, 'an unchanged reinstall');
+    // A route kicks the task; whether it can run here depends on the session.
+    const routed = await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+    assert.equal(routed.code, 0, routed.stderr);
+    const log = path.join(box.root, 'runtime/loops/agent-tasks/scheduler/scheduler.log');
+    for (let i = 0; i < 30 && !await exists(log); i++) await new Promise((resolve) => setTimeout(resolve, 1000));
+    t.diagnostic(await exists(log) ? `tick ran: ${(await readFile(log, 'utf8')).slice(0, 400)}` : 'the kicked task did not write scheduler.log within 30s');
+  } finally {
+    const removed = await box.node('workbuddy-manage.mjs', ['--action', 'uninstall', '--confirm-uninstall', '--json']);
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.notEqual((await run('schtasks', ['/Query', '/TN', scheduler.id])).code, 0, 'the task is gone');
+  }
+});
+
+test('the installer refuses other platforms, and another platform\'s files need explicit tools', async () => {
   const box = await sandbox();
+  const other = await box.node('workbuddy-install.mjs', ['--language', 'en', '--platform', 'linux', '--scheduler-bin', box.scheduler, '--codebuddy-bin', box.codebuddy]);
+  assert.equal(other.code, 1); assert.match(other.stderr, /supports macOS and Windows/);
+  const foreign = process.platform === 'win32' ? 'darwin' : 'win32';
+  const noTool = await box.node('workbuddy-install.mjs', ['--language', 'en', '--platform', foreign, '--codebuddy-bin', box.codebuddy]);
+  assert.equal(noTool.code, 1); assert.match(noTool.stderr, /needs --scheduler-bin/);
+});
+
+for (const os of ['darwin', 'win32']) test(`route kicks the scheduled job (${os}) and the next tick runs the queue even after idle backoff`, async () => {
+  const box = await sandbox(os);
   const report = JSON.parse((await box.install('--confirm-install', '--json')).stdout);
   // An idle tick backs the schedule off, so a plain tick is not due again.
   assert.equal(JSON.parse((await box.wrapper(['scheduler-tick', '--json'])).stdout).status, 'empty');
@@ -151,7 +247,7 @@ test('route kicks the LaunchAgent and the next tick runs the queue even after id
   const routed = await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
   assert.match(routed.stdout, /starts it within a minute/);
   assert.ok(await exists(kick), 'route leaves a kick for the next tick');
-  assert.deepEqual((await box.launchCalls()).at(-1), ['kickstart', `gui/${process.getuid()}/${report.launchAgent.label}`]);
+  assert.deepEqual((await box.schedulerCalls()).at(-1), box.kickCall(report.scheduler.id));
   const tick = JSON.parse((await box.wrapper(['scheduler-tick', '--json'])).stdout);
   assert.equal(tick.executed, true, JSON.stringify(tick));
   assert.equal(await exists(kick), false, 'the tick consumes the kick');
@@ -167,6 +263,10 @@ test('the installer rejects an unknown permission mode and a missing CodeBuddy C
   assert.equal(mode.code, 1); assert.match(mode.stderr, /--permission-mode must be one of/);
   const missing = await box.install('--codebuddy-bin', 'no-such-codebuddy');
   assert.equal(missing.code, 1); assert.match(missing.stderr, /npm install -g @tencent-ai\/codebuddy-code/);
+  // A Windows shim without the npm package next to it.
+  const shim = path.join(box.base, 'lonely', 'codebuddy.cmd'); await mkdir(path.dirname(shim)); await writeFile(shim, '@echo off\r\n');
+  const noEntry = await box.node('workbuddy-install.mjs', ['--language', 'en', '--platform', 'win32', '--scheduler-bin', box.scheduler, '--codebuddy-bin', shim]);
+  assert.equal(noEntry.code, 1); assert.match(noEntry.stderr, /Cannot find the CodeBuddy CLI's entry point/);
 });
 
 test('a queue another integration manages is refused even with --force', async () => {
@@ -180,8 +280,8 @@ test('a queue another integration manages is refused even with --force', async (
   assert.equal(ok.code, 0, ok.stderr);
 });
 
-test('the dispatcher runs the standalone CLI without WorkBuddy\'s CODEBUDDY_* variables and succeeds only on a result', async () => {
-  const box = await sandbox();
+for (const os of ['darwin', 'win32']) test(`the dispatcher (${os}) runs the standalone CLI without WorkBuddy's CODEBUDDY_* variables and succeeds only on a result`, async () => {
+  const box = await sandbox(os);
   assert.equal((await box.install('--confirm-install', '--permission-mode', 'acceptEdits', '--model', 'glm-5.1')).code, 0);
   assert.equal((await box.wrapper(['route', '--message', 'Use Loop Engineering to fix the typo in README'])).code, 0);
   const result = await box.wrapper(['run-once', '--json'], { CODEBUDDY_SESSION_ID: 'from-workbuddy', CODEBUDDY_AUTH_TOKEN: 'from-workbuddy' });
@@ -241,7 +341,7 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   const ok = await box.doctor();
   assert.equal(ok.report.status, 'ok', JSON.stringify(ok.report.failed));
   assert.ok(ok.report.warnings.some((warning) => warning.id === 'scheduler_not_seen'));
-  assert.equal(ok.report.checks.find((check) => check.id === 'launch_agent_loaded').ok, true);
+  assert.equal(ok.report.checks.find((check) => check.id === 'scheduled_job_loaded').ok, true);
   const probed = await box.doctor('--probe');
   assert.equal(probed.report.checks.find((check) => check.id === 'codebuddy_login').ok, true);
   const loggedOut = await box.node('workbuddy-doctor.mjs', ['--probe', '--json'], { MOCK_LOGGED_OUT: '1' });
@@ -250,18 +350,18 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   assert.match(report.checks.find((check) => check.id === 'codebuddy_login').detail, /not logged in/);
   const noCli = await box.doctor('--codebuddy-bin', path.join(box.base, 'missing'));
   assert.ok(noCli.report.failed.includes('codebuddy_cli'));
-  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  const skillFile = box.skillFile;
   await writeFile(skillFile, `${await readFile(skillFile, 'utf8')}\nold text\n`);
   assert.ok((await box.doctor()).report.warnings.some((warning) => warning.id === 'user_skill_outdated'));
   await rm(skillFile);
   assert.ok((await box.doctor()).report.failed.includes('user_skill'));
-  const label = JSON.parse(await readFile(path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8')).launchAgent.label;
-  await run(box.launchctl, ['bootout', `gui/${process.getuid()}/${label}`]);
-  assert.ok((await box.doctor()).report.failed.includes('launch_agent_loaded'));
+  const { id } = JSON.parse(await readFile(path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8')).scheduler;
+  await box.unloadJob(id);
+  assert.ok((await box.doctor()).report.failed.includes('scheduled_job_loaded'));
 });
 
-test('the manager unloads the LaunchAgent and removes only unchanged managed files, keeping queue runtime', async () => {
-  const box = await sandbox();
+for (const os of ['darwin', 'win32']) test(`the manager (${os}) unloads the scheduled job and removes only unchanged managed files, keeping queue runtime`, async () => {
+  const box = await sandbox(os);
   assert.equal((await box.install('--confirm-install')).code, 0);
   await box.wrapper(['route', '--message', 'Use Loop Engineering to fix the typo in README']);
   const dispatcher = path.join(box.root, 'scripts/loops/workbuddy-loop-dispatch.mjs');
@@ -275,14 +375,14 @@ test('the manager unloads the LaunchAgent and removes only unchanged managed fil
   assert.equal(done.code, 0, done.stderr);
   const plan = JSON.parse(done.stdout);
   assert.equal(plan.status, 'uninstalled');
-  assert.equal(await exists(plan.launchAgent.path), false, 'LaunchAgent plist removed');
-  assert.deepEqual((await box.launchCalls()).at(-1), ['bootout', `gui/${process.getuid()}/${plan.launchAgent.label}`]);
-  for (const file of ['scripts/loops/workbuddy-loop-dispatch.mjs', 'configs/loops/queues/agent-tasks.json', 'runtime/loop-engineering-workbuddy-install.json']) {
+  assert.equal(await exists(plan.scheduler.path), false, 'job definition removed');
+  assert.deepEqual((await box.schedulerCalls()).at(-1), box.unloadCall(plan.scheduler.id));
+  for (const file of [...(os === 'win32' ? ['scripts/loops/workbuddy-tick.vbs'] : []), 'scripts/loops/workbuddy-loop-dispatch.mjs', 'configs/loops/queues/agent-tasks.json', 'runtime/loop-engineering-workbuddy-install.json']) {
     assert.equal(await exists(path.join(box.root, file)), false, file);
   }
   assert.ok(await exists(path.join(box.root, 'runtime/loops/agent-tasks/inbox')), 'queue runtime is kept');
   // The user-level skill serves other workspaces: kept unless asked.
-  const skillFile = path.join(box.base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md');
+  const skillFile = box.skillFile;
   assert.ok(await exists(skillFile));
   assert.match(plan.userSkill.path, /taskforce-loop-workbuddy/);
   assert.equal((await box.install('--confirm-install')).code, 0);

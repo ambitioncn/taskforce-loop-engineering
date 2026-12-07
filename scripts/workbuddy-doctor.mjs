@@ -10,17 +10,17 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installedQueue, integrationManifests, sharedQueueAdvice } from './install-shared.mjs';
-import { SKILL_MARKER, dispatcherSource, launchAgentFile, launchAgentLabel, queueConfigSource, skillSource, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { PLATFORMS, SKILL_MARKER, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, skillSource, toolCommand, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: null, codebuddyBin: null, launchctlBin: '/bin/launchctl', probe: false, json: false };
+  const out = { root: process.cwd(), queue: null, codebuddyBin: null, schedulerBin: null, probe: false, json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => { const next = argv[++i]; if (next === undefined || next.startsWith('--')) throw new Error(`Missing value for ${arg}`); return next; };
     if (arg === '--root') out.root = path.resolve(value());
     else if (arg === '--queue') out.queue = value();
     else if (arg === '--codebuddy-bin') out.codebuddyBin = value();
-    else if (arg === '--launchctl-bin') out.launchctlBin = value();
+    else if (arg === '--scheduler-bin') out.schedulerBin = value();
     else if (arg === '--probe') out.probe = true;
     else if (arg === '--json') out.json = true;
     else if (arg === '--help' || arg === '-h') out.help = true;
@@ -28,20 +28,21 @@ function parseArgs(argv) {
   }
   return out;
 }
-function run(command, args, options = {}) { return new Promise((resolve) => { const child = spawn(command, args, { cwd: options.cwd, env: options.env || process.env, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = ''; let stderr = ''; child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; }); child.on('error', (error) => resolve({ code: 127, stdout, stderr: `${stderr}${error.message}` })); child.on('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : 1), stdout, stderr })); }); }
+function run(command, args, options = {}) { return new Promise((resolve) => { const child = spawn(command, args, { cwd: options.cwd, env: options.env || process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); let stdout = ''; let stderr = ''; child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; }); child.on('error', (error) => resolve({ code: 127, stdout, stderr: `${stderr}${error.message}` })); child.on('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : 1), stdout, stderr })); }); }
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 async function present(file) { try { await access(file); return true; } catch { return false; } }
 const withoutCodebuddyEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('CODEBUDDY_')));
 
 // The generated files only change when the installer is rerun. Compare each
 // installed copy with what this package would write now.
-function generatedFileWarnings({ root, manifest, queue, installed }) {
+function generatedFileWarnings({ root, manifest, queue, installed, os, job }) {
   const loopBin = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
   const language = manifest.language === 'zh' ? 'zh' : 'en';
   const expected = {
     queueConfig: queueConfigSource({ queue, language }),
-    dispatcher: dispatcherSource({ codebuddyBin: manifest.codebuddyBin, permissionMode: manifest.permissionMode, model: manifest.model ?? null, language }),
-    wrapper: wrapperSource({ queue, loopBin, language, label: launchAgentLabel(root, queue), launchctlBin: manifest.launchctlBin ?? '/bin/launchctl' })
+    dispatcher: dispatcherSource({ codebuddyCommand: Array.isArray(manifest.codebuddyCommand) ? manifest.codebuddyCommand : [manifest.codebuddyBin], permissionMode: manifest.permissionMode, model: manifest.model ?? null, language }),
+    wrapper: wrapperSource({ queue, loopBin, language, kick: job.kick }),
+    ...(os === 'win32' ? { launcher: scheduledTaskLauncherSource({ root, queue, nodeBin: manifest.nodeBin }) } : {})
   };
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
@@ -49,7 +50,7 @@ function generatedFileWarnings({ root, manifest, queue, installed }) {
     if (current === null || sha256(current) === sha256(content)) continue;
     const recorded = Array.isArray(manifest.files) ? manifest.files.find((file) => file.kind === kind)?.sha256 : undefined;
     const edited = recorded !== undefined && recorded !== sha256(current);
-    const relative = path.relative(root, workbuddyFiles(root, queue)[kind]);
+    const relative = path.relative(root, workbuddyFiles(root, queue, os)[kind]);
     warnings.push({ id: `generated_file_${edited ? 'edited' : 'outdated'}:${relative}`, detail: `${relative} ${edited ? 'was edited after installation' : 'was generated by another Loop Engineering version or package location'}; rerun loop-engineering-workbuddy-install --root ${root} --queue ${queue} --confirm-install --force to regenerate it${edited ? ' (this overwrites the edits)' : ''}.` });
   }
   return warnings;
@@ -57,15 +58,20 @@ function generatedFileWarnings({ root, manifest, queue, installed }) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-workbuddy-doctor [--root workspace] [--queue <installed queue>] [--codebuddy-bin <path>] [--launchctl-bin launchctl] [--probe] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-workbuddy-doctor [--root workspace] [--queue <installed queue>] [--codebuddy-bin <path>] [--scheduler-bin launchctl|schtasks] [--probe] [--json]'); return; }
   const manifest = await readFile(path.join(args.root, integrationManifests.workbuddy), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
-  const codebuddyBin = args.codebuddyBin ?? (typeof manifest?.codebuddyBin === 'string' ? manifest.codebuddyBin : 'codebuddy');
-  const files = workbuddyFiles(args.root, args.queue);
+  const os = PLATFORMS.includes(manifest?.os) ? manifest.os : process.platform;
+  // How the dispatcher starts the CLI (on Windows: node and its entry point).
+  const codebuddyCommand = args.codebuddyBin ? toolCommand(args.codebuddyBin) : Array.isArray(manifest?.codebuddyCommand) ? manifest.codebuddyCommand : [typeof manifest?.codebuddyBin === 'string' ? manifest.codebuddyBin : 'codebuddy'];
+  const codebuddyBin = codebuddyCommand.join(' ');
+  const cb = (extra, options) => run(codebuddyCommand[0], [...codebuddyCommand.slice(1), ...extra], options);
+  const files = workbuddyFiles(args.root, args.queue, os);
+  const job = scheduledJob({ platform: os, root: args.root, queue: args.queue, schedulerBin: args.schedulerBin ?? manifest?.schedulerBin ?? defaultSchedulerBin(os) });
   const checks = []; const warnings = [];
   checks.push({ id: 'manifest', ok: manifest?.platform === 'workbuddy' && manifest.status === 'installed', detail: integrationManifests.workbuddy });
   const installed = {};
-  for (const kind of ['queueConfig', 'dispatcher', 'wrapper', 'workspaceHealth']) {
+  for (const kind of ['queueConfig', 'dispatcher', 'wrapper', ...(os === 'win32' ? ['launcher'] : []), 'workspaceHealth']) {
     installed[kind] = await readFile(files[kind], 'utf8').catch(() => null);
     checks.push({ id: `file:${path.relative(args.root, files[kind])}`, ok: installed[kind] !== null });
   }
@@ -79,14 +85,14 @@ async function main() {
   checks.push({ id: 'user_skill', ok: skillText !== null, detail: skillText !== null ? skillFile : `${skillFile} is missing; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force so WorkBuddy offers Loop Engineering.` });
   if (skillText !== null && !skillText.includes(SKILL_MARKER)) warnings.push({ id: 'user_skill_unmanaged', detail: `${skillFile} was not written by Loop Engineering; WorkBuddy may not route requests as expected.` });
   else if (skillText !== null && manifest && ![skillSource({ language: 'en' }), skillSource({ language: 'zh' })].includes(skillText)) warnings.push({ id: 'user_skill_outdated', detail: `${skillFile} was written by another Loop Engineering version; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force to update it.` });
-  const cli = await run(codebuddyBin, ['--version'], { cwd: args.root, env: withoutCodebuddyEnv() });
+  const cli = await cb(['--version'], { cwd: args.root, env: withoutCodebuddyEnv() });
   checks.push({ id: 'codebuddy_cli', ok: cli.code === 0, detail: cli.code === 0 ? `${codebuddyBin} ${(cli.stdout || cli.stderr).trim().slice(0, 100)}` : `${codebuddyBin}: ${(cli.stderr || cli.stdout).trim().slice(0, 300) || `exit ${cli.code}`}. Install it with npm install -g @tencent-ai/codebuddy-code.` });
   if (args.probe && cli.code === 0) {
     // One tiny real call in an empty folder: the CLI exits 0 even when it is
     // not logged in, so only a successful result entry counts.
     const dir = await mkdtemp(path.join(tmpdir(), 'loop-workbuddy-probe-'));
     try {
-      const probe = await run(codebuddyBin, ['-p', '--output-format', 'json', '--max-turns', '1', 'Reply with the single word PONG'], { cwd: dir, env: withoutCodebuddyEnv() });
+      const probe = await cb(['-p', '--output-format', 'json', '--max-turns', '1', 'Reply with the single word PONG'], { cwd: dir, env: withoutCodebuddyEnv() });
       let result = null; try { const entries = JSON.parse(probe.stdout); result = [...entries].reverse().find((entry) => entry?.type === 'result') ?? null; } catch {}
       const ok = Boolean(result) && !result.is_error;
       checks.push({ id: 'codebuddy_login', ok, detail: ok ? 'logged in (probe call succeeded)' : /Authentication required/i.test(probe.stderr) ? 'not logged in: run `codebuddy` once in Terminal and type /login' : `probe call failed: ${(probe.stderr || probe.stdout).trim().slice(0, 300)}` });
@@ -97,25 +103,24 @@ async function main() {
   if (process.platform === 'darwin' && !await present('/Applications/WorkBuddy.app')) {
     warnings.push({ id: 'workbuddy_app_missing', detail: 'WorkBuddy.app is not in /Applications; requests are queued from WorkBuddy conversations.' });
   }
-  // The LaunchAgent runs the scheduler outside WorkBuddy's sandbox.
-  const label = launchAgentLabel(args.root, args.queue);
-  const agentFile = launchAgentFile(label);
-  const agentPresent = await present(agentFile);
-  checks.push({ id: 'launch_agent', ok: agentPresent, detail: agentPresent ? agentFile : `${agentFile} is missing; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force in Terminal.` });
-  if (agentPresent) {
-    const loaded = await run(args.launchctlBin, ['print', `gui/${process.getuid()}/${label}`]);
-    checks.push({ id: 'launch_agent_loaded', ok: loaded.code === 0, detail: loaded.code === 0 ? label : `launchd has not loaded ${label}; run launchctl bootstrap gui/$(id -u) "${agentFile}" in Terminal, or rerun the installer there.` });
+  // The scheduled job (LaunchAgent or Task Scheduler task) runs the
+  // scheduler outside WorkBuddy's sandbox.
+  const jobPresent = await present(job.file);
+  checks.push({ id: 'scheduled_job', ok: jobPresent, detail: jobPresent ? job.file : `${job.file} is missing; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force in Terminal${os === 'win32' ? ' (PowerShell)' : ''}.` });
+  if (jobPresent) {
+    const loaded = await run(job.check[0], job.check.slice(1));
+    checks.push({ id: 'scheduled_job_loaded', ok: loaded.code === 0, detail: loaded.code === 0 ? job.id : `${os === 'win32' ? 'Task Scheduler has no task' : 'launchd has not loaded'} ${job.id}; rerun loop-engineering-workbuddy-install --root ${args.root} --confirm-install --force in Terminal${os === 'win32' ? ' (PowerShell)' : ''}.` });
   }
   if (manifest?.loopBin && !await present(manifest.loopBin)) checks.push({ id: 'loop_engineering_bin', ok: false, detail: `${manifest.loopBin} no longer exists (a cleared npx cache?); install taskforce-loop-engineering with npm install -g and rerun loop-engineering-workbuddy-install --confirm-install --force.` });
   // Every tick leaves a scheduler heartbeat; the agent ticks every minute.
   const state = await readFile(path.join(args.root, 'runtime/loops', args.queue, 'scheduler', 'state.json'), 'utf8').then(JSON.parse).catch(() => null);
   const tickedAt = Date.parse(state?.generatedAt ?? '');
   const ageMinutes = Number.isFinite(tickedAt) ? Math.round((Date.now() - tickedAt) / 60000) : null;
-  if (ageMinutes === null) warnings.push({ id: 'scheduler_not_seen', detail: `The scheduler has not ticked yet; see runtime/loops/${args.queue}/scheduler/launchd.log.` });
-  else if (ageMinutes > 5) warnings.push({ id: 'scheduler_stale', detail: `The last scheduler tick was ${ageMinutes} minutes ago (a long task keeps the tick busy); otherwise see runtime/loops/${args.queue}/scheduler/launchd.log.` });
+  if (ageMinutes === null) warnings.push({ id: 'scheduler_not_seen', detail: `The scheduler has not ticked yet; see runtime/loops/${args.queue}/scheduler/scheduler.log.` });
+  else if (ageMinutes > 5) warnings.push({ id: 'scheduler_stale', detail: `The last scheduler tick was ${ageMinutes} minutes ago (a long task keeps the tick busy); otherwise see runtime/loops/${args.queue}/scheduler/scheduler.log.` });
   const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'workbuddy', queue: args.queue });
   if (sharedQueue) checks.push({ id: 'queue_not_shared', ok: false, detail: sharedQueue });
-  if (manifest?.codebuddyBin) warnings.push(...generatedFileWarnings({ root: args.root, manifest, queue: args.queue, installed }));
+  if (manifest?.codebuddyBin) warnings.push(...generatedFileWarnings({ root: args.root, manifest, queue: args.queue, installed, os, job }));
   const failed = checks.filter((check) => !check.ok);
   const report = { version: 1, platform: 'workbuddy', status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, probe: args.probe, root: args.root, queue: args.queue, lastSchedulerTickMinutesAgo: ageMinutes, checks, failed: failed.map((check) => check.id), warnings };
   console.log(args.json ? JSON.stringify(report, null, 2) : [`WorkBuddy Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...failed.filter((check) => check.detail).map((check) => `${check.id}: ${check.detail}`), ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n'));
