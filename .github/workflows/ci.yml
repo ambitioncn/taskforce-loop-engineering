@@ -31,4 +31,6 @@ jobs:
         with:
           node-version: 22
       - run: npm install --ignore-scripts
+      - name: WorkBuddy integration (Task Scheduler)
+        run: node --test scripts/workbuddy-install-self-test.mjs
       - run: node scripts/windows-probe.mjs
