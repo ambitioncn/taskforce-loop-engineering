@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.12 - 2026-12-07
 
 - Finishing tasks: a task with nothing left to do no longer re-runs its tests forever.
   - Workers were never told how to end a project: the final judge settles a project only on `project_completion: accepted`, which no prompt or plan mentioned, so each continuation ran the tests again, wrote another accepted checkpoint (a new milestone, so it counted as progress) and continued, with no limit. The development plan now carries `completion_rules` (how to mark a task or project complete, and not to re-run verification already accepted), and the OpenClaw, Hermes and WorkBuddy dispatcher prompts point the worker at them.
