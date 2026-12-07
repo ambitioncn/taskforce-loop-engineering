@@ -31,6 +31,14 @@ assert.deepEqual(classifyLoopMessage('你用loop engineering把刚才那个前�
 assert.deepEqual(classifyLoopMessage('你看下loop engineering状态'), {
   intent: 'status', risk: 'model_assessed', enqueue: false, readOnly: true
 });
+// "用 loop + verb" orders work; asked as a question it asks about work done,
+// and must not enqueue (a routed order supersedes the active task).
+for (const [message, intent] of [
+  ['用loop把这个任务跑完', 'execute'], ['用 loop engineering 跑完剩下的测试', 'execute'], ['用loop把这个任务跑完，好吗？', 'execute'],
+  ['用loop完成这个功能', 'execute'], ['用loop修复为什么登录会失败', 'execute'], ['走 loop：修复 README 的错别字', 'execute'],
+  ['用loop跑完了吗？', 'status'], ['你用loop engineering跑完那个任务了吗', 'status'], ['用loop跑完的结果怎么样', 'status'],
+  ['上次用loop跑完的任务失败了，为什么', 'status'], ['用loop完成了吗？', 'status'], ['用loop修复了没有', 'status']
+]) assert.equal(classifyLoopMessage(message).intent, intent, message);
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop-route-notify-'));
 const queue = 'route-smoke';
