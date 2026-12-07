@@ -436,3 +436,19 @@ test('a question the task asks becomes a gate on the next tick; answer requeues 
   assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the answered task runs again');
   assert.ok(await exists(path.join(box.root, 'runtime/loops/agent-tasks/scheduler/kick-requested')), 'and starts within a minute');
 });
+
+test('a task whose acceptance failed is listed as stopped and revise starts another round', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+  const unverified = JSON.stringify({ verification: [] });
+  const result = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: unverified })).stdout);
+  assert.equal(result.status, 'needs_revision');
+  const pending = JSON.parse((await box.wrapper(['pending', '--json'])).stdout);
+  assert.equal(pending.blocked[0].status, 'needs_revision');
+  const revised = await box.wrapper(['revise', '--task-id', pending.blocked[0].task_id]);
+  assert.equal(revised.code, 0, revised.stderr);
+  assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the revision is queued');
+  const second = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}' })).stdout).status;
+  assert.ok(['completed', 'ready_for_human_review'].includes(second), second);
+});

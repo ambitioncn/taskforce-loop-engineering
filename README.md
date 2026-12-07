@@ -424,7 +424,8 @@ scheduled task is needed.
   pending`: questions and authorizations a task asks for (answer with
   `answer --gate-id <id> --input "..."`), finished work waiting for review
   (`approve --task-id <id>` or `request-changes --task-id <id> --comment
-  "..."`), and tasks that stopped. The skill has WorkBuddy run these when you
+  "..."`), and tasks that stopped (`revise --task-id <id>` starts another
+  round when verification or acceptance failed). The skill has WorkBuddy run these when you
   ask, never on your behalf. Progress is also on the operator dashboard
   (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
   WeChat notification channel.
