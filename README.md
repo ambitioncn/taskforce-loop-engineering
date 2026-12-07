@@ -108,13 +108,13 @@ isolated git worktree.
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.13
+npm install -g taskforce-loop-engineering@0.16.14
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.13 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.14 loop-engineering --help
 ```
 
 ## OpenClaw conversation installer
