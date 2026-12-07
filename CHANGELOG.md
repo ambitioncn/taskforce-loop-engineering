@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+The medium and low priority findings of the 0.16.14 user-journey review:
+
+- Progress messages follow the queue's install language (they were always Chinese) and label queue events by what happened (a finished task was labelled 任务启动).
+- `queue-status` (the command, not every scheduler tick) breaks stopped tasks down by what they wait for (`failedStates`: a review, an answer, a fix) and prints lists and objects readably instead of `[object Object]`.
+- The dashboard reads `done/`, `canceled/` and `scheduler/state.json` (it read `completed/` and `state.json`), counts tasks waiting for a review or an answer as waiting for a person, and shows a waiting task's question.
+- Amendments are checked: the checkpoint template and the Hermes and WorkBuddy prompts ask for the applied `amendment_version` (the template follows an amendment made mid-run). When the newest checkpoint does not confirm the latest amendment, a task that would finish on its own stops for a human review with that reason; it is never sent back for revision, so workers installed before this release (which do not know the field) cannot get stuck. A revision task carries its round's amendments in its body. With nothing running, an amendment reaches the newest queued task from the same conversation (a CLI amendment only reaches CLI tasks).
+- Hermes `route` returns a launch receipt and runs the task in the background (it waited for the whole run); OpenClaw `route` starts a worker only when it queued a task.
+- Review notifications give the exact `queue-human-decision` command; the Chinese notice no longer repeats the judgement's English next action. `route-message` text output adds a line in the queue's language saying what happened.
+- WorkBuddy `request-changes` passes the comment as the changed strategy, so a repeat round after `revise` is no longer refused; `pending` names the `answer` and `revise` commands.
+- `queue-cancel` on a running task says to pass `--include-active`; an operator stop no longer points at a replacement task.
+- A revision keeps its task's risk assessment, so a routed task's revision no longer suddenly requires a human gate.
+- Setup: a missing queue config names `queue-init`; a missing dispatcher script (a plain path, outside worktree queues) is reported before a task is taken instead of failing the task. The README separates getting work done (queues and chat integrations) from the Goal API for programs.
+- Installers and doctors: install plans describe the dashboard accurately; uninstall removes empty gateway drop-in directories; a `--force` reinstall reports files as replaced, not conflicts; the OpenClaw and Hermes doctors print each failed check's detail and warn (in the install language) when the scheduler timer is not active; the OpenClaw doctor flags a dispatcher or wrapper from before this release; the OpenClaw instructions name the four required source flags.
+
 ## 0.16.15 - 2026-12-07
 
 Fixes from two reviews of 0.16.14 (its changes, and the real user journeys for OpenClaw, Hermes, WorkBuddy and the plain CLI):

@@ -288,7 +288,7 @@ export function queueConfigSource({ queue, language }) {
 export function dispatcherSource({ codebuddyCommand, permissionMode, model, language }) {
   const intro = language === 'zh' ? ['你收到的是一个已经由 Loop Engineering 管理的任务。', '不要再次路由或入队。', '实施前阅读任务合同、开发计划、验收计划和实时补充要求。'] : ['You are receiving an already loop-managed task.', 'Do not route or enqueue this task again.', 'Read the task contract, development plan, acceptance plan, and live amendments before implementation.'];
   const timeBudget = text(language, 'Complete as much of the task as this turn allows and checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, write a checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤写一次检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，写好包含剩余工作的检查点后结束。');
-  const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.', '每次写检查点和最终完成前都重新读取实时补充要求文件。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。');
+  const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file, and record the latest amendment_version you applied in the checkpoint. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.', '每次写检查点和最终完成前都重新读取实时补充要求文件，并在检查点里记录已应用的最新 amendment_version。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。');
   const notLoggedIn = text(language, 'requires human: the CodeBuddy CLI is not logged in. Run `codebuddy` once in Terminal, type /login and finish signing in, then the next scheduled run continues.', 'requires human：CodeBuddy CLI 尚未登录。请在终端运行一次 `codebuddy`，输入 /login 完成登录，下一次调度运行会继续。');
   const args = ['-p', '--output-format', 'json', '--permission-mode', permissionMode, ...(model ? ['--model', model] : [])];
   return `#!/usr/bin/env node
@@ -357,8 +357,8 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
   Object.assign(messages, {
     nothingPending: text(language, 'Nothing is waiting for you.', '没有需要你处理的任务。'),
     review: text(language, 'Waiting for your review (approve, or request changes):', '等待你验收（批准或要求修改）：'),
-    question: text(language, 'Waiting for your answer:', '等待你回答：'),
-    blocked: text(language, 'Stopped and needs you (read the reason, then requeue or cancel):', '已停止，需要你处理（看原因后重新入队或取消）：')
+    question: text(language, 'Waiting for your answer (answer --gate-id <gate> --input "<answer>"):', '等待你回答（answer --gate-id <问题编号> --input "<回答>"）：'),
+    blocked: text(language, 'Stopped and needs you (read the reason; revise --task-id <id> starts another round):', '已停止，需要你处理（看原因；revise --task-id <id> 再改一轮）：')
   });
   const usage = text(language, 'Usage: node scripts/loops/workbuddy-loop.mjs route --message "<request>" | pending | approve --task-id <id> [--comment "..."] | request-changes --task-id <id> --comment "..." | answer --gate-id <id> --input "<answer>" | revise --task-id <id> | run-once | scheduler-tick | kick', '用法：node scripts/loops/workbuddy-loop.mjs route --message "<请求>" | pending | approve --task-id <id> [--comment "..."] | request-changes --task-id <id> --comment "..." | answer --gate-id <id> --input "<回答>" | revise --task-id <id> | run-once | scheduler-tick | kick');
   return `#!/usr/bin/env node
@@ -444,7 +444,9 @@ if (command === 'route') {
   const taskId = option('--task-id'); const comment = option('--comment');
   if (!taskId || (command === 'request-changes' && !comment)) { console.error(${JSON.stringify(usage)}); process.exitCode = 1; }
   else {
-    process.exitCode = await run(['queue-human-decision', '--queue', ${JSON.stringify(queue)}, '--task-id', taskId, '--decision', command === 'approve' ? 'approve' : 'request_changes', ...(comment ? ['--comment', comment] : []), ...(command === 'approve' ? [] : ['--enqueue-revision'])]);
+    // The requested change is the new strategy for the next round: a repeat
+    // round is refused without one.
+    process.exitCode = await run(['queue-human-decision', '--queue', ${JSON.stringify(queue)}, '--task-id', taskId, '--decision', command === 'approve' ? 'approve' : 'request_changes', ...(comment ? ['--comment', comment] : []), ...(command === 'approve' ? [] : ['--enqueue-revision', '--strategy', comment])]);
     if (command === 'request-changes' && process.exitCode === 0) await kick();
   }
 } else if (command === 'revise') {

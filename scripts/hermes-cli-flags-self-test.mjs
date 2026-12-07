@@ -31,7 +31,8 @@ if (args[0] === 'run-queue') {
 }
 function runWrapper(wrapper, cwd, limitMs) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [wrapper, 'route', '--message', 'Use Loop Engineering to fix this issue', '--source-channel', 'telegram', '--source-target', 'telegram:1'], { cwd, stdio: 'ignore' });
+    // route launches this in the background; the lock retry lives here.
+    const child = spawn(process.execPath, [wrapper, 'run-background'], { cwd, stdio: 'ignore' });
     const timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ code: null, killed: true }); }, limitMs);
     child.on('close', (code) => { clearTimeout(timer); resolve({ code, killed: false }); });
   });
@@ -74,4 +75,24 @@ test('port accepts 0 (any free port) and rejects values outside 0-65535', () => 
   const bad = spawnSync(process.execPath, [cli, 'dashboard-serve', '--port', '70000'], { encoding: 'utf8' });
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr + bad.stdout, /--port must be between 0 and 65535/);
+});
+
+test('Hermes route returns at once and starts a worker only when it queued something', async () => {
+  for (const queues of [true, false]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'hermes-route-'));
+    const mock = path.join(root, 'mock-cli.mjs');
+    await writeFile(mock, `import { mkdirSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'route-message' && ${queues}) { mkdirSync('runtime/loops/agent-tasks/inbox', { recursive: true }); writeFileSync('runtime/loops/agent-tasks/inbox/t.json', '{}'); }
+if (args[0] === 'run-queue') setTimeout(() => {}, 60000);
+`);
+    const wrapper = path.join(root, 'wrapper.mjs');
+    await writeFile(wrapper, wrapperSource({ queue: 'agent-tasks', loopBin: mock, language: 'en' }));
+    const started = Date.now();
+    const out = spawnSync(process.execPath, [wrapper, 'route', '--message', 'Use Loop Engineering to fix this issue', '--source-channel', 'telegram', '--source-target', 'telegram:1'], { cwd: root, encoding: 'utf8', timeout: 20000 });
+    assert.ok(Date.now() - started < 15000, 'route does not wait for the run');
+    assert.equal(/worker_started/.test(out.stdout), queues, out.stdout);
+    const pid = out.stdout.match(/"pid":(\d+)/)?.[1];
+    if (pid) try { process.kill(-Number(pid), 'SIGKILL'); } catch { try { process.kill(Number(pid), 'SIGKILL'); } catch {} }
+  }
 });

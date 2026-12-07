@@ -275,7 +275,7 @@ assert.equal(reviewStatus.failed, 1);
 const reviewNotice = await notifyTerminalTasks(root, { queue: reviewQueue, dryRun: true });
 assert.equal(reviewNotice.results[0].outcome, 'dry_run');
 assert.match(reviewNotice.results[0].message, /ready for human acceptance/);
-assert.match(reviewNotice.results[0].message, /approve, request_changes, or reject/);
+assert.match(reviewNotice.results[0].message, new RegExp(`queue-human-decision --queue ${reviewQueue} --task-id ${reviewTask.task.id} --decision approve`));
 const reviewDecision = await queueHumanDecision(root, reviewQueue, reviewTask.task.id, { decision: 'approve' });
 assert.equal(reviewDecision.transitionedTask.status, 'completed');
 const approvedStatus = await queueStatus(root, reviewQueue);
@@ -456,7 +456,7 @@ await assert.rejects(
     queue: amendmentQueue,
     message: '继续当前 loop，补充要求：任务结束后不应再接受补充'
   }),
-  /No active loop task exists to amend/
+  /No running or queued loop task exists to amend/
 );
 
 const terminalFile = path.join(root, run.taskPath);

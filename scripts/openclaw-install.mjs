@@ -196,7 +196,7 @@ process.exitCode = await observeOpenClawWorker(child);
 
 function wrapperSource({ queue, loopBin, language }) {
   const missingSourceError = text(language, 'loop route requires conversation metadata', 'loop 路由需要会话来源元数据');
-  const usage = text(language, 'Usage: node scripts/loops/openclaw-loop.mjs route --message "Use Loop Engineering: task" [source metadata]', '用法：node scripts/loops/openclaw-loop.mjs route --message "走 loop：任务" [来源元数据]');
+  const usage = text(language, 'Usage: node scripts/loops/openclaw-loop.mjs route --message "Use Loop Engineering: task" --source-channel <channel> --source-target <target> --source-account <account> --source-message-id <id>', '用法：node scripts/loops/openclaw-loop.mjs route --message "走 loop：任务" --source-channel <渠道> --source-target <会话> --source-account <账号> --source-message-id <消息 ID>');
   const amendmentPattern = language === 'zh'
     ? '(?:继续(?:当前|这个)?\\s*loop|给(?:当前|这个)?\\s*loop\\s*(?:补充|增加|加)|补充当前\\s*loop)'
     : '(?:continue\\s+(?:the\\s+)?(?:current\\s+)?loop|amend\\s+(?:the\\s+)?(?:current\\s+)?loop|add\\s+(?:this\\s+)?amendment\\s+to\\s+(?:the\\s+)?(?:current\\s+)?loop)';
@@ -205,8 +205,10 @@ function wrapperSource({ queue, loopBin, language }) {
     : '(?:queue\\s+(?:this|it)\\s+only|only\\s+queue\\s+(?:this|it)|enqueue\\s+(?:this|it)\\s+only|do\\s+not\\s+(?:run|execute)\\s+(?:this|it)\\s+(?:yet|now))';
   return `#!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, closeSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, readdirSync } from 'node:fs';
 const [command, ...rest] = process.argv.slice(2);
+// Tasks waiting to run; a worker is launched only when route added one.
+const inboxTasks = () => { try { return new Set(readdirSync('runtime/loops/${queue}/inbox').filter((name) => name.endsWith('.json'))); } catch { return new Set(); } };
 async function launchWorker() {
   mkdirSync('runtime/loops/${queue}/launches', { recursive: true });
   const log = 'runtime/loops/${queue}/launches/' + Date.now() + '-' + process.pid + '.log';
@@ -285,9 +287,12 @@ if (command === 'route') {
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
   const routeMode = amendment ? '--amend-active' : '--supersede-active';
   const routedArgs = rest.filter((arg) => arg !== '--relay-enqueue');
+  const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', routeMode, ...routedArgs]);
   const queueOnly = relayEnqueue || new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
-  if (!routeCode && !queueOnly && !amendment) {
+  // Not queued (handled directly, a status summary): there is nothing to run.
+  const added = [...inboxTasks()].some((name) => !before.has(name));
+  if (!routeCode && !queueOnly && !amendment && added) {
     await launchWorker();
     process.exit(0);
   }
@@ -377,7 +382,7 @@ function instructionsBlock({ queue, language }) {
 - 仅路由明确要求使用 Loop 的请求。\`走 loop\` 表示入队并立即执行一次；只有 \`只入队\` 或 \`只排队\` 才不立即执行。
 - 如果 route 说没有入队（handle_directly 或只返回状态摘要），但用户确实明确要求用 Loop 执行，请把消息开头改成 \`走 loop：\` 后重新运行一次 route。回复问题的消息（\`LOOP <gate> <回答>\`）由 route 直接记录为回答，不要改写重发。
 - \`用 loop engineering\`、\`丢进 Ironman loop\`、\`loop Ironman\` 和 \`task-runner\` 也属于明确的 Loop 请求。
-- 从当前工作区运行 \`node scripts/loops/openclaw-loop.mjs route --message "<完整用户消息>"\`，并保留来源元数据。
+- 从当前工作区运行 \`node scripts/loops/openclaw-loop.mjs route --message "<完整用户消息>" --source-channel <渠道> --source-target <会话> --source-account <账号> --source-message-id <消息 ID>\`，四个来源参数都必须提供。
 - 会话来源任务必须使用标准包装器。缺少来源元数据时必须失败关闭，不能退回手工入队或直接运行队列。
 - 人工门禁或终态只有在通知命令成功并写入通知记录后才算已送达。
 - Dashboard 与聊天审批必须共用 Gate Command 和同一份门禁状态；聊天接入使用 \`scripts/loops/openclaw-loop-gate.mjs\`。
@@ -395,7 +400,7 @@ function instructionsBlock({ queue, language }) {
 - If route reports that the message was not queued (handle_directly, or only a status summary) although the user explicitly asked for Loop Engineering, run route once more with the message starting with \`Use Loop Engineering:\`. A reply to a question (\`LOOP <gate> <answer>\`) is recorded as the answer by route itself; never rewrite or re-route it.
 - \`Queue this only; do not run it yet\` suppresses immediate execution. \`Continue the current loop with this amendment: ...\` amends the active task instead of replacing it.
 - Treat explicit references to \`Loop Engineering\`, \`the loop\`, \`task-runner\`, or a named loop queue as Loop requests.
-- Run \`node scripts/loops/openclaw-loop.mjs route --message "<full user message>"\` from this workspace and preserve source metadata when available.
+- Run \`node scripts/loops/openclaw-loop.mjs route --message "<full user message>" --source-channel <channel> --source-target <target> --source-account <account> --source-message-id <message id>\` from this workspace; all four source flags are required.
 - For conversation-originated work, the standard wrapper is mandatory. Missing source metadata must fail closed; never fall back to manual enqueue or direct run-queue.
 - A human-gated or terminal state is not delivered until its notification command succeeds and writes a notification record.
 - Dashboard and chat approvals must share the Gate Command core and one gate state; chat transports use \`scripts/loops/openclaw-loop-gate.mjs\`.
@@ -452,7 +457,7 @@ async function main() {
   // mode and extra hosts unless they are passed explicitly.
   const dashboardChoice = await dashboardSettings({ root: args.root, listen: args.dashboardListen, allowedHosts: args.allowedHosts, previousDashboard: previousManifest?.dashboard });
   args.dashboardListen = dashboardChoice.listen;
-  const dashboardDescription = `${args.dashboardListen === 'tailscale' ? 'read-only Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'read-only http://127.0.0.1:4174/ coupled to openclaw-gateway.service'}${dashboardNote(dashboardChoice)}`;
+  const dashboardDescription = `${args.dashboardListen === 'tailscale' ? 'Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'http://127.0.0.1:4174/ coupled to openclaw-gateway.service'}; viewing is open, deciding gates needs an operator token (dashboard-operator-add)${dashboardNote(dashboardChoice)}`;
   const confirmationSummary = { targetPlatform: 'OpenClaw', platformCli: args.openclawBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${schedulerTimer}`, dashboard: dashboardDescription, humanGate: 'Dashboard + source-bound chat Gate Command bridge', notificationTarget: text(args.language, 'source-bound at runtime (original OpenClaw conversation)', '运行时绑定到原始 OpenClaw 会话'), writesEnabled: args.confirmInstall };
   const report = { version: 1, platform: 'openclaw', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerSelection: worker.selection, availableAgents: worker.availableAgents, workerValidated: true, createsWorkerAgent: false, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, scheduler: { required: true, unit: schedulerUnit, timer: schedulerTimer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'openclaw-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
   report.next = args.confirmInstall ? text(args.language, 'Run loop-engineering-openclaw-doctor, then route a harmless smoke task.', '运行 loop-engineering-openclaw-doctor，然后路由一个无害的冒烟任务。') : text(args.language, 'Review this plan, then rerun with --confirm-install.', '检查此计划，然后使用 --confirm-install 重新运行。');
@@ -547,7 +552,7 @@ async function main() {
     manifest.status = 'installed';
     await writeManifest();
   }
-  console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\nconflicts: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n冲突：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
+  console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\n${args.force ? 'replaced' : 'conflicts'}: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n${args.force ? '已覆盖' : '冲突'}：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
 }
 
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

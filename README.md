@@ -1,8 +1,17 @@
 # Taskforce Loop Engineering
 
-## Primary Goal interface
+## Getting work done
 
-The ordinary public surface is `init`, `run`, `status`, `review`, and `doctor`:
+To have an agent work tasks, use a queue: install a chat integration
+([OpenClaw](#openclaw-conversation-installer), [Hermes](#hermes-agent-conversation-installer) or [WorkBuddy](#workbuddy-installer-macos-windows)),
+or set up a queue yourself with `queue-init`, `enqueue` and `run-queue` (see
+[Queue Runner](#queue-runner)).
+
+## Goal interface (for programs)
+
+The Goal commands record and advance a goal's state for a program that runs
+its own worker; `run` records a transition, it does not start an agent, and
+the commands print JSON. They are `init`, `run`, `status`, `review`, and `doctor`:
 
 ```sh
 loop-engineering init --id demo --goal "Deliver the complete verified result"

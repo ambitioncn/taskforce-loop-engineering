@@ -120,7 +120,14 @@ const wrapper = await readFile(path.join(root, 'scripts/loops/openclaw-loop.mjs'
 const fakeLoop = path.join(root, 'slow-loop.mjs');
 const asyncWrapper = path.join(root, 'async-wrapper.mjs');
 const workerDone = path.join(root, 'worker-done');
-await writeFile(fakeLoop, `import { writeFile } from 'node:fs/promises';
+await writeFile(fakeLoop, `import { mkdir, writeFile } from 'node:fs/promises';
+// Like the real route-message, queue the task (the wrapper starts a worker
+// only when route added one).
+if (process.argv[2] === 'route-message') {
+  const queue = process.argv[process.argv.indexOf('--queue') + 1];
+  await mkdir('runtime/loops/' + queue + '/inbox', { recursive: true });
+  await writeFile('runtime/loops/' + queue + '/inbox/fake-slow.json', '{}');
+}
 if (process.argv[2] === 'run-queue') {
   await new Promise(resolve => setTimeout(resolve, 4000));
   await writeFile(${JSON.stringify(workerDone)}, 'done');
@@ -146,9 +153,14 @@ for (const scenario of ['lock-once', 'lock-timeout', 'preflight', 'malformed', '
   const entry = path.join(root, scenario + '-wrapper.mjs');
   const countFile = path.join(root, scenario + '-count');
   const doneFile = path.join(root, scenario + '-done');
-  await writeFile(cli, `import { readFile, writeFile } from 'node:fs/promises';
+  await writeFile(cli, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const scenario = ${JSON.stringify(scenario)};
 const command = process.argv[2];
+if (command === 'route-message') {
+  const queue = process.argv[process.argv.indexOf('--queue') + 1];
+  await mkdir('runtime/loops/' + queue + '/inbox', { recursive: true });
+  await writeFile('runtime/loops/' + queue + '/inbox/fake-' + scenario + '.json', '{}');
+}
 if (command === 'run-queue') {
   const count = Number(await readFile(${JSON.stringify(countFile)}, 'utf8').catch(() => '0')) + 1;
   await writeFile(${JSON.stringify(countFile)}, String(count));
@@ -443,7 +455,7 @@ if (projectRelay.code !== 0) throw new Error(`project relay marker was rejected:
 const internalRelay = await routeWithRelayFlag('走 loop： [project-scout:abc123] 本地只读扫描');
 if (internalRelay.code !== 0) throw new Error(`internal relay enqueue failed: ${internalRelay.stderr}`);
 const inboxDir = path.join(root, 'runtime/loops/test-tasks/inbox');
-const queuedFiles = (await readdir(inboxDir)).filter((name) => name.endsWith('.json'));
+const queuedFiles = (await readdir(inboxDir)).filter((name) => name.endsWith('.json') && !name.startsWith('fake-'));
 if (queuedFiles.length !== 2) throw new Error('internal relays did not defer exactly two tasks to the scheduler');
 const queuedTasks = await Promise.all(queuedFiles.map(async (file) => JSON.parse(await readFile(path.join(inboxDir, file), 'utf8'))));
 if (!queuedTasks.some((task) => task.body.includes('[project-relay:relay-project/local-1]'))
