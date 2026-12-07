@@ -316,10 +316,10 @@ following the `completion_rules` in the development plan: next action
 `complete` for a scoped task, `project_completion: {"status": "accepted"}` for
 a project. Or the runner hands it to a human review (`ready_for_human_review`):
 after `retry.maxIdleContinuations` continuations in a row whose checkpoints
-change no files (default 3), or after `retry.maxProjectContinuations`
-continuations since the last review (default 50). Either guard stops a worker
-that has nothing left to do from re-running its tests every tick. Set a limit
-to 0 to turn it off. Free-text terminal next actions such as `None`,
+change no files (default 3; 0 turns it off), which stops a worker that has
+nothing left to do from re-running its tests every tick. A project that keeps
+changing files continues without limit, unless `retry.maxProjectContinuations`
+sets how many continuations it may run between reviews (off by default). Free-text terminal next actions such as `None`,
 `no further action` or `无` do not reopen a finished task.
 
 ## Code Worktree Queue

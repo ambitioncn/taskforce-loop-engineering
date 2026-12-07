@@ -95,7 +95,7 @@ test('a project whose runs only re-check the work stops for a human review inste
   assert.equal(stored.continuationsSinceReview, 0);
 });
 
-test('a project that keeps changing files continues, up to maxProjectContinuations since its last review', async () => {
+test('a project that keeps changing files continues; an explicit maxProjectContinuations caps it between reviews', async () => {
   const box = await setup(`(tick) => ({ files_changed: ['src/part' + tick + '.js'], project_completion: { status: 'in_progress' } })`);
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
   const statuses = [];
