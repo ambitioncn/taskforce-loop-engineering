@@ -217,7 +217,7 @@ test('a task stopped while waiting on an authorization raises its gate', async (
   const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT, sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
   for (let i = 0; i < 3; i += 1) await box.run();
   assert.deepEqual(await box.where(task.id), ['failed']);
-  const sent = await notifyHumanInputRequests(box.root, { queue: 'cq', notifyCommand: process.platform === 'win32' ? 'exit 0' : '/bin/true' });
+  const sent = await notifyHumanInputRequests(box.root, { queue: 'cq', notifyCommand: 'true' });
   assert.equal(sent.results[0]?.outcome, 'sent', JSON.stringify(sent.results));
 });
 
