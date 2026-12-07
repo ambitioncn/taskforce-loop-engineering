@@ -349,6 +349,62 @@ installer with `--confirm-install --force` (the doctor prints the command with
 the recorded `--dashboard-listen` and `--allowed-host` values); to change
 `--queue`, uninstall first.
 
+## WorkBuddy installer (macOS)
+
+[WorkBuddy](https://www.workbuddy.cn/) drives the loop: a WorkBuddy scheduled
+task runs the queue scheduler in the workspace, and each queued task is worked
+by the standalone CodeBuddy CLI. WorkBuddy's bundled CLI cannot be the worker,
+because it only receives credentials when the WorkBuddy app starts it, so
+install and log in the standalone CLI once:
+
+```bash
+npm install -g @tencent-ai/codebuddy-code
+codebuddy   # type /login, finish signing in, then /exit
+```
+
+Then plan, install, check and smoke-test the integration:
+
+```bash
+loop-engineering-workbuddy-install --root /path/to/workspace
+loop-engineering-workbuddy-install --root /path/to/workspace --confirm-install
+loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
+loop-engineering-workbuddy-smoke --root /path/to/workspace
+```
+
+The confirmed install writes the queue config, `scripts/loops/workbuddy-loop-dispatch.mjs`
+(the worker dispatcher), `scripts/loops/workbuddy-loop.mjs` (route, run-once and
+scheduler-tick), the workspace skill `.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`
+and an install manifest. It installs no system services. It prints the message
+to send WorkBuddy, with this workspace open, to create the scheduled task
+(every 15 minutes by default, `--automation-minutes N`): WorkBuddy keeps
+scheduled tasks in its own database, which other programs should not write.
+Each scheduled run is a WorkBuddy agent turn, so a longer interval uses less of
+the account's quota.
+
+- The dispatcher runs `codebuddy -p --output-format json --permission-mode auto`
+  (`--permission-mode` and `--model` are installer options). It strips the
+  `CODEBUDDY_*` variables WorkBuddy's shell sets, and counts a turn as done only
+  when the CLI's JSON transcript ends in a successful result: the CLI exits 0
+  even when it is not logged in, which stops the task as `needs_human_input`
+  with the `/login` instruction.
+- Routing from a WorkBuddy conversation only queues the request; the next
+  scheduled run executes it, or `node scripts/loops/workbuddy-loop.mjs run-once`
+  starts it at once.
+- Human gates and progress go to the operator dashboard
+  (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
+  WeChat notification channel.
+- The doctor checks the files, queue wiring, the CodeBuddy CLI and (with
+  `--probe`, one tiny real call) its login, and warns when the scheduled task
+  has not run recently. The installers refuse, even with `--force`, a queue that
+  the OpenClaw or Hermes integration of the workspace manages.
+- Windows is not supported yet: the runner starts workers through `/bin/sh`
+  and POSIX process groups.
+
+Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
+--action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
+removes only unchanged managed files, keeps queue runtime and evidence, and
+reminds you to delete the scheduled task in WorkBuddy.
+
 ## Commands
 
 ```bash

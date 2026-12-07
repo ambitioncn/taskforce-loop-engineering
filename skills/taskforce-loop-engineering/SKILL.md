@@ -149,6 +149,19 @@ an LLM call. Preserve source metadata and pass `--source-target` in Hermes
 `platform:chat_id[:thread_id]` format. The managed systemd scheduler owns wakeups
 so durable queue continuity does not depend on resuming a Hermes Cron session. After a package upgrade, rerun the Hermes doctor: it warns when a generated dispatcher, wrapper or notifier is out of date or was edited, and names the installer command that regenerates it (`--force` also rewrites the queue config, scheduler units and managed `AGENTS.md` block). Workers receive the dispatch timeout as `LOOP_TURN_TIMEOUT_MS` and should checkpoint and finish or hand off by about 80% of it.
 
+### WorkBuddy Integration (macOS)
+
+In WorkBuddy, a WorkBuddy scheduled task runs the queue scheduler and the standalone CodeBuddy CLI works each task. The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers (it writes workspace files and a workspace skill under `.workbuddy/skills/`, but no system services):
+
+```bash
+loop-engineering-workbuddy-install --root /path/to/workspace
+loop-engineering-workbuddy-install --root /path/to/workspace --confirm-install
+loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
+loop-engineering-workbuddy-smoke --root /path/to/workspace
+```
+
+The installer prints the message the user sends WorkBuddy, with the workspace open, to create the scheduled task; do not write WorkBuddy's own databases. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, and ask the user to delete the scheduled task in WorkBuddy. Windows is not supported yet.
+
 ## Cross-interface Human Gates
 
 Dashboard and chat approvals use one Gate Command core and one authoritative gate artifact. Cards must show project/task, Gate ID, action, reason, impact, risk, cost/budget, evidence, Dashboard URL, expiry and generation; processed cards are refreshed disabled. Only card buttons or exact card-bound `/approve gate_<id>@<generation>`, `/reject gate_<id>@<generation>` and `/request_revision gate_<id>@<generation> <reason>` replies may mutate a gate. Ordinary chat, quotes, forwards, screenshots and ordinal phrases fail closed as `ignored_untrusted_chat`; `/show_gate gate_<id>` is display-only.

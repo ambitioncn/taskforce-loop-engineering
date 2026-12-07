@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- WorkBuddy integration (macOS):
+  - New `loop-engineering-workbuddy-install`, `-doctor`, `-smoke` and `-manage`. A WorkBuddy scheduled task runs the queue scheduler in the workspace; each task is worked by the standalone CodeBuddy CLI (`npm install -g @tencent-ai/codebuddy-code`, logged in once with `/login`), run non-interactively by a generated dispatcher. WorkBuddy's bundled CLI cannot be the worker: it only receives credentials when the WorkBuddy app starts it.
+  - The installer writes the queue config, dispatcher, wrapper (`route`, `run-once`, `scheduler-tick`), a workspace skill under `.workbuddy/skills/taskforce-loop-workbuddy/` and a manifest, and prints the message that creates the WorkBuddy scheduled task (WorkBuddy's own database is not written). No system services are installed.
+  - The dispatcher strips the `CODEBUDDY_*` variables WorkBuddy's shell sets and counts a turn as done only when the CLI's JSON output ends in a successful result: the CLI exits 0 when it is not logged in, which now stops the task as `needs_human_input` with the `/login` instruction.
+  - Notifications and human gates use the operator dashboard. Windows is not supported yet (the runner starts workers through `/bin/sh`).
+  - The installers' queue conflict check covers any pair of integrations: OpenClaw, Hermes and WorkBuddy refuse, even with `--force`, a queue another integration of the workspace manages.
+
 ## 0.16.10 - 2026-12-02
 
 - Code queue finish (CRLF and records):
