@@ -440,8 +440,11 @@ scheduled task is needed.
 
 Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
 --action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
-unloads and removes the scheduled job, removes only unchanged managed files and
-keeps queue runtime and evidence. The user-level skill stays, since it serves
+unloads and removes the scheduled job, stops a tick that is still running its
+worker, removes only unchanged managed files and keeps queue runtime and
+evidence. The doctor and manager run only the CodeBuddy CLI and scheduler tool
+found on PATH (or passed with `--codebuddy-bin` / `--scheduler-bin`), never
+programs named in the workspace manifest. The user-level skill stays, since it serves
 every workspace; add `--remove-user-skill` to remove it too.
 
 ## Commands

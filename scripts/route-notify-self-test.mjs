@@ -40,14 +40,21 @@ for (const message of [
   '用loop跑完需要多长时间', '不要用loop跑完', '先别用loop跑完', '不要用loop修复这个', '用loop修复有没有成功',
   '用loop把README修好，修好了吗？', '用loop修复的那个任务现在怎么样了', '用loop执行到哪一步了', '用loop完成了嘛～',
   'did you use loop engineering to finish it?', 'how do I use loop engineering?', "don't use the loop", '走loop了吗？', '丢进loop了吗',
-  'loop engineering: 状态？'
+  'loop engineering: 状态？', '我没说要用loop跑完', '不需要用loop修复这个', '不要再用loop修复这个', '我不想用loop修复这个', '用不着用loop跑完',
+  '要是用loop修复这个bug会不会更好', '用loop修复这个bug会不会太慢', '用loop修复这个bug要花多少钱', '用loop跑完这个任务合适不合适',
+  '用loop修复这个bug可能会有风险', '我在考虑用loop修复这个bug', '上周我们用loop修复登录bug，效果不错', 'can i use the loop to fix this',
+  "I don't want you to use the loop for this", 'the docs say use the loop for long tasks', 'I wonder whether to use loop engineering here',
+  'stop, use the loop later', '查看入队的任务', 'enqueue failed, why', '看下run queue的输出', '入队的任务状态'
 ]) assert.notEqual(classifyLoopMessage(message).intent, 'execute', message);
 for (const message of [
   '你用loop engineering把刚才那个前台任务跑完', '用loop把这个任务跑完', '用 loop engineering 跑完剩下的测试', '用loop把这个任务跑完，好吗？',
   '用loop完成这个功能', '用loop修复为什么登录会失败', '用loop修复：为什么启动这么慢？', '用loop把README修好，修完了告诉我结果怎么样',
   '用loop跑完，跑完了告诉我怎么样', '用loop修复这个bug。之前那个跑完了吗？', '用loop跑完了吗？没有的话用loop跑完', '用 loop 把 README 修好',
   '用ｌｏｏｐ跑完', '用loop跑完 🙏', '走 loop：修复 README 的错别字', '走 loop：用户问为什么没有收到邮件吗？',
-  'Use Loop Engineering: why does the login fail?', 'use the loop to fix the README, ok?', 'Use Loop Engineering: fix the typo in README'
+  'Use Loop Engineering: why does the login fail?', 'use the loop to fix the README, ok?', 'Use Loop Engineering: fix the typo in README',
+  '用loop实现登录功能。完成后告诉我', '用loop重构这个模块', '用loop搞定这个bug', '用loop修一下登录bug', '用loop跑一下测试', '帮我用loop修复一下登录bug吧',
+  'run this through loop engineering please', 'loop跑完这个', 'Please use loop engineering to fix the README.', '用loop把这个做完',
+  '把这个任务交给loop', '让loop去跑完它', 'enqueue this'
 ]) assert.equal(classifyLoopMessage(message).intent, 'execute', message);
 for (const [message, intent] of [['用loop跑完了吗？', 'status'], ['你看下loop engineering状态', 'status'], ['能不能用loop跑完这个任务？', 'direct'], ['帮我写个函数', 'direct']]) {
   assert.equal(classifyLoopMessage(message).intent, intent, message);

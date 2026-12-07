@@ -315,12 +315,21 @@ A continuing task ends in one of two ways. The worker marks it complete,
 following the `completion_rules` in the development plan: next action
 `complete` for a scoped task, `project_completion: {"status": "accepted"}` for
 a project. Or the runner hands it to a human review (`ready_for_human_review`):
-after `retry.maxIdleContinuations` continuations in a row whose checkpoints
-change no files (default 3; 0 turns it off), which stops a worker that has
-nothing left to do from re-running its tests every tick. A project that keeps
-changing files continues without limit, unless `retry.maxProjectContinuations`
-sets how many continuations it may run between reviews (off by default). Free-text terminal next actions such as `None`,
-`no further action` or `无` do not reopen a finished task.
+after `retry.maxIdleContinuations` continuations in a row that change no
+files (default 3; 0 turns it off), which stops a worker that has nothing left
+to do from re-running its tests every tick. In a git checkout the change is
+measured (HEAD plus the status, size and mtime of changed and untracked paths
+outside `runtime/`, before and after the worker turn); elsewhere only claimed
+`files_changed` entries that exist outside `runtime/` count. A project waiting
+on an authorization needed now stops as blocked instead, and its gate is
+raised. A project that keeps changing files continues without limit, unless
+`retry.maxProjectContinuations` sets how many continuations it may run between
+reviews (off by default). A checkpoint whose next action asks for a human
+review stops the task for that review; free-text terminal next actions such as
+`None`, `no further action` or `无` do not reopen a finished task. A gate left
+open on an older milestone is settled when a later checkpoint records the same
+action as authorized with an `authority_ref`; a checkpoint that merely stops
+listing it does not.
 
 ## Code Worktree Queue
 
