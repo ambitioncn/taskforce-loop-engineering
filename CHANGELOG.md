@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.11 - 2026-12-07
 
 - WorkBuddy integration (macOS; Windows experimental):
   - New `loop-engineering-workbuddy-install`, `-doctor`, `-smoke` and `-manage`. WorkBuddy conversations queue requests through a skill; a macOS LaunchAgent runs the queue scheduler every minute outside WorkBuddy, and each task is worked by the standalone CodeBuddy CLI (`npm install -g @tencent-ai/codebuddy-code`, logged in once with `/login`), run non-interactively by a generated dispatcher. Tasks cannot run inside WorkBuddy: its sandbox asks before a command reads the CodeBuddy login, which a background command cannot answer, and its scheduled tasks run at most hourly. WorkBuddy's bundled CLI cannot be the worker either: it only receives credentials when the WorkBuddy app starts it.
