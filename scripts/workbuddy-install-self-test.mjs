@@ -29,6 +29,7 @@ const CLI = (log) => `const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.189.0'); process.exit(0); }
 if (process.env.MOCK_LOGGED_OUT === '1') { console.error('Authentication required. Please use /login command to sign in to your account'); process.exit(0); }
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: args.slice(0, -1), leaked: Object.keys(process.env).filter((k) => k.startsWith('CODEBUDDY_')) }) + '\\n');
+if (process.env.MOCK_PROMPT_LOG) require('fs').writeFileSync(process.env.MOCK_PROMPT_LOG, args[args.length - 1]);
 if (process.env.MOCK_SLOW_PID_FILE) { require('fs').writeFileSync(process.env.MOCK_SLOW_PID_FILE, String(process.pid)); setTimeout(() => {}, 120000); return; }
 if (process.env.MOCK_NO_OUTPUT === '1') process.exit(0);
 if (process.env.MOCK_CHECKPOINT) {
@@ -450,6 +451,12 @@ test('a question the task asks becomes a gate on the next tick; answer requeues 
   assert.equal(answered.code, 0, answered.stderr);
   assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the answered task runs again');
   assert.ok(await exists(path.join(box.root, 'runtime/loops/agent-tasks/scheduler/kick-requested')), 'and starts within a minute');
+  // The next run tells the worker where the answer is.
+  const promptLog = path.join(box.base, 'prompt.txt');
+  await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}', MOCK_PROMPT_LOG: promptLog });
+  const answers = (await readFile(promptLog, 'utf8')).match(/: (\S*human_input_context\.json)/)?.[1];
+  assert.ok(answers, 'the prompt names the answers file');
+  assert.match(await readFile(answers, 'utf8'), /the root one/);
 });
 
 test('a task whose acceptance failed is listed as stopped and revise starts another round', async () => {

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Fixes from two reviews of 0.16.14 (its changes, and the real user journeys for OpenClaw, Hermes, WorkBuddy and the plain CLI):
+
+- Chat routing: 0.16.14 treated a message starting with 走 loop, or "use loop:" / "Run this through …:" / "Continue the current loop …:", as an explicit order, so questions such as "走 loop？", "走loop跑完没", "走loop失败了，为什么" or "use loop: is it done?" ran as orders and stopped the running task. Only the two documented prefixes with a colon ("走 loop：", "Use Loop Engineering:") are explicit now. After a bare order phrase, status words ask (失败, 报错, 卡住, 进度, 是什么, 还是, 安全, 成本…); negations and deferrals right before an order also cover 没让你 / 不是让你 / 谁让你 / 没必要 / 考虑一下 / 假设 / 明天 / 下次 / 晚点 / 以后; deferrals and refusals after any order ("later", "tomorrow", "but not now", outside quotes) and English tag questions (", right?") are not orders; a colon introduces the task only after an action.
+- Question replies: "LOOP <gate id> <answer>", the reply every question notification asks for, was not understood by route and could even be re-routed as a new task that canceled the waiting one. route now records it as the answer (only from the conversation the question went to) and the task resumes; the OpenClaw and Hermes instructions say not to re-route it.
+- Workers now see the answers: the OpenClaw, Hermes and WorkBuddy prompts name the file that holds a person's answers to the task's questions (it was written but never mentioned, so a worker resumed blind).
+- Hermes questions became gates only with a source account the documented route call does not pass; the Hermes wrapper now adds one.
+- The scheduler moved the due time forward on every tick that was not due, so a timer firing more often than the interval could keep postponing a queued task. A tick that is not due keeps the due time.
+- A stopped run no longer counts toward the orphan-recovery limit, so repeated stops do not fail the task.
+- Idle detection: inside a git checkout git decides for tracked files (touching one is not progress); a claimed file counts only if it is a regular file this run modified outside runtime/, outside the checkout or ignored by git.
+- Review requests with a qualifier ("Await human review of the PR", "Human review required", "等待负责人确认部署") stop the task for review; task descriptions that mention reviews still do not.
+
 ## 0.16.14 - 2026-12-07
 
 Fixes from two reviews of 0.16.13 (its new code, and regressions for OpenClaw, Hermes and CLI users):
