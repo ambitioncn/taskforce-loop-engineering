@@ -302,3 +302,39 @@ test('a command with its own stop handler (dashboard-serve) still exits cleanly 
   cli.kill('SIGTERM');
   assert.deepEqual(await exited, { code: 0, signal: null });
 });
+
+test('ticks that come before the due time do not push it further out', async () => {
+  const { queueSchedulerTick } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-due-'));
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(0)');
+  const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  const start = Date.parse('2026-12-07T00:00:00Z');
+  const first = await queueSchedulerTick(root, { ...options, nowMs: start });
+  const due = Date.parse(first.nextRunAt ?? first.state?.nextRunAt);
+  assert.ok(due > start, JSON.stringify(first).slice(0, 300));
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  // Early ticks, more often than the interval.
+  for (let at = start + 1000; at < due; at += Math.max(1000, Math.floor((due - start) / 4))) {
+    const early = await queueSchedulerTick(root, { ...options, nowMs: at });
+    assert.equal(early.executed, false);
+    assert.equal(Date.parse(early.nextRunAt ?? early.state?.nextRunAt), due, 'the due time stays put');
+  }
+  const reached = await queueSchedulerTick(root, { ...options, nowMs: due });
+  assert.equal(reached.executed, true, 'the queued task runs at the due time');
+});
+
+test('a "LOOP <gate> <answer>" reply answers the question instead of starting a new task', async () => {
+  const { notifyHumanInputRequests, routeLoopMessage } = await import('../lib/core.mjs');
+  const box = await setup(`(tick) => tick === 0 ? ({ status: 'needs_human_input', blockers: ['Which database should the export use?'] }) : ({ next_action: 'complete' })`);
+  const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  await box.run();
+  const [gate] = (await notifyHumanInputRequests(box.root, { queue: 'cq', notifyCommand: 'true' })).results;
+  assert.equal(gate.outcome, 'sent');
+  const route = (message, target = 'chat:1') => routeLoopMessage(box.root, { queue: 'cq', route: true, confirmExecute: true, supersedeActive: true, message, sourceChannel: 'feishu', sourceTarget: target, sourceAccount: 'main' });
+  // From another conversation: refused, nothing changes.
+  assert.equal((await route(`LOOP ${gate.gateId} postgres`, 'chat:2')).action, 'gate_reply_refused');
+  const answered = await route(`LOOP ${gate.gateId} postgres`);
+  assert.equal(answered.action, 'gate_answered', JSON.stringify(answered));
+  assert.deepEqual(await box.where(task.id), ['inbox'], 'the task resumes; no new task was created');
+  assert.equal((await route('LOOP nope:cp9 hello')).action, 'gate_not_found');
+});

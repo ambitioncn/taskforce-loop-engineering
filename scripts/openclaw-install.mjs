@@ -156,12 +156,12 @@ function dispatcherSource({ workerAgent, openclawBin, language }) {
   ];
   const labels = language === 'zh' ? {
     taskId: '任务 ID', taskContract: '任务合同', devPlan: '开发计划', acceptancePlan: '验收计划',
-    amendments: '实时补充要求', checkpoints: '检查点目录', missing: '未提供',
+    amendments: '实时补充要求', checkpoints: '检查点目录', missing: '未提供', humanInput: '人对本任务提问的回答（继续之前先读取，以此为准）',
     reread: '写入每个检查点以及最终完成前，如果实时补充要求文件存在，请重新读取。所有已记录的补充要求都是任务合同和验收标准的一部分。',
     finish: '尽可能写入检查点，并包含最新已应用的 amendment_version。最终报告必须包含状态、证据、验证、阻塞和下一步。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。'
   } : {
     taskId: 'Task id', taskContract: 'Task contract', devPlan: 'Development plan', acceptancePlan: 'Acceptance plan',
-    amendments: 'Live amendments', checkpoints: 'Checkpoints dir', missing: 'not provided',
+    amendments: 'Live amendments', checkpoints: 'Checkpoints dir', missing: 'not provided', humanInput: "Answers a person gave to this task's questions (read them before continuing; they are authoritative)",
     reread: 'Before writing each checkpoint and before final completion, reread the live amendment file if it exists. Treat every recorded amendment as part of the task contract and acceptance criteria.',
     finish: 'Write a checkpoint when possible. Include the latest amendment_version applied. Finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.'
   };
@@ -179,6 +179,7 @@ const prompt = [
   \`${labels.acceptancePlan}: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || ${JSON.stringify(labels.missing)}}\`,
   \`${labels.amendments}: \${process.env.LOOP_LATEST_AMENDMENT_FILE || ${JSON.stringify(labels.missing)}}\`,
   \`${labels.checkpoints}: \${process.env.LOOP_CHECKPOINTS_DIR || ${JSON.stringify(labels.missing)}}\`,
+  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   contextWorkerInstructions(),
   ${JSON.stringify(labels.reread)},
@@ -195,7 +196,7 @@ process.exitCode = await observeOpenClawWorker(child);
 
 function wrapperSource({ queue, loopBin, language }) {
   const missingSourceError = text(language, 'loop route requires conversation metadata', 'loop 路由需要会话来源元数据');
-  const usage = text(language, 'Usage: node scripts/loops/openclaw-loop.mjs route --message "Use loop: task" [source metadata]', '用法：node scripts/loops/openclaw-loop.mjs route --message "走 loop：任务" [来源元数据]');
+  const usage = text(language, 'Usage: node scripts/loops/openclaw-loop.mjs route --message "Use Loop Engineering: task" [source metadata]', '用法：node scripts/loops/openclaw-loop.mjs route --message "走 loop：任务" [来源元数据]');
   const amendmentPattern = language === 'zh'
     ? '(?:继续(?:当前|这个)?\\s*loop|给(?:当前|这个)?\\s*loop\\s*(?:补充|增加|加)|补充当前\\s*loop)'
     : '(?:continue\\s+(?:the\\s+)?(?:current\\s+)?loop|amend\\s+(?:the\\s+)?(?:current\\s+)?loop|add\\s+(?:this\\s+)?amendment\\s+to\\s+(?:the\\s+)?(?:current\\s+)?loop)';
@@ -374,7 +375,7 @@ function instructionsBlock({ queue, language }) {
 ## Loop Engineering 会话路由
 
 - 仅路由明确要求使用 Loop 的请求。\`走 loop\` 表示入队并立即执行一次；只有 \`只入队\` 或 \`只排队\` 才不立即执行。
-- 如果 route 说没有入队（handle_directly 或只返回状态摘要），但用户确实明确要求用 Loop 执行，请把消息开头改成 \`走 loop：\` 后重新运行一次 route。
+- 如果 route 说没有入队（handle_directly 或只返回状态摘要），但用户确实明确要求用 Loop 执行，请把消息开头改成 \`走 loop：\` 后重新运行一次 route。回复问题的消息（\`LOOP <gate> <回答>\`）由 route 直接记录为回答，不要改写重发。
 - \`用 loop engineering\`、\`丢进 Ironman loop\`、\`loop Ironman\` 和 \`task-runner\` 也属于明确的 Loop 请求。
 - 从当前工作区运行 \`node scripts/loops/openclaw-loop.mjs route --message "<完整用户消息>"\`，并保留来源元数据。
 - 会话来源任务必须使用标准包装器。缺少来源元数据时必须失败关闭，不能退回手工入队或直接运行队列。
@@ -391,7 +392,7 @@ function instructionsBlock({ queue, language }) {
 ## Loop Engineering conversation routing
 
 - Route only explicit Loop Engineering requests. For example, \`Use Loop Engineering to fix this issue\` and \`Run this through Loop Engineering\` enqueue the request and immediately execute one tick.
-- If route reports that the message was not queued (handle_directly, or only a status summary) although the user explicitly asked for Loop Engineering, run route once more with the message starting with \`Use Loop Engineering:\`.
+- If route reports that the message was not queued (handle_directly, or only a status summary) although the user explicitly asked for Loop Engineering, run route once more with the message starting with \`Use Loop Engineering:\`. A reply to a question (\`LOOP <gate> <answer>\`) is recorded as the answer by route itself; never rewrite or re-route it.
 - \`Queue this only; do not run it yet\` suppresses immediate execution. \`Continue the current loop with this amendment: ...\` amends the active task instead of replacing it.
 - Treat explicit references to \`Loop Engineering\`, \`the loop\`, \`task-runner\`, or a named loop queue as Loop requests.
 - Run \`node scripts/loops/openclaw-loop.mjs route --message "<full user message>"\` from this workspace and preserve source metadata when available.

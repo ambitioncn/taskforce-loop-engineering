@@ -307,6 +307,7 @@ const prompt = [
   \`Acceptance plan: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || 'not provided'}\`,
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
+  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [${JSON.stringify(text(language, "Answers a person gave to this task's questions (read them before continuing; they are authoritative)", '人对本任务提问的回答（继续之前先读取，以此为准）'))} + ': ' + process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE] : []),
   // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
@@ -349,6 +350,8 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
     queued: text(language, 'Queued. The worker starts it within a minute; follow progress on the dashboard (loop-engineering dashboard-serve --root .).', '已入队。执行器会在一分钟内开始处理；可在仪表盘查看进度（loop-engineering dashboard-serve --root .）。'),
     superseded: text(language, 'Queued. The active task was asked to stop; the worker starts the new one when it has.', '已入队。已请求停止当前任务，停止后执行器会开始处理新任务。'),
     amended: text(language, 'Added to the active task; its worker reads the amendment.', '已补充到当前任务，执行中的任务会读取这条补充要求。'),
+    answered: text(language, 'Answer recorded; the task resumes within a minute.', '已记录回答，任务会在一分钟内继续。'),
+    notAnswered: text(language, 'Not recorded: no such question is waiting. Run pending to see the open questions.', '没有记录：没有等待这个回答的问题。运行 pending 查看待回答的问题。'),
     notQueued: text(language, 'Not queued: the router did not read this as an explicit Loop Engineering request. If the user did ask for Loop Engineering, run route again with the message starting with "Use Loop Engineering:"; otherwise handle it directly.', '未入队：路由没有把这条消息识别为明确的 Loop Engineering 请求。如果用户确实要求走 loop，请在消息开头加上"走 loop："后重新运行 route；否则直接处理。')
   };
   Object.assign(messages, {
@@ -392,8 +395,8 @@ if (command === 'route') {
   try { result = JSON.parse(routed.stdout); } catch {}
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
   else {
-    if (result.action === 'enqueued' || result.action === 'supersede_requested') await kick();
-    const note = { enqueued: messages.queued, supersede_requested: messages.superseded, active_task_amended: messages.amended, handle_directly: messages.notQueued }[result.action];
+    if (result.action === 'enqueued' || result.action === 'supersede_requested' || (result.action === 'gate_answered' && result.requeued)) await kick();
+    const note = { enqueued: messages.queued, supersede_requested: messages.superseded, active_task_amended: messages.amended, handle_directly: messages.notQueued, gate_answered: messages.answered, gate_not_found: messages.notAnswered, gate_reply_refused: messages.notAnswered }[result.action];
     if (rest.includes('--json')) console.log(JSON.stringify(note ? { ...result, message: note } : result, null, 2));
     else {
       if (result.action === 'summarize') console.log(JSON.stringify(result.summaries ?? [], null, 2));

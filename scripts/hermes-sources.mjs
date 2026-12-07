@@ -22,6 +22,7 @@ const prompt = [
   \`Acceptance plan: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || 'not provided'}\`,
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
+  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [${JSON.stringify(text(language, "Answers a person gave to this task's questions (read them before continuing; they are authoritative)", '人对本任务提问的回答（继续之前先读取，以此为准）'))} + ': ' + process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE] : []),
   // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
@@ -52,7 +53,10 @@ async function runWhenUnlocked(args, waitMs = 300000) { const deadline = Date.no
 if (command === 'route') {
   const messageIndex = rest.indexOf('--message'); const message = messageIndex >= 0 ? String(rest[messageIndex + 1] || '') : '';
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
-  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...rest]);
+  // Hermes has one account per platform: without it a question the task asks
+  // could not become a gate (gates need a complete source binding).
+  const account = rest.includes('--source-account') ? [] : ['--source-account', 'hermes'];
+  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
   const runCode = routeCode || queueOnly || amendment ? routeCode : await runWhenUnlocked(['run-queue', '--config', ${JSON.stringify(`configs/loops/queues/${queue}.json`)}, '--progress-notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
   const humanCode = await run(['queue-human-input-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);

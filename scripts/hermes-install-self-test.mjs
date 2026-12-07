@@ -36,6 +36,18 @@ const queue = JSON.parse(await readFile(path.join(root, 'configs/loops/queues/he
 const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8'); if (!instructions.includes('Use Loop Engineering to fix this issue') || !instructions.includes('Queue this only; do not run it yet') || /走 loop|只入队|只排队/.test(instructions)) throw new Error('Hermes English conversation instructions are missing or contain Chinese routing examples');
 const wrapper = await readFile(path.join(root, 'scripts/loops/hermes-loop.mjs'), 'utf8'); if (!wrapper.includes('queue') || !wrapper.includes('continue') || /只入队|只排队|继续当前/.test(wrapper)) throw new Error('Hermes English wrapper routing was not fully localized');
 if (!wrapper.includes('process.exitCode = tickCode;') || wrapper.includes('process.exitCode = tickCode || humanCode || terminalCode;')) throw new Error('Hermes scheduler health still depends on notification delivery');
+{
+  // A routed request gets an account even when the agent passes only channel
+  // and target, so a question the task asks can become a gate.
+  const routed = await run(process.execPath, [path.join(root, 'scripts/loops/hermes-loop.mjs'), 'route', '--message', 'Use Loop Engineering: fix the README typo. Queue this only; do not run it yet.', '--source-channel', 'telegram', '--source-target', 'telegram:12345', '--json']);
+  const inbox = path.join(root, 'runtime/loops/hermes-tasks/inbox');
+  const { readdir: listDir } = await import('node:fs/promises');
+  const [queued] = await listDir(inbox).catch(() => []);
+  if (routed.code !== 0 || !queued) throw new Error(`Hermes route did not queue: ${routed.stderr || routed.stdout}`);
+  const task = JSON.parse(await readFile(path.join(inbox, queued), 'utf8'));
+  if (task.source?.account !== 'hermes') throw new Error(`Hermes route did not record an account: ${JSON.stringify(task.source)}`);
+  const { rm: remove } = await import('node:fs/promises'); await remove(path.join(inbox, queued));
+}
 const dispatcher = await readFile(path.join(root, 'scripts/loops/hermes-loop-dispatch.mjs'), 'utf8'); if (!dispatcher.includes("'-z', prompt")) throw new Error('Hermes one-shot dispatcher missing');
 {
   // The one-shot worker is told the dispatch timeout so it checkpoints and finishes before the runner kills it.
