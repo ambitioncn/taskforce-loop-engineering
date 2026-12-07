@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixes from two reviews of 0.16.13 (its new code, and regressions for OpenClaw, Hermes and CLI users):
+
+- Chat routing: 0.16.13 dropped many ordinary orders that mention earlier context or a condition (把刚才那个任务丢进loop, 已经确认了走loop, 按计划走 loop, 不用确认了 走 loop, 昨天的bug用loop修复一下, 如果测试失败就用loop修复, "I want to use loop engineering…", "Let's use Loop Engineering…"), because a negation, past or hypothetical word anywhere before the order vetoed it. Those words now count only right before the order (我不想用loop…, 要是用loop…, 上周我们用loop…), and a doubt after it only as an interrogative (会不会, 合适不合适), a cost or duration question at the end, or a hedge (可能会). Text after a colon is the task for every order ("走 loop 修复：为什么…？"); a message starting with 走 loop, and "Use loop:", "Run this through the loop:" and "Continue the current loop …:", are explicit orders. 开始, 部署 and 上线 are order verbs. The OpenClaw and Hermes instructions tell the agent to re-route a missed explicit request with "走 loop：" / "Use Loop Engineering:".
+- Stopping the runner (an unloaded scheduled job, Ctrl+C, the WorkBuddy uninstall) in 0.16.13 judged the killed worker as a failed attempt: the task failed for good, and with retries a new worker could start and survive. A stop now ends the run like a lost lease: no retry and no judgement, the task stays active and the next run recovers it, and every worker alive at exit is stopped. A command with its own stop handler (dashboard-serve) exits cleanly again (0.16.13 exited 143), and others end by the signal, as a service manager expects.
+- The idle stop counted work outside the git checkout (another repository, gitignored output) as idle. A claimed file that the run modified now counts, wherever it is; claims of files that do not exist or were not touched still do not.
+- A next action that merely mentions reviews or approvals ("implement the user review form", "实现评论的人工审核功能") no longer stops the task for review; only a next action that is itself a review request does.
+- A later authorization settles an older gate only for the same action and, when both record one, the same authority. The WorkBuddy uninstall signals the queue runner only when the lock's process is a node process (macOS and Windows record no start time).
+- The OpenClaw doctor warns when the installed dispatcher predates the completion rules.
+
 ## 0.16.13 - 2026-12-07
 
 - WorkBuddy and Windows (from a review of 0.16.12):

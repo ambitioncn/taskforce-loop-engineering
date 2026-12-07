@@ -231,6 +231,9 @@ test('a later checkpoint recording the authorization settles the same gate on an
   assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production'] })]).outcome, 'ready_to_apply');
   // Silence is not an authorization.
   assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' } })]).outcome, 'project_in_progress');
+  // An authorization for another authority does not settle it.
+  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production\u0000finance sign-off'] })]).outcome, 'project_in_progress');
+  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production\u0000owner'] })]).outcome, 'ready_to_apply');
 });
 
 test('a checkpoint asking for a human review stops the task for review instead of finishing or continuing', async () => {
@@ -239,4 +242,63 @@ test('a checkpoint asking for a human review stops the task for review instead o
     await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
     assert.equal((await box.run()).status, 'ready_for_human_review', action);
   }
+});
+
+test('work outside the workspace counts: a claimed file the run modified is progress even in git', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const elsewhere = await mkdtemp(path.join(tmpdir(), 'loop-elsewhere-'));
+  const box = await setup(`(tick) => ({ files_changed: [${JSON.stringify(elsewhere)} + '/part' + tick + '.js'], project_completion: { status: 'in_progress' } })`);
+  const git = (...args) => execFileSync('git', args, { cwd: box.root, stdio: 'ignore' });
+  git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
+  await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
+  const statuses = [];
+  for (let i = 0; i < 4; i += 1) statuses.push((await box.run()).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
+});
+
+test('a stopped runner leaves the task for the next run: no failure, no retry, no surviving worker', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-stop-'));
+  const pids = path.join(root, 'pids');
+  const slow = path.join(root, 'slow.mjs');
+  await writeFile(slow, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n'); setTimeout(() => {}, 60000);`);
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  await writeFile(path.join(root, 'cfg.json'), JSON.stringify({ queue: 'q', dispatcher: `node '${slow}'`, retry: { maxAttempts: 3 } }));
+  const cli = spawn(process.execPath, [path.join(path.dirname(new URL(import.meta.url).pathname), '../bin/loop-engineering.mjs'), 'run-queue', '--root', root, '--config', 'cfg.json', '--json'], { cwd: root, stdio: 'ignore' });
+  const exited = new Promise((resolve) => cli.on('exit', (code, signal) => resolve({ code, signal })));
+  for (let i = 0; i < 200 && !(await readFile(pids, 'utf8').catch(() => '')).trim(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  cli.kill('SIGTERM');
+  assert.deepEqual(await exited, { code: null, signal: 'SIGTERM' }, 'ends the way SIGTERM would');
+  const workers = (await readFile(pids, 'utf8')).trim().split('\n').map(Number);
+  assert.equal(workers.length, 1, 'no retry started');
+  const gone = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  for (let i = 0; i < 100 && !workers.every(gone); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(workers.every(gone), 'no worker survives');
+  assert.equal((await readdir(path.join(root, 'runtime/loops/q/active'))).length, 1, 'the task stays active');
+  assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/failed')).catch(() => []), []);
+  // The next run recovers it as an orphan and runs it again.
+  const worker = path.join(root, 'done.mjs');
+  await writeFile(worker, 'process.exit(0)');
+  const next = await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(next.processed, true);
+  assert.ok(next.orphanRecovered?.length === 1 || next.run, JSON.stringify(next.status));
+});
+
+test('a next action that merely mentions reviews or approvals is not a review request', async () => {
+  for (const action of ['implement the user review form and star ratings', 'add the manual approval workflow for refunds', 'write tests for the owner approval API', '实现评论的人工审核功能', '请继续实现验收脚本']) {
+    const box = await setup(`() => ({ files_changed: ['src/a.js'], risks: ['not finished'], next_action: ${JSON.stringify(action)} })`);
+    await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
+    assert.equal((await box.run()).status, 'project_in_progress', action);
+  }
+});
+
+test('a command with its own stop handler (dashboard-serve) still exits cleanly on SIGTERM', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-dash-'));
+  const cli = spawn(process.execPath, [path.join(path.dirname(new URL(import.meta.url).pathname), '../bin/loop-engineering.mjs'), 'dashboard-serve', '--root', root, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise((resolve) => { cli.stdout.once('data', resolve); setTimeout(resolve, 3000); });
+  const exited = new Promise((resolve) => cli.on('exit', (code, signal) => resolve({ code, signal })));
+  cli.kill('SIGTERM');
+  assert.deepEqual(await exited, { code: 0, signal: null });
 });
