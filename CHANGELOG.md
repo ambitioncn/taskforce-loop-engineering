@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Finishing tasks: a task with nothing left to do no longer re-runs its tests forever.
+  - Workers were never told how to end a project: the final judge settles a project only on `project_completion: accepted`, which no prompt or plan mentioned, so each continuation ran the tests again, wrote another accepted checkpoint (a new milestone, so it counted as progress) and continued, with no limit. The development plan now carries `completion_rules` (how to mark a task or project complete, and not to re-run verification already accepted), and the OpenClaw, Hermes and WorkBuddy dispatcher prompts point the worker at them.
+  - A continuation whose checkpoints change no files counts as idle; after `retry.maxIdleContinuations` idle continuations in a row (default 3), or `retry.maxProjectContinuations` continuations since the last review (default 50), the task stops as `ready_for_human_review` with the reason in its final judgement, instead of continuing.
+  - Free-text terminal next actions (`None`, `no further action`, `done`, `无`, `已完成`, ...) next to a residual risk no longer reopen a finished task as a continuation.
+  - Dispatchers installed by earlier versions keep the old prompt (the Hermes and WorkBuddy doctors report them as outdated); rerun the OpenClaw, Hermes or WorkBuddy installer with `--confirm-install --force` to pick up the new one. The runner-side changes apply without reinstalling.
+
 ## 0.16.11 - 2026-12-07
 
 - WorkBuddy integration (macOS; Windows experimental):
