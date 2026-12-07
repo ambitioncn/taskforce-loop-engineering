@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { buildFinalJudgement, enqueueTask, runQueueOnce } from '../lib/core.mjs';
 
 const PROJECT = '开发完整项目并完成整体目标';
 
@@ -110,4 +110,33 @@ test('a project that keeps changing files continues; an explicit maxProjectConti
   const mixedStatuses = [];
   for (let i = 0; i < 4; i += 1) mixedStatuses.push((await mixed.run()).status);
   assert.deepEqual(mixedStatuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
+});
+
+test('a completion claim after several milestones settles the project; older in-progress milestones do not contest it', async () => {
+  const box = await setup(`(tick) => ({ files_changed: ['src/part' + tick + '.js'], project_completion: tick >= 2 ? { status: 'accepted', summary: 'all deliverables done' } : { status: 'in_progress', remaining: ['part ' + (tick + 1)] }, next_action: tick >= 2 ? 'complete' : 'continue' })`);
+  await enqueueTask(box.root, { queue: 'cq', title: 'project', task: '整体项目：做一个小工具' });
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'completed']);
+  assert.equal((await box.run()).processed, false);
+});
+
+test('a task that once asked to continue finishes when a later checkpoint says complete', async () => {
+  const box = await setup(`(tick) => ({ files_changed: ['src/' + tick + '.js'], risks: tick === 0 ? ['the settings page is not done'] : [], next_action: tick === 0 ? 'build the settings page' : 'complete' })`);
+  await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  assert.deepEqual([(await box.run()).status, (await box.run()).status], ['project_in_progress', 'completed']);
+});
+
+test('the newest checkpoint decides: a newer in-progress status still contests an older claim', () => {
+  const plan = { rubric: [], automation: [] };
+  const review = (o) => ({ status: 'accepted', taskId: 't1', checkpointRisks: [], deferredGates: [], verification: ['npm test'], ...o });
+  const judge = (reviews) => buildFinalJudgement({ task_id: 't1', task_scope: 'project', requires_human_gate: false }, plan,
+    { checkpoints: [{ id: 'cp1' }, { id: 'cp2' }] }, { count: reviews.length }, { reviews }, { dispatchStatus: 'completed' });
+  const older = review({ checkpointId: 'cp1', milestoneId: 'cp1', sequence: 1, checkpointCreatedAt: '2026-01-01T00:00:00Z', projectCompletion: { status: 'in_progress' } });
+  const newer = review({ checkpointId: 'cp2', milestoneId: 'cp2', sequence: 2, checkpointCreatedAt: '2026-01-02T00:00:00Z', projectCompletion: { status: 'accepted' } });
+  assert.equal(judge([older, newer]).outcome, 'ready_to_apply');
+  const reversed = [{ ...older, projectCompletion: { status: 'accepted' } }, { ...newer, projectCompletion: { status: 'in_progress' } }];
+  assert.equal(judge(reversed).outcome, 'project_in_progress');
+  // Clocks that disagree keep both current, so they never settle the project.
+  assert.equal(judge([{ ...older, sequence: 3 }, newer]).outcome, 'project_in_progress');
 });
