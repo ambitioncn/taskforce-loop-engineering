@@ -151,7 +151,7 @@ so durable queue continuity does not depend on resuming a Hermes Cron session. A
 
 ### WorkBuddy Integration (macOS)
 
-In WorkBuddy, a WorkBuddy scheduled task runs the queue scheduler and the standalone CodeBuddy CLI works each task. The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers (it writes workspace files and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace and which offers the install in workspaces that do not have it yet; no system services):
+In WorkBuddy, conversations only queue requests; a macOS LaunchAgent runs the queue scheduler every minute outside WorkBuddy, and the standalone CodeBuddy CLI works each task (WorkBuddy's sandbox hides the CodeBuddy login from commands it runs, so tasks cannot run inside WorkBuddy). The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers. It writes workspace files, the LaunchAgent `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`, and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace and which offers the install in workspaces that do not have it yet:
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
@@ -160,7 +160,7 @@ loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
 loop-engineering-workbuddy-smoke --root /path/to/workspace
 ```
 
-The installer prints the message the user sends WorkBuddy, with the workspace open, to create the scheduled task (hourly by default: WorkBuddy runs a scheduled task at most once an hour, so a queued task can wait up to an hour unless the user asks to run it now with `node scripts/loops/workbuddy-loop.mjs run-once`); do not write WorkBuddy's own databases. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall` (add `--remove-user-skill` only when no other workspace should keep Loop Engineering in WorkBuddy), and ask the user to delete the scheduled task in WorkBuddy. Windows is not supported yet.
+`node scripts/loops/workbuddy-loop.mjs route --message "..."` queues the request and kicks the LaunchAgent, so it starts within a minute; do not create a WorkBuddy scheduled task, and do not run `run-once` or `scheduler-tick` from WorkBuddy. If launchd refuses to load the agent when the install runs from WorkBuddy, ask the user to rerun it with `--confirm-install --force` in Terminal. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, which also unloads the LaunchAgent (add `--remove-user-skill` only when no other workspace should keep Loop Engineering in WorkBuddy). Windows is not supported yet.
 
 ## Cross-interface Human Gates
 

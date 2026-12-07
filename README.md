@@ -351,18 +351,19 @@ the recorded `--dashboard-listen` and `--allowed-host` values); to change
 
 ## WorkBuddy installer (macOS)
 
-[WorkBuddy](https://www.workbuddy.cn/) drives the loop: a WorkBuddy scheduled
-task runs the queue scheduler in the workspace, and each queued task is worked
-by the standalone CodeBuddy CLI. WorkBuddy's bundled CLI cannot be the worker,
-because it only receives credentials when the WorkBuddy app starts it, so
-install and log in the standalone CLI once:
+In [WorkBuddy](https://www.workbuddy.cn/) you ask for Loop Engineering in a
+conversation; WorkBuddy queues the request, and a macOS LaunchAgent runs the
+queue outside WorkBuddy, working each task with the standalone CodeBuddy CLI.
+This is the same split as the OpenClaw and Hermes integrations (the chat app
+queues, a system timer runs), with launchd in place of a systemd user timer.
+Install and log in the standalone CLI once:
 
 ```bash
 npm install -g @tencent-ai/codebuddy-code
 codebuddy   # type /login, finish signing in, then /exit
 ```
 
-Then plan, install, check and smoke-test the integration:
+Then plan, install, check and smoke-test the integration, in Terminal:
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
@@ -371,48 +372,57 @@ loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
 loop-engineering-workbuddy-smoke --root /path/to/workspace
 ```
 
-The confirmed install writes the queue config, `scripts/loops/workbuddy-loop-dispatch.mjs`
-(the worker dispatcher), `scripts/loops/workbuddy-loop.mjs` (route, run-once and
-scheduler-tick) and an install manifest in the workspace, plus the user-level
-skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`, which WorkBuddy
-shows in its Skills panel and loads in every workspace. The skill is the same
-for all workspaces: in one that has the integration it routes Loop Engineering
-requests; in one that does not, it offers to install it there (plan first,
-`--confirm-install` only after the user agrees). It installs no system
-services. It prints the message
-to send WorkBuddy, with this workspace open, to create the scheduled task
-(every hour by default, `--automation-hours N`; WorkBuddy runs a scheduled
-task at most once an hour): WorkBuddy keeps scheduled tasks in its own
-database, which other programs should not write. Each scheduled run is a
-WorkBuddy agent turn, so a longer interval uses less of the account's quota.
-The queue's scheduler heartbeat allows three missed runs before `doctor`
-reports `scheduler_missing`.
+The confirmed install writes, in the workspace, the queue config,
+`scripts/loops/workbuddy-loop-dispatch.mjs` (the worker dispatcher),
+`scripts/loops/workbuddy-loop.mjs` (`route`, `run-once`, `scheduler-tick` and
+`kick`) and an install manifest. Outside it, it writes:
 
+- a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
+  (one per workspace and queue), which runs `scheduler-tick` every minute and
+  is loaded with `launchctl bootstrap`. Its log is
+  `runtime/loops/<queue>/scheduler/launchd.log`.
+- the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`,
+  which WorkBuddy shows in its Skills panel and loads in every workspace. In a
+  workspace with the integration it routes Loop Engineering requests; in one
+  without, it offers to install it there (plan first, `--confirm-install` only
+  after the user agrees). A skill of that name you wrote yourself is not
+  overwritten without `--force`.
+
+Why the work does not run inside WorkBuddy: WorkBuddy's sandbox asks before any
+command reads the CodeBuddy login
+(`~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`), and
+nobody can answer for a background command, so the CLI runs logged out there;
+WorkBuddy scheduled tasks also run at most once an hour. No WorkBuddy
+scheduled task is needed.
+
+- `route` queues an explicit request and asks launchd to run the agent at once
+  (`launchctl kickstart`); the tick it starts runs the queue even after idle
+  backoff. If launchd does not answer, the next minute's tick does. `route`
+  reports whether the request was queued, amended the active task, or was not
+  queued because it is not an explicit Loop Engineering request.
 - The dispatcher runs `codebuddy -p --output-format json --permission-mode auto`
-  (`--permission-mode` and `--model` are installer options). It strips the
-  `CODEBUDDY_*` variables WorkBuddy's shell sets, and counts a turn as done only
+  (`--permission-mode` and `--model` are installer options). It strips any
+  `CODEBUDDY_*` variables a WorkBuddy shell sets, and counts a turn as done only
   when the CLI's JSON transcript ends in a successful result: the CLI exits 0
   even when it is not logged in, which stops the task as `needs_human_input`
   with the `/login` instruction.
-- Routing from a WorkBuddy conversation only queues the request; the next
-  scheduled run executes it (up to an hour later), or
-  `node scripts/loops/workbuddy-loop.mjs run-once` starts it at once.
 - Human gates and progress go to the operator dashboard
   (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
   WeChat notification channel.
-- The doctor checks the files, queue wiring, the CodeBuddy CLI and (with
-  `--probe`, one tiny real call) its login, and warns when the scheduled task
-  has not run recently. The installers refuse, even with `--force`, a queue that
-  the OpenClaw or Hermes integration of the workspace manages.
-- Windows is not supported yet: the runner starts workers through `/bin/sh`
-  and POSIX process groups.
+- The doctor checks the files, queue wiring, the user skill, that the
+  LaunchAgent exists and is loaded, the CodeBuddy CLI and (with `--probe`, one
+  tiny real call) its login, and warns when the scheduler has not ticked in five
+  minutes. The installers refuse, even with `--force`, a queue that the
+  OpenClaw or Hermes integration of the workspace manages.
+- If the install is started from WorkBuddy and launchd refuses to load the
+  agent, rerun it with `--confirm-install --force` in Terminal.
+- Windows is not supported yet.
 
 Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
 --action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
-removes only unchanged managed files, keeps queue runtime and evidence, and
-reminds you to delete the scheduled task in WorkBuddy. The user-level skill
-stays, since it serves every workspace; add `--remove-user-skill` to remove it
-too.
+unloads and removes the LaunchAgent, removes only unchanged managed files and
+keeps queue runtime and evidence. The user-level skill stays, since it serves
+every workspace; add `--remove-user-skill` to remove it too.
 
 ## Commands
 
