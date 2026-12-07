@@ -149,6 +149,19 @@ an LLM call. Preserve source metadata and pass `--source-target` in Hermes
 `platform:chat_id[:thread_id]` format. The managed systemd scheduler owns wakeups
 so durable queue continuity does not depend on resuming a Hermes Cron session. After a package upgrade, rerun the Hermes doctor: it warns when a generated dispatcher, wrapper or notifier is out of date or was edited, and names the installer command that regenerates it (`--force` also rewrites the queue config, scheduler units and managed `AGENTS.md` block). Workers receive the dispatch timeout as `LOOP_TURN_TIMEOUT_MS` and should checkpoint and finish or hand off by about 80% of it.
 
+### WorkBuddy Integration (macOS)
+
+In WorkBuddy, conversations only queue requests; a macOS LaunchAgent runs the queue scheduler every minute outside WorkBuddy, and the standalone CodeBuddy CLI works each task (WorkBuddy's sandbox hides the CodeBuddy login from commands it runs, so tasks cannot run inside WorkBuddy). The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers. It writes workspace files, the LaunchAgent `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`, and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace and which offers the install in workspaces that do not have it yet:
+
+```bash
+loop-engineering-workbuddy-install --root /path/to/workspace
+loop-engineering-workbuddy-install --root /path/to/workspace --confirm-install
+loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
+loop-engineering-workbuddy-smoke --root /path/to/workspace
+```
+
+`node scripts/loops/workbuddy-loop.mjs route --message "..."` queues the request and kicks the LaunchAgent, so it starts within a minute; do not create a WorkBuddy scheduled task, and do not run `run-once` or `scheduler-tick` from WorkBuddy. If launchd refuses to load the agent when the install runs from WorkBuddy, ask the user to rerun it with `--confirm-install --force` in Terminal. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, which also unloads the LaunchAgent (add `--remove-user-skill` only when no other workspace should keep Loop Engineering in WorkBuddy). Windows is not supported yet.
+
 ## Cross-interface Human Gates
 
 Dashboard and chat approvals use one Gate Command core and one authoritative gate artifact. Cards must show project/task, Gate ID, action, reason, impact, risk, cost/budget, evidence, Dashboard URL, expiry and generation; processed cards are refreshed disabled. Only card buttons or exact card-bound `/approve gate_<id>@<generation>`, `/reject gate_<id>@<generation>` and `/request_revision gate_<id>@<generation> <reason>` replies may mutate a gate. Ordinary chat, quotes, forwards, screenshots and ordinal phrases fail closed as `ignored_untrusted_chat`; `/show_gate gate_<id>` is display-only.

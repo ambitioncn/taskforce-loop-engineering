@@ -349,6 +349,81 @@ installer with `--confirm-install --force` (the doctor prints the command with
 the recorded `--dashboard-listen` and `--allowed-host` values); to change
 `--queue`, uninstall first.
 
+## WorkBuddy installer (macOS)
+
+In [WorkBuddy](https://www.workbuddy.cn/) you ask for Loop Engineering in a
+conversation; WorkBuddy queues the request, and a macOS LaunchAgent runs the
+queue outside WorkBuddy, working each task with the standalone CodeBuddy CLI.
+This is the same split as the OpenClaw and Hermes integrations (the chat app
+queues, a system timer runs), with launchd in place of a systemd user timer.
+Install and log in the standalone CLI once:
+
+```bash
+npm install -g @tencent-ai/codebuddy-code
+codebuddy   # type /login, finish signing in, then /exit
+```
+
+Then plan, install, check and smoke-test the integration, in Terminal:
+
+```bash
+loop-engineering-workbuddy-install --root /path/to/workspace
+loop-engineering-workbuddy-install --root /path/to/workspace --confirm-install
+loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
+loop-engineering-workbuddy-smoke --root /path/to/workspace
+```
+
+The confirmed install writes, in the workspace, the queue config,
+`scripts/loops/workbuddy-loop-dispatch.mjs` (the worker dispatcher),
+`scripts/loops/workbuddy-loop.mjs` (`route`, `run-once`, `scheduler-tick` and
+`kick`) and an install manifest. Outside it, it writes:
+
+- a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
+  (one per workspace and queue), which runs `scheduler-tick` every minute and
+  is loaded with `launchctl bootstrap`. Its log is
+  `runtime/loops/<queue>/scheduler/launchd.log`.
+- the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`,
+  which WorkBuddy shows in its Skills panel and loads in every workspace. In a
+  workspace with the integration it routes Loop Engineering requests; in one
+  without, it offers to install it there (plan first, `--confirm-install` only
+  after the user agrees). A skill of that name you wrote yourself is not
+  overwritten without `--force`.
+
+Why the work does not run inside WorkBuddy: WorkBuddy's sandbox asks before any
+command reads the CodeBuddy login
+(`~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`), and
+nobody can answer for a background command, so the CLI runs logged out there;
+WorkBuddy scheduled tasks also run at most once an hour. No WorkBuddy
+scheduled task is needed.
+
+- `route` queues an explicit request and asks launchd to run the agent at once
+  (`launchctl kickstart`); the tick it starts runs the queue even after idle
+  backoff. If launchd does not answer, the next minute's tick does. `route`
+  reports whether the request was queued, amended the active task, or was not
+  queued because it is not an explicit Loop Engineering request.
+- The dispatcher runs `codebuddy -p --output-format json --permission-mode auto`
+  (`--permission-mode` and `--model` are installer options). It strips any
+  `CODEBUDDY_*` variables a WorkBuddy shell sets, and counts a turn as done only
+  when the CLI's JSON transcript ends in a successful result: the CLI exits 0
+  even when it is not logged in, which stops the task as `needs_human_input`
+  with the `/login` instruction.
+- Human gates and progress go to the operator dashboard
+  (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
+  WeChat notification channel.
+- The doctor checks the files, queue wiring, the user skill, that the
+  LaunchAgent exists and is loaded, the CodeBuddy CLI and (with `--probe`, one
+  tiny real call) its login, and warns when the scheduler has not ticked in five
+  minutes. The installers refuse, even with `--force`, a queue that the
+  OpenClaw or Hermes integration of the workspace manages.
+- If the install is started from WorkBuddy and launchd refuses to load the
+  agent, rerun it with `--confirm-install --force` in Terminal.
+- Windows is not supported yet.
+
+Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
+--action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
+unloads and removes the LaunchAgent, removes only unchanged managed files and
+keeps queue runtime and evidence. The user-level skill stays, since it serves
+every workspace; add `--remove-user-skill` to remove it too.
+
 ## Commands
 
 ```bash

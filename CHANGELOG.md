@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- WorkBuddy integration (macOS):
+  - New `loop-engineering-workbuddy-install`, `-doctor`, `-smoke` and `-manage`. WorkBuddy conversations queue requests through a skill; a macOS LaunchAgent runs the queue scheduler every minute outside WorkBuddy, and each task is worked by the standalone CodeBuddy CLI (`npm install -g @tencent-ai/codebuddy-code`, logged in once with `/login`), run non-interactively by a generated dispatcher. Tasks cannot run inside WorkBuddy: its sandbox asks before a command reads the CodeBuddy login, which a background command cannot answer, and its scheduled tasks run at most hourly. WorkBuddy's bundled CLI cannot be the worker either: it only receives credentials when the WorkBuddy app starts it.
+  - The installer writes the queue config, dispatcher, wrapper (`route`, `run-once`, `scheduler-tick`, `kick`) and a manifest in the workspace; the LaunchAgent `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist` (loaded with `launchctl bootstrap`; a reinstall leaves an unchanged, loaded agent running); and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace: it routes requests where the integration is installed and offers the install, plan first, where it is not. A skill of that name the user wrote is not overwritten without `--force`. If launchd refuses to load the agent (as WorkBuddy's sandbox can), the install fails and says to rerun it in Terminal.
+  - `route` reports what the router did (queued, amended, or not queued because the message is not an explicit Loop Engineering request), and for a queued request asks launchd to run the agent at once; that tick runs the queue even after idle backoff, and otherwise the next minute's tick does.
+  - The dispatcher strips any `CODEBUDDY_*` variables a WorkBuddy shell sets and counts a turn as done only when the CLI's JSON output ends in a successful result: the CLI exits 0 when it is not logged in, which now stops the task as `needs_human_input` with the `/login` instruction.
+  - The doctor checks the files, the user skill, that the LaunchAgent exists and is loaded, the CodeBuddy CLI and (with `--probe`) its login, and warns when the scheduler has not ticked for five minutes. The manager unloads and removes the LaunchAgent and keeps the user skill unless `--remove-user-skill`.
+  - Notifications and human gates use the operator dashboard. Windows is not supported yet.
+  - The installers' queue conflict check covers any pair of integrations: OpenClaw, Hermes and WorkBuddy refuse, even with `--force`, a queue another integration of the workspace manages.
+
 ## 0.16.10 - 2026-12-02
 
 - Code queue finish (CRLF and records):
