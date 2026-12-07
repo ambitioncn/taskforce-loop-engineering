@@ -2106,6 +2106,23 @@ async function routeMessageCommand(args) {
     console.log(`enqueue: ${result.enqueue ? 'yes' : 'no'}`);
     if (result.action) console.log(`action: ${result.action}`);
     if (result.file) console.log(`task: ${result.file}`);
+    // One line a person (or the chat agent relaying it) can read, in the
+    // queue's language.
+    let language = args.language;
+    if (!language && args.queue) language = await readFile(path.join(args.root, 'configs', 'loops', 'queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
+    const zh = language === 'zh';
+    const notes = {
+      enqueued: zh ? '已入队。' : 'Queued.',
+      supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
+      active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
+      summarize: zh ? '这是状态查询，没有入队。' : 'A status question: nothing was queued.',
+      handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
+      gate_answered: zh ? '已记录回答，任务会继续。' : 'Answer recorded; the task resumes.',
+      gate_not_found: zh ? '没有等待这个回答的问题。' : 'No such question is waiting.',
+      gate_reply_refused: zh ? '这个问题是在另一个会话里提出的，请在那里回答。' : 'This question was asked in another conversation; answer it there.'
+    };
+    const note = result.action ? notes[result.action] : (result.enqueue ? null : notes.handle_directly);
+    if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
   }
   return 0;
 }

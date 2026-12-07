@@ -456,7 +456,7 @@ await assert.rejects(
     queue: amendmentQueue,
     message: '继续当前 loop，补充要求：任务结束后不应再接受补充'
   }),
-  /No active loop task exists to amend/
+  /No running or queued loop task exists to amend/
 );
 
 const terminalFile = path.join(root, run.taskPath);

@@ -124,3 +124,25 @@ test('a missing queue config or dispatcher script is reported clearly, and no ta
   const status = JSON.parse((await run(['queue-status', '--root', root, '--queue', 'q', '--json'], root)).stdout);
   assert.equal(status.queued, 1, 'the task is still queued');
 });
+
+test('an amendment with nothing running reaches the newest queued task from that conversation', async () => {
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-queued-'));
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'readme', task: 'Fix the README typo.', ...source });
+  const amended = await routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：也修一下 docs/README.md', ...source });
+  assert.equal(amended.action, 'active_task_amended');
+  assert.equal(amended.taskId, task.id);
+  await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：x', sourceChannel: 'feishu', sourceTarget: 'chat:2', sourceAccount: 'main' }), /No running or queued loop task/);
+});
+
+test('a revision of a routed task keeps its risk assessment', async () => {
+  const { queueRevisionNext } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-rev-risk-'));
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(1)');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'fix', task: 'Fix the login bug.', riskAssessment: 'model_assessed', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0, retry: { maxAttempts: 1 } });
+  const next = await queueRevisionNext(root, 'q', task.id, {});
+  const child = JSON.parse(await readFile(path.join(root, next.file ?? next.taskFile ?? next.enqueued?.file), 'utf8'));
+  assert.equal(child.riskAssessment, 'model_assessed');
+});
