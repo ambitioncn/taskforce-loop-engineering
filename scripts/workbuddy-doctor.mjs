@@ -38,10 +38,10 @@ function generatedFileWarnings({ root, manifest, queue, installed }) {
   const loopBin = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
   const language = manifest.language === 'zh' ? 'zh' : 'en';
   const expected = {
-    queueConfig: queueConfigSource({ queue, language }),
+    queueConfig: queueConfigSource({ queue, language, automationHours: manifest.automationHours }),
     dispatcher: dispatcherSource({ codebuddyBin: manifest.codebuddyBin, permissionMode: manifest.permissionMode, model: manifest.model ?? null, language }),
     wrapper: wrapperSource({ queue, loopBin, language }),
-    skill: skillSource({ queue, language, automationMinutes: manifest.automationMinutes })
+    skill: skillSource({ queue, language, automationHours: manifest.automationHours })
   };
   const warnings = [];
   for (const [kind, content] of Object.entries(expected)) {
@@ -95,7 +95,7 @@ async function main() {
   const state = await readFile(path.join(args.root, 'runtime/loops', args.queue, 'scheduler', 'state.json'), 'utf8').then(JSON.parse).catch(() => null);
   const tickedAt = Date.parse(state?.generatedAt ?? '');
   const ageMinutes = Number.isFinite(tickedAt) ? Math.round((Date.now() - tickedAt) / 60000) : null;
-  const maxMinutes = Math.max(45, 3 * Number(manifest?.automationMinutes ?? 15));
+  const maxMinutes = 3 * 60 * Number(manifest?.automationHours ?? 1);
   if (ageMinutes === null) warnings.push({ id: 'scheduled_task_not_seen', detail: 'The WorkBuddy scheduled task has not run yet. Open this workspace in WorkBuddy and create it (the installer printed the message to send).' });
   else if (ageMinutes > maxMinutes) warnings.push({ id: 'scheduled_task_stale', detail: `The last scheduled tick was ${ageMinutes} minutes ago; check that WorkBuddy is running and its scheduled task is enabled.` });
   const sharedQueue = await sharedQueueAdvice({ root: args.root, platform: 'workbuddy', queue: args.queue });

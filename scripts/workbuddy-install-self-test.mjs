@@ -56,6 +56,9 @@ test('the installer only plans without --confirm-install and writes the integrat
   assert.equal(installed.code, 0, installed.stderr);
   const report = JSON.parse(installed.stdout);
   assert.match(report.automation.instruction, /scheduler-tick --json/);
+  // WorkBuddy runs a scheduled task at most once an hour.
+  assert.match(report.automation.instruction, /every hour, run exactly/);
+  assert.equal(report.automation.intervalHours, 1);
   for (const file of ['configs/loops/queues/agent-tasks.json', 'scripts/loops/workbuddy-loop-dispatch.mjs', 'scripts/loops/workbuddy-loop.mjs', '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md', 'runtime/loop-engineering-workbuddy-install.json']) {
     assert.ok(await exists(path.join(box.root, file)), file);
   }
@@ -63,9 +66,18 @@ test('the installer only plans without --confirm-install and writes the integrat
   assert.match(skill, /^---\nname: taskforce-loop-workbuddy\ndescription: /, 'WorkBuddy needs the folder name in the frontmatter');
   const queue = JSON.parse(await readFile(path.join(box.root, 'configs/loops/queues/agent-tasks.json'), 'utf8'));
   assert.equal(queue.dispatcher, 'node scripts/loops/workbuddy-loop-dispatch.mjs');
+  assert.equal(queue.scheduler.heartbeatMaxAge, '3h', 'three missed hourly ticks before scheduler_missing');
   // A rerun without --force refuses to overwrite; with --force it upgrades.
   assert.equal((await box.install('--confirm-install')).code, 1);
   assert.equal((await box.install('--confirm-install', '--force')).code, 0);
+  const slow = await box.install('--confirm-install', '--force', '--automation-hours', '2', '--json');
+  assert.equal(slow.code, 0, slow.stderr);
+  assert.match(JSON.parse(slow.stdout).automation.instruction, /every 2 hours/);
+  assert.equal(JSON.parse(await readFile(path.join(box.root, 'configs/loops/queues/agent-tasks.json'), 'utf8')).scheduler.heartbeatMaxAge, '6h');
+  const doctor = await box.doctor();
+  assert.ok(!doctor.report.warnings.some((w) => w.id.startsWith('generated_file_')), JSON.stringify(doctor.report.warnings));
+  const tooFast = await box.install('--automation-hours', '0');
+  assert.equal(tooFast.code, 1); assert.match(tooFast.stderr, /--automation-hours must be an integer from 1 to 24/);
 });
 
 test('the installer rejects an unknown permission mode and a missing CodeBuddy CLI', async () => {

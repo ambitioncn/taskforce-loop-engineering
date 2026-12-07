@@ -160,7 +160,7 @@ loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
 loop-engineering-workbuddy-smoke --root /path/to/workspace
 ```
 
-The installer prints the message the user sends WorkBuddy, with the workspace open, to create the scheduled task; do not write WorkBuddy's own databases. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, and ask the user to delete the scheduled task in WorkBuddy. Windows is not supported yet.
+The installer prints the message the user sends WorkBuddy, with the workspace open, to create the scheduled task (hourly by default: WorkBuddy runs a scheduled task at most once an hour, so a queued task can wait up to an hour unless the user asks to run it now with `node scripts/loops/workbuddy-loop.mjs run-once`); do not write WorkBuddy's own databases. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, and ask the user to delete the scheduled task in WorkBuddy. Windows is not supported yet.
 
 ## Cross-interface Human Gates
 

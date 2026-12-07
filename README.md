@@ -376,10 +376,12 @@ The confirmed install writes the queue config, `scripts/loops/workbuddy-loop-dis
 scheduler-tick), the workspace skill `.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`
 and an install manifest. It installs no system services. It prints the message
 to send WorkBuddy, with this workspace open, to create the scheduled task
-(every 15 minutes by default, `--automation-minutes N`): WorkBuddy keeps
-scheduled tasks in its own database, which other programs should not write.
-Each scheduled run is a WorkBuddy agent turn, so a longer interval uses less of
-the account's quota.
+(every hour by default, `--automation-hours N`; WorkBuddy runs a scheduled
+task at most once an hour): WorkBuddy keeps scheduled tasks in its own
+database, which other programs should not write. Each scheduled run is a
+WorkBuddy agent turn, so a longer interval uses less of the account's quota.
+The queue's scheduler heartbeat allows three missed runs before `doctor`
+reports `scheduler_missing`.
 
 - The dispatcher runs `codebuddy -p --output-format json --permission-mode auto`
   (`--permission-mode` and `--model` are installer options). It strips the
@@ -388,8 +390,8 @@ the account's quota.
   even when it is not logged in, which stops the task as `needs_human_input`
   with the `/login` instruction.
 - Routing from a WorkBuddy conversation only queues the request; the next
-  scheduled run executes it, or `node scripts/loops/workbuddy-loop.mjs run-once`
-  starts it at once.
+  scheduled run executes it (up to an hour later), or
+  `node scripts/loops/workbuddy-loop.mjs run-once` starts it at once.
 - Human gates and progress go to the operator dashboard
   (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
   WeChat notification channel.

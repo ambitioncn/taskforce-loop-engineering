@@ -16,7 +16,12 @@ export const text = (language, en, zh) => language === 'zh' ? zh : en;
 
 export const SKILL_NAME = 'taskforce-loop-workbuddy';
 export const PERMISSION_MODES = ['auto', 'acceptEdits', 'default', 'dontAsk', 'bypassPermissions'];
-export const DEFAULT_AUTOMATION_MINUTES = 15;
+// WorkBuddy runs a scheduled task at most once an hour.
+export const DEFAULT_AUTOMATION_HOURS = 1;
+
+function every(language, hours) {
+  return hours === 1 ? text(language, 'every hour', '每小时') : text(language, `every ${hours} hours`, `每 ${hours} 小时`);
+}
 
 // Where the installer writes each file; the manager computes the same paths
 // instead of trusting the ones a workspace manifest records.
@@ -31,7 +36,7 @@ export function workbuddyFiles(root, queue) {
   };
 }
 
-export function queueConfigSource({ queue, language }) {
+export function queueConfigSource({ queue, language, automationHours = DEFAULT_AUTOMATION_HOURS }) {
   return `${JSON.stringify({
     queue,
     language,
@@ -41,8 +46,9 @@ export function queueConfigSource({ queue, language }) {
     timeoutMs: 1800000,
     leaseMs: 1860000,
     staleActiveMs: 3600000,
-    // A WorkBuddy scheduled task ticks every few minutes, not every minute.
-    scheduler: { required: true, heartbeatMaxAge: '45m', initialInterval: '5m', minInterval: '5m', maxInterval: '4h', speedupFactor: 0.5, backoffFactor: 2, idleBackoffFactor: 2, humanGateBackoffFactor: 3, longRunHeadroomFactor: 1.25, jitter: '10s' },
+    // The WorkBuddy scheduled task ticks once every automationHours; doctor
+    // reports scheduler_missing after three missed ticks.
+    scheduler: { required: true, heartbeatMaxAge: `${3 * automationHours}h`, initialInterval: '5m', minInterval: '5m', maxInterval: '4h', speedupFactor: 0.5, backoffFactor: 2, idleBackoffFactor: 2, humanGateBackoffFactor: 3, longRunHeadroomFactor: 1.25, jitter: '10s' },
     retry: { maxAttempts: 1, runtimeRecoveryMaxAttempts: 2, sessionMaxTicks: 10, retryDelayMs: 0, retryExitCodes: [1], requiresHumanActionPatterns: ['requires human', '需要人工', 'Permission denied', 'Operation not permitted'] },
     revisionPolicy: { enabled: true, maxRevisionRounds: 3, sameFailureThreshold: 2, requireStrategyChange: true }
   }, null, 2)}\n`;
@@ -134,7 +140,7 @@ if (command === 'route') {
 
 // The workspace skill WorkBuddy loads from .workbuddy/skills/<name>/SKILL.md
 // when this workspace is open. The directory name must equal `name`.
-export function skillSource({ queue, language, automationMinutes = DEFAULT_AUTOMATION_MINUTES }) {
+export function skillSource({ queue, language, automationHours = DEFAULT_AUTOMATION_HOURS }) {
   const tick = 'node scripts/loops/workbuddy-loop.mjs scheduler-tick --json';
   if (language === 'zh') return `---
 name: ${SKILL_NAME}
@@ -147,13 +153,13 @@ description: 当用户明确要求用 Loop Engineering 处理任务（如"走 lo
 
 ## 路由请求
 - 仅路由明确的 Loop Engineering 请求；已由 loop 管理的任务不能再次路由。
-- 运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<完整用户消息>"\`。请求会入队，由下一次定时任务执行。
+- 运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<完整用户消息>"\`。请求会入队，由下一次定时任务执行（最长约${automationHours === 1 ? '一' : ` ${automationHours} `}小时后）。
 - 用户要求立即执行时，再运行 \`node scripts/loops/workbuddy-loop.mjs run-once\`（可能持续较长时间）。
 - 外部、破坏性、生产环境、凭据相关的操作仍需单独确认。
 
 ## 定时任务
 - 定时任务每次只运行：\`${tick}\`，然后简要报告结果，不做其他事情。
-- 如果还没有定时任务，请为本工作区创建一个：每 ${automationMinutes} 分钟运行上面这条命令。
+- 如果还没有定时任务，请为本工作区创建一个：${every('zh', automationHours)}运行上面这条命令。
 
 ## 查看进度与人工门禁
 - 运行 \`loop-engineering dashboard-serve --root .\` 后在 http://127.0.0.1:4174/ 查看任务、检查点和待回答的问题。
@@ -170,13 +176,13 @@ This workspace is managed by Loop Engineering, queue \`${queue}\`. Tasks are exe
 
 ## Routing a request
 - Route only explicit Loop Engineering requests. Never route a task the loop already manages.
-- Run \`node scripts/loops/workbuddy-loop.mjs route --message "<full user message>"\`. The request is queued and the next scheduled run executes it.
+- Run \`node scripts/loops/workbuddy-loop.mjs route --message "<full user message>"\`. The request is queued and the next scheduled run executes it (up to ${automationHours === 1 ? 'an hour' : `${automationHours} hours`} later).
 - When the user asks to run it now, also run \`node scripts/loops/workbuddy-loop.mjs run-once\` (it can take a long time).
 - External, destructive, production and credential actions still need separate confirmation.
 
 ## Scheduled task
 - Each scheduled run executes only: \`${tick}\`, then reports the result briefly and does nothing else.
-- If this workspace has no scheduled task yet, create one that runs that command every ${automationMinutes} minutes.
+- If this workspace has no scheduled task yet, create one that runs that command ${every('en', automationHours)}.
 
 ## Progress and human gates
 - Run \`loop-engineering dashboard-serve --root .\` and open http://127.0.0.1:4174/ for tasks, checkpoints and open questions.
@@ -185,11 +191,11 @@ This workspace is managed by Loop Engineering, queue \`${queue}\`. Tasks are exe
 }
 
 // The text to paste into WorkBuddy to create the scheduled task. WorkBuddy
-// keeps scheduled tasks in its own database (automations.db), which is not
+// keeps scheduled tasks in its own database (~/.workbuddy/workbuddy.db), which is not
 // meant to be written by other programs, so the installer prints this instead.
-export function automationInstruction({ root, language, automationMinutes = DEFAULT_AUTOMATION_MINUTES }) {
+export function automationInstruction({ root, language, automationHours = DEFAULT_AUTOMATION_HOURS }) {
   const tick = 'node scripts/loops/workbuddy-loop.mjs scheduler-tick --json';
   return text(language,
-    `Create a scheduled task for the workspace ${root}: every ${automationMinutes} minutes, run exactly \`${tick}\` in that folder, report the output briefly, and do nothing else.`,
-    `为工作区 ${root} 创建一个定时任务：每 ${automationMinutes} 分钟在该目录运行 \`${tick}\`，简要报告输出，不要做其他事情。`);
+    `Create a scheduled task for the workspace ${root}: ${every('en', automationHours)}, run exactly \`${tick}\` in that folder, report the output briefly, and do nothing else.`,
+    `为工作区 ${root} 创建一个定时任务：${every('zh', automationHours)}在该目录运行 \`${tick}\`，简要报告输出，不要做其他事情。`);
 }
