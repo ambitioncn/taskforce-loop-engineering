@@ -374,7 +374,10 @@ loop-engineering-workbuddy-smoke --root /path/to/workspace
 The confirmed install writes the queue config, `scripts/loops/workbuddy-loop-dispatch.mjs`
 (the worker dispatcher), `scripts/loops/workbuddy-loop.mjs` (route, run-once and
 scheduler-tick), the workspace skill `.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`
-and an install manifest. It installs no system services. It prints the message
+and an install manifest. It installs no system services. WorkBuddy loads the
+workspace skill in conversations opened on this workspace, but its Skills
+panel lists only user-level skills (`~/.workbuddy/skills`), so the skill does
+not appear there. It prints the message
 to send WorkBuddy, with this workspace open, to create the scheduled task
 (every hour by default, `--automation-hours N`; WorkBuddy runs a scheduled
 task at most once an hour): WorkBuddy keeps scheduled tasks in its own

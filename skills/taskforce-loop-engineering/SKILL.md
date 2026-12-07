@@ -151,7 +151,7 @@ so durable queue continuity does not depend on resuming a Hermes Cron session. A
 
 ### WorkBuddy Integration (macOS)
 
-In WorkBuddy, a WorkBuddy scheduled task runs the queue scheduler and the standalone CodeBuddy CLI works each task. The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers (it writes workspace files and a workspace skill under `.workbuddy/skills/`, but no system services):
+In WorkBuddy, a WorkBuddy scheduled task runs the queue scheduler and the standalone CodeBuddy CLI works each task. The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers (it writes workspace files and a workspace skill under `.workbuddy/skills/`, but no system services; WorkBuddy loads that skill in conversations on the workspace, but its Skills panel lists only user-level skills, so it does not appear there):
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
