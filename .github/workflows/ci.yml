@@ -22,8 +22,10 @@ jobs:
       - run: npm run pack:dry
       - name: Install and upgrade the packed release
         run: npm run check:release-install
-  windows-probe:
-    # Temporary: maps which self-tests pass on Windows; never fails the build.
+  windows:
+    # The self-tests that cover Windows: the runner, queue, gates, scheduler
+    # and the WorkBuddy integration with the real Task Scheduler. The
+    # OpenClaw/Hermes installers (systemd) and the code queue are not covered.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +33,6 @@ jobs:
         with:
           node-version: 22
       - run: npm install --ignore-scripts
-      - name: WorkBuddy integration (Task Scheduler)
-        run: node --test scripts/workbuddy-install-self-test.mjs
-      - run: node scripts/windows-probe.mjs
+      - run: npm run check:windows
+        env:
+          LOOP_SKIP_ISOLATION_TESTS: '1'
