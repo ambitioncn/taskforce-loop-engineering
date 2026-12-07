@@ -10,13 +10,17 @@ import path from 'node:path';
 import { installedQueue, integrationManifests } from './install-shared.mjs';
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: null, loopBin: 'loop-engineering', json: false, keepArtifacts: false };
+  // By default this package's own CLI, run with node: a bare
+  // "loop-engineering" is a .cmd shim on Windows (not spawnable without a
+  // shell) and is not on PATH after an npx install.
+  const out = { root: process.cwd(), queue: null, loopBin: null, codebuddyBin: null, json: false, keepArtifacts: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => { const next = argv[++i]; if (next === undefined || next.startsWith('--')) throw new Error(`Missing value for ${arg}`); return next; };
     if (arg === '--root') out.root = path.resolve(value());
     else if (arg === '--queue') out.queue = value();
     else if (arg === '--loop-bin') out.loopBin = value();
+    else if (arg === '--codebuddy-bin') out.codebuddyBin = value();
     else if (arg === '--keep-artifacts') out.keepArtifacts = true;
     else if (arg === '--json') out.json = true;
     else if (arg === '--help' || arg === '-h') out.help = true;
@@ -30,22 +34,24 @@ function safeId(value) { if (!/^[a-zA-Z0-9._-]+$/.test(value)) throw new Error('
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-workbuddy-smoke [--root workspace] [--queue <installed queue>] [--loop-bin loop-engineering] [--keep-artifacts] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-workbuddy-smoke [--root workspace] [--queue <installed queue>] [--loop-bin loop-engineering] [--codebuddy-bin <path>] [--keep-artifacts] [--json]'); return; }
   const manifest = await readFile(path.join(args.root, integrationManifests.workbuddy), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
   safeId(args.queue);
   const runToken = `${Date.now()}-${process.pid}`; const smokeQueue = `smoke-${args.queue}-${runToken}`;
   const baseConfig = path.join(args.root, `configs/loops/queues/${args.queue}.json`); const smokeConfig = path.join(args.root, `configs/loops/queues/${smokeQueue}.json`); const smokeRuntime = path.join(args.root, 'runtime', 'loops', smokeQueue);
   const doctorScript = fileURLToPath(new URL('./workbuddy-doctor.mjs', import.meta.url));
+  const loop = args.loopBin ? [args.loopBin] : [process.execPath, fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url))];
+  const runLoop = (loopArgs, options) => run(loop[0], [...loop.slice(1), ...loopArgs], options);
   const steps = []; let taskId = null;
   try {
-    const doctor = await run(process.execPath, [doctorScript, '--root', args.root, '--queue', args.queue, '--json'], { cwd: args.root }); steps.push({ id: 'doctor', ok: doctor.code === 0 }); if (doctor.code !== 0) throw new Error(`doctor failed: ${doctor.stderr || doctor.stdout}`);
+    const doctor = await run(process.execPath, [doctorScript, '--root', args.root, '--queue', args.queue, ...(args.codebuddyBin ? ['--codebuddy-bin', args.codebuddyBin] : []), '--json'], { cwd: args.root }); steps.push({ id: 'doctor', ok: doctor.code === 0 }); if (doctor.code !== 0) throw new Error(`doctor failed: ${doctor.stderr || doctor.stdout}`);
     const config = JSON.parse(await readFile(baseConfig, 'utf8')); config.queue = smokeQueue; config.description = 'Temporary read-only WorkBuddy integration smoke queue.'; config.retry = { ...(config.retry || {}), maxAttempts: 1 }; config.timeoutMs = Math.min(Number(config.timeoutMs) || 600000, 600000);
     await mkdir(path.dirname(smokeConfig), { recursive: true }); await writeFile(smokeConfig, `${JSON.stringify(config, null, 2)}\n`);
     const message = '走 loop：Perform a read-only WorkBuddy integration smoke. Do not change files or external state. Report SMOKE_OK with verification evidence.';
-    const route = await run(args.loopBin, ['route-message', '--root', args.root, '--queue', smokeQueue, '--message', message, '--route', '--confirm-execute', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:smoke', '--source-message-id', `smoke-${runToken}`, '--json'], { cwd: args.root }); steps.push({ id: 'route', ok: route.code === 0 }); if (route.code !== 0) throw new Error(`route failed: ${route.stderr || route.stdout}`);
+    const route = await runLoop(['route-message', '--root', args.root, '--queue', smokeQueue, '--message', message, '--route', '--confirm-execute', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:smoke', '--source-message-id', `smoke-${runToken}`, '--json'], { cwd: args.root }); steps.push({ id: 'route', ok: route.code === 0 }); if (route.code !== 0) throw new Error(`route failed: ${route.stderr || route.stdout}`);
     taskId = JSON.parse(route.stdout).task?.id || null;
-    const execute = await run(args.loopBin, ['run-queue', '--root', args.root, '--config', path.relative(args.root, smokeConfig), '--json'], { cwd: args.root });
+    const execute = await runLoop(['run-queue', '--root', args.root, '--config', path.relative(args.root, smokeConfig), '--json'], { cwd: args.root });
     let result = null; try { result = JSON.parse(execute.stdout); } catch {}
     const attempt = result?.run?.dispatchAttempts?.at(-1)?.result ?? null;
     const workerOk = attempt?.exitCode === 0;

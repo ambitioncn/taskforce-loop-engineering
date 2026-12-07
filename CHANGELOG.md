@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- WorkBuddy and Windows (from a review of 0.16.12):
+  - The doctor and manager no longer run programs named in the workspace manifest (the CodeBuddy command, the scheduler tool); a cloned repository could ship a manifest that ran any command when the read-only doctor ran. They use their options or PATH, like the installer. The smoke test passes `--codebuddy-bin` to the doctor and runs this package's CLI with node by default.
+  - Unloading the scheduled job (uninstall, or a reinstall that changes it) left the CodeBuddy worker running in its own process group without its timeout, and a later tick could start a second worker on the same task. The CLI now stops the process trees it started on SIGTERM, SIGINT and SIGHUP; the WorkBuddy wrapper forwards those signals; the installer and manager end a running Windows task (`schtasks /End`) and stop the runner holding the queue lock.
+  - The Windows launcher is written as UTF-16 with a BOM, so a workspace or user folder with non-ASCII characters works (Windows Script Host read it in the ANSI code page and the task failed silently). The Windows CI test asserts that the real scheduled task runs a tick, in a folder named with Chinese characters and `&`. The installer refuses a Windows path containing `%`.
+  - On Windows a process tree is not killed by the PID of a child that has already exited, and `taskkill /F` is not repeated (PIDs are reused).
+  - The wrapper passes answers through stdin (an answer may start with `--`) and forwards only the message on `route`.
+  - `loop-engineering --version`.
+- Finishing tasks (from a second review):
+  - The idle stop is measured in a git checkout (a fingerprint of the work around the worker turn) instead of trusting the worker's `files_changed`; without git only claimed files that exist outside `runtime/` count. A worker listing "none" or a ledger it never wrote no longer loops forever.
+  - A task stopped while waiting on an authorization needed now raises its gate (it was parked with no gate, and nobody was asked).
+  - A later checkpoint that records an action as authorized (with `authority_ref`) settles the same gate left on an older milestone.
+  - A checkpoint whose next action asks for a human review stops the task for review instead of finishing silently.
+- Chat routing: negations, hypotheticals and past narration anywhere before the order ("我不想用loop修复", "要是用loop…会不会更好", "上周我们用loop修复…"), uncertainty after it ("…会不会太慢", "…要花多少钱"), English outside command position ("can i use the loop…", "the docs say use the loop…") and the bare words 入队 / enqueue / run queue next to status words no longer run as orders. Recognised orders: 重构, 搞定, 修一下, 跑一下, 做完, 让loop…, 交给loop, and "loop跑完…" at the start of a clause.
+
 ## 0.16.12 - 2026-12-07
 
 - Finishing tasks: a task with nothing left to do no longer re-runs its tests forever.

@@ -31,6 +31,9 @@ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id
   revises_checkpoint_id: schema.revises_checkpoint_id, sequence: n, created_at: new Date(Date.UTC(2026, 0, n)).toISOString(),
   status: 'ready_for_acceptance', summary: 'work', files_changed: [], verification: ['npm test passed'], blockers: [], risks: [], deferred_gates: [],
   ...(${fields})(tick) }));
+// Like a real worker, create the files the checkpoint says it changed.
+const { mkdir } = await import('node:fs/promises');
+for (const file of ((${fields})(tick) ?? {}).files_changed ?? []) { await mkdir(path.dirname(path.resolve(file)), { recursive: true }); await writeFile(path.resolve(file), 'tick ' + tick); }
 `);
   const options = { queue: 'cq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0, retry };
   const run = async () => runQueueOnce(root, options);
@@ -181,4 +184,59 @@ test('idle counts restart after any outcome that is not a continuation, and bad 
   const { queueRequeue } = await import('../lib/core.mjs');
   await queueRequeue(box.root, 'cq', task.id, { reason: 'answered' });
   assert.equal((await box.run()).status, 'project_in_progress', 'the first run after the answer is not a false idle stop');
+});
+
+test('idle is measured, not claimed: in git a run that changes nothing is idle whatever files_changed says', async () => {
+  const { execFileSync } = await import('node:child_process');
+  // Claims a ledger it never writes, then "none": both are idle.
+  for (const claim of [['PROJECT_LEDGER.md'], ['none']]) {
+    const box = await setup(`() => ({ files_changed: [], project_completion: { status: 'in_progress' } })`);
+    // The fake worker would create claimed files; claim them only in the checkpoint here.
+    await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", `files_changed: ${JSON.stringify(claim)}, verification`));
+    const git = (...args) => execFileSync('git', args, { cwd: box.root, stdio: 'ignore' });
+    git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+    await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
+    await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
+    const statuses = [];
+    for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+    assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], JSON.stringify(claim));
+  }
+  // Without git, a claimed file that does not exist is not a change either.
+  const box = await setup(`() => ({ project_completion: { status: 'in_progress' } })`);
+  await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", "files_changed: ['none'], verification"));
+  await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review']);
+});
+
+test('a task stopped while waiting on an authorization raises its gate', async () => {
+  const { notifyHumanInputRequests } = await import('../lib/core.mjs');
+  const gate = { action: 'deploy to production', required_authority: 'owner approval', authorization_state: 'missing', needed_when: 'now' };
+  const box = await setup(`() => ({ project_completion: { status: 'in_progress', remaining: ['deploy'] }, deferred_gates: [${JSON.stringify(gate)}] })`);
+  const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT, sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+  for (let i = 0; i < 3; i += 1) await box.run();
+  assert.deepEqual(await box.where(task.id), ['failed']);
+  const sent = await notifyHumanInputRequests(box.root, { queue: 'cq', notifyCommand: 'true' });
+  assert.equal(sent.results[0]?.outcome, 'sent', JSON.stringify(sent.results));
+});
+
+test('a later checkpoint recording the authorization settles the same gate on an older milestone', () => {
+  const plan = { rubric: [], automation: [] };
+  const gate = { action: 'Deploy to production', required_authority: 'owner', authorization_state: 'missing', needed_when: 'now' };
+  const review = (n, o) => ({ status: 'accepted', taskId: 't1', checkpointRisks: [], deferredGates: [], settledGateActions: [], verification: ['npm test'], checkpointId: 'cp' + n, milestoneId: 'cp' + n, sequence: n, checkpointCreatedAt: `2026-01-0${n}T00:00:00Z`, ...o });
+  const judge = (reviews) => buildFinalJudgement({ task_id: 't1', task_scope: 'project', requires_human_gate: false }, plan,
+    { checkpoints: reviews.map((r) => ({ id: r.checkpointId })) }, { count: reviews.length }, { reviews }, { dispatchStatus: 'completed' });
+  const open = review(1, { deferredGates: [gate], projectCompletion: { status: 'in_progress' } });
+  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production'] })]).outcome, 'ready_to_apply');
+  // Silence is not an authorization.
+  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' } })]).outcome, 'project_in_progress');
+});
+
+test('a checkpoint asking for a human review stops the task for review instead of finishing or continuing', async () => {
+  for (const action of ['human review', 'Awaiting human acceptance', '等待人工验收']) {
+    const box = await setup(`() => ({ risks: ['layout untested on mobile'], next_action: ${JSON.stringify(action)} })`);
+    await enqueueTask(box.root, { queue: 'cq', title: 'inspect', task: 'Inspect a local file, then verify.' });
+    assert.equal((await box.run()).status, 'ready_for_human_review', action);
+  }
 });

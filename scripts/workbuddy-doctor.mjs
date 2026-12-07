@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installedQueue, integrationManifests, sharedQueueAdvice } from './install-shared.mjs';
 import { windowsShell } from '../lib/process-tree.mjs';
-import { PLATFORMS, SKILL_MARKER, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, skillSource, toolCommand, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { PLATFORMS, SKILL_MARKER, decodeGeneratedFile, defaultSchedulerBin, dispatcherSource, queueConfigSource, scheduledJob, scheduledTaskLauncherSource, codebuddyCommand, resolveExecutable, skillSource, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, codebuddyBin: null, schedulerBin: null, probe: false, json: false };
@@ -63,17 +63,26 @@ async function main() {
   const manifest = await readFile(path.join(args.root, integrationManifests.workbuddy), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
   const os = PLATFORMS.includes(manifest?.os) ? manifest.os : process.platform;
-  // How the dispatcher starts the CLI (on Windows: node and its entry point).
-  const codebuddyCommand = args.codebuddyBin ? toolCommand(args.codebuddyBin) : Array.isArray(manifest?.codebuddyCommand) ? manifest.codebuddyCommand : [typeof manifest?.codebuddyBin === 'string' ? manifest.codebuddyBin : 'codebuddy'];
-  const codebuddyBin = codebuddyCommand.join(' ');
-  const cb = (extra, options) => run(codebuddyCommand[0], [...codebuddyCommand.slice(1), ...extra], options);
+  // Programs the doctor runs come from its options or PATH, found the way the
+  // installer finds them, never from the workspace manifest: a cloned
+  // repository could ship a manifest naming any command, and the doctor is a
+  // read-only check WorkBuddy may run on its own.
+  let codebuddyCommandLine = null; let codebuddyMissing = null;
+  try {
+    const bin = await resolveExecutable(args.codebuddyBin ?? 'codebuddy', 'Install it with npm install -g @tencent-ai/codebuddy-code, or pass --codebuddy-bin.');
+    codebuddyCommandLine = await codebuddyCommand(os, bin, process.execPath);
+  } catch (error) { codebuddyMissing = error.message; }
+  const codebuddyBin = codebuddyCommandLine ? codebuddyCommandLine.join(' ') : (args.codebuddyBin ?? 'codebuddy');
+  const cb = (extra, options) => codebuddyCommandLine
+    ? run(codebuddyCommandLine[0], [...codebuddyCommandLine.slice(1), ...extra], options)
+    : Promise.resolve({ code: 127, stdout: '', stderr: codebuddyMissing });
   const files = workbuddyFiles(args.root, args.queue, os);
-  const job = scheduledJob({ platform: os, root: args.root, queue: args.queue, schedulerBin: args.schedulerBin ?? manifest?.schedulerBin ?? defaultSchedulerBin(os) });
+  const job = scheduledJob({ platform: os, root: args.root, queue: args.queue, schedulerBin: args.schedulerBin ?? defaultSchedulerBin(os) });
   const checks = []; const warnings = [];
   checks.push({ id: 'manifest', ok: manifest?.platform === 'workbuddy' && manifest.status === 'installed', detail: integrationManifests.workbuddy });
   const installed = {};
   for (const kind of ['queueConfig', 'dispatcher', 'wrapper', ...(os === 'win32' ? ['launcher'] : []), 'workspaceHealth']) {
-    installed[kind] = await readFile(files[kind], 'utf8').catch(() => null);
+    installed[kind] = await readFile(files[kind]).then(decodeGeneratedFile, () => null);
     checks.push({ id: `file:${path.relative(args.root, files[kind])}`, ok: installed[kind] !== null });
   }
   if (installed.queueConfig !== null) {

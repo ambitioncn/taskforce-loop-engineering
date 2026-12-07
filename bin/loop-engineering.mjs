@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { stopChildrenOnSignals } from '../lib/process-tree.mjs';
 import { access, appendFile, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -5771,6 +5772,14 @@ function buildRetryArgs(args, existing) {
 }
 
 async function main() {
+  // Stopping this CLI (an unloaded scheduled job, Ctrl+C) stops the workers
+  // it started instead of leaving them running without a timeout.
+  stopChildrenOnSignals();
+  if (['--version', '-v', 'version'].includes(process.argv[2])) {
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    console.log(pkg.version);
+    return 0;
+  }
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
   if (args.help || !command) {

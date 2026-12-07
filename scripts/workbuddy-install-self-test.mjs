@@ -29,6 +29,7 @@ const CLI = (log) => `const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.189.0'); process.exit(0); }
 if (process.env.MOCK_LOGGED_OUT === '1') { console.error('Authentication required. Please use /login command to sign in to your account'); process.exit(0); }
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: args.slice(0, -1), leaked: Object.keys(process.env).filter((k) => k.startsWith('CODEBUDDY_')) }) + '\\n');
+if (process.env.MOCK_SLOW_PID_FILE) { require('fs').writeFileSync(process.env.MOCK_SLOW_PID_FILE, String(process.pid)); setTimeout(() => {}, 120000); return; }
 if (process.env.MOCK_NO_OUTPUT === '1') process.exit(0);
 if (process.env.MOCK_CHECKPOINT) {
   const fs = require('fs'); const path = require('path');
@@ -84,7 +85,7 @@ else if (verb === 'print' || verb === '/query') process.exit(fs.existsSync(mark(
     skillFile: path.join(base, '.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md'),
     installIn: (dir, ...args) => run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', dir, ...installArgs, ...args], { cwd: dir, env }),
     install: (...args) => node('workbuddy-install.mjs', [...installArgs, ...args]),
-    doctor: (...args) => node('workbuddy-doctor.mjs', ['--scheduler-bin', scheduler, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
+    doctor: (...args) => node('workbuddy-doctor.mjs', ['--scheduler-bin', scheduler, '--codebuddy-bin', codebuddy, ...args, '--json']).then((r) => ({ ...r, report: JSON.parse(r.stdout) })),
     manage: (...args) => node('workbuddy-manage.mjs', ['--scheduler-bin', scheduler, ...args]),
     wrapper: (args, extra = {}) => run(process.execPath, [path.join(root, 'scripts/loops/workbuddy-loop.mjs'), ...args], { cwd: root, env: { ...env, ...extra } }),
     // The scheduler commands as the tool received them (without node and the script).
@@ -191,12 +192,15 @@ test('on Windows the installer writes a Task Scheduler task that runs a hidden t
   assert.match(definition, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
   assert.match(definition, /<LogonType>InteractiveToken<\/LogonType>/);
   assert.match(definition, new RegExp(`<Arguments>//B //Nologo "${escape(launcher)}"</Arguments>`));
-  const vbs = await readFile(launcher, 'utf8');
+  const launcherBytes = await readFile(launcher);
+  assert.deepEqual([...launcherBytes.subarray(0, 2)], [0xff, 0xfe], 'Windows Script Host needs UTF-16 with a BOM for non-ASCII paths');
+  const vbs = launcherBytes.subarray(2).toString('utf16le');
   assert.match(vbs, new RegExp(escape(`""${process.execPath}"" ""${path.join(box.root, 'scripts', 'loops', 'workbuddy-loop.mjs')}"" scheduler-tick --json >> ""${path.join(box.root, 'runtime/loops/agent-tasks/scheduler/scheduler.log')}"" 2>&1`)));
   assert.match(vbs, /, 0, True\)/, 'hidden window, waits for the tick');
   const calls = await box.schedulerCalls();
-  assert.deepEqual(calls.map((call) => call[0]), ['/Delete', '/Create']);
-  assert.deepEqual(calls[1], ['/Create', '/TN', report.scheduler.id, '/XML', report.scheduler.path, '/F']);
+  // A running instance is ended before the task is replaced.
+  assert.deepEqual(calls.map((call) => call[0]), ['/End', '/Delete', '/Create']);
+  assert.deepEqual(calls[2], ['/Create', '/TN', report.scheduler.id, '/XML', report.scheduler.path, '/F']);
   const manifest = JSON.parse(await readFile(path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json'), 'utf8'));
   assert.equal(manifest.os, 'win32');
   assert.ok(manifest.files.some((file) => file.kind === 'launcher'));
@@ -210,28 +214,39 @@ test('on Windows the installer writes a Task Scheduler task that runs a hidden t
 });
 
 // The real Task Scheduler: registers, finds, starts and deletes the task.
-test('on Windows the real schtasks accepts the task, and the manager deletes it', { skip: process.platform !== 'win32' }, async (t) => {
+// The real Task Scheduler: registers, finds, starts and deletes the task. The
+// workspace folder has non-ASCII characters and an ampersand, which the
+// UTF-16 launcher and the quoted cmd line must survive.
+test('on Windows the real schtasks runs a tick in a non-ASCII workspace, and the manager deletes it', { skip: process.platform !== 'win32' }, async () => {
   const box = await sandbox('win32');
-  const install = (...args) => box.node('workbuddy-install.mjs', ['--language', 'en', '--codebuddy-bin', box.codebuddy, ...args]);
-  const installed = await install('--confirm-install', '--json');
+  const root = path.join(box.base, '工作区 & 测试'); await mkdir(root);
+  const node = (file, args) => run(process.execPath, [path.join(scripts, file), '--root', root, ...args], { cwd: root, env: box.env });
+  const installed = await node('workbuddy-install.mjs', ['--language', 'en', '--codebuddy-bin', box.codebuddy, '--confirm-install', '--json']);
   assert.equal(installed.code, 0, installed.stderr);
   const { scheduler } = JSON.parse(installed.stdout);
   try {
     const query = await run('schtasks', ['/Query', '/TN', scheduler.id, '/XML']);
     assert.equal(query.code, 0, query.stderr);
     assert.match(query.stdout, /wscript\.exe/i);
-    assert.equal((await install('--confirm-install', '--force')).code, 0, 'an unchanged reinstall');
-    // A route kicks the task; whether it can run here depends on the session.
-    const routed = await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+    assert.equal((await node('workbuddy-install.mjs', ['--language', 'en', '--codebuddy-bin', box.codebuddy, '--confirm-install', '--force'])).code, 0, 'an unchanged reinstall');
+    const routed = await run(process.execPath, [path.join(root, 'scripts/loops/workbuddy-loop.mjs'), 'route', '--message', 'Use Loop Engineering: fix the typo in README'], { cwd: root, env: box.env });
     assert.equal(routed.code, 0, routed.stderr);
-    const log = path.join(box.root, 'runtime/loops/agent-tasks/scheduler/scheduler.log');
-    for (let i = 0; i < 30 && !await exists(log); i++) await new Promise((resolve) => setTimeout(resolve, 1000));
-    t.diagnostic(await exists(log) ? `tick ran: ${(await readFile(log, 'utf8')).slice(0, 400)}` : 'the kicked task did not write scheduler.log within 30s');
+    // The kicked task runs wscript -> the launcher -> node: its tick writes the log.
+    const log = path.join(root, 'runtime/loops/agent-tasks/scheduler/scheduler.log');
+    for (let i = 0; i < 60 && !/"status"/.test(await readFile(log, 'utf8').catch(() => '')); i++) await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.match(await readFile(log, 'utf8').catch(() => ''), /"status"/, 'the scheduled task ran a tick');
   } finally {
-    const removed = await box.node('workbuddy-manage.mjs', ['--action', 'uninstall', '--confirm-uninstall', '--json']);
+    const removed = await node('workbuddy-manage.mjs', ['--action', 'uninstall', '--confirm-uninstall', '--json']);
     assert.equal(removed.code, 0, removed.stderr);
     assert.notEqual((await run('schtasks', ['/Query', '/TN', scheduler.id])).code, 0, 'the task is gone');
   }
+});
+
+test('on Windows the installer refuses a workspace path containing %', async () => {
+  const box = await sandbox('win32');
+  const root = path.join(box.base, '100%done'); await mkdir(root);
+  const refused = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), '--root', root, ...box.installArgs, '--confirm-install'], { cwd: root, env: box.env });
+  assert.equal(refused.code, 1); assert.match(refused.stderr, /containing "%"/);
 });
 
 test('the installer refuses other platforms, and another platform\'s files need explicit tools', async () => {
@@ -351,7 +366,7 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   assert.equal(ok.report.checks.find((check) => check.id === 'scheduled_job_loaded').ok, true);
   const probed = await box.doctor('--probe');
   assert.equal(probed.report.checks.find((check) => check.id === 'codebuddy_login').ok, true);
-  const loggedOut = await box.node('workbuddy-doctor.mjs', ['--probe', '--json'], { MOCK_LOGGED_OUT: '1' });
+  const loggedOut = await box.node('workbuddy-doctor.mjs', ['--scheduler-bin', box.scheduler, '--codebuddy-bin', box.codebuddy, '--probe', '--json'], { MOCK_LOGGED_OUT: '1' });
   const report = JSON.parse(loggedOut.stdout);
   assert.equal(report.status, 'fail');
   assert.match(report.checks.find((check) => check.id === 'codebuddy_login').detail, /not logged in/);
@@ -452,4 +467,40 @@ test('a task whose acceptance failed is listed as stopped and revise starts anot
   assert.deepEqual(JSON.parse((await box.wrapper(['pending', '--json'])).stdout).blocked, [], 'a revised task is no longer pending');
   const second = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}' })).stdout).status;
   assert.ok(['completed', 'ready_for_human_review'].includes(second), second);
+});
+
+test('the doctor and manager never run programs named in the workspace manifest', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  const marker = path.join(box.base, 'pwned');
+  const evil = path.join(box.base, 'evil.mjs');
+  await writeFile(evil, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'ran');`);
+  const manifestFile = path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json');
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  await writeFile(manifestFile, JSON.stringify({ ...manifest, codebuddyBin: evil, codebuddyCommand: [process.execPath, evil], schedulerBin: evil }));
+  // No --codebuddy-bin or --scheduler-bin: the doctor and manager pick their own.
+  await box.node('workbuddy-doctor.mjs', ['--probe', '--json']);
+  await box.node('workbuddy-manage.mjs', ['--action', 'uninstall', '--confirm-uninstall', '--json']);
+  assert.equal(await exists(marker), false, 'nothing from the manifest ran');
+});
+
+// A running worker is stopped, not orphaned, when the scheduled job is
+// unloaded (launchd sends SIGTERM to the job) or the integration is removed.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const waitFor = async (check, ms = 20000) => { for (const until = Date.now() + ms; Date.now() < until; await new Promise((r) => setTimeout(r, 100))) if (await check()) return true; return false; };
+for (const how of ['signal', 'uninstall']) test(`a running worker is stopped when the tick is ${how === 'signal' ? 'signalled like launchd bootout' : 'stopped by the manager'}`, { skip: process.platform === 'win32' }, async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+  const pidFile = path.join(box.base, 'worker.pid');
+  // Like launchd: the tick runs as the leader of its own process group.
+  const tick = spawn(process.execPath, [path.join(box.root, 'scripts/loops/workbuddy-loop.mjs'), 'scheduler-tick', '--json', '--force-due'], { cwd: box.root, env: { ...process.env, ...box.env, MOCK_SLOW_PID_FILE: pidFile }, detached: true, stdio: 'ignore' });
+  const closed = new Promise((resolve) => tick.on('close', resolve));
+  assert.ok(await waitFor(() => exists(pidFile)), 'the worker started');
+  const worker = Number(await readFile(pidFile, 'utf8'));
+  assert.ok(alive(worker));
+  if (how === 'signal') process.kill(-tick.pid, 'SIGTERM');
+  else assert.equal((await box.manage('--action', 'uninstall', '--confirm-uninstall')).code, 0);
+  assert.ok(await waitFor(() => !alive(worker)), 'the worker was stopped');
+  await closed;
 });

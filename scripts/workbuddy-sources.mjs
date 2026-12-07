@@ -19,6 +19,9 @@
 // credentials when the app itself starts it.
 
 import { createHash } from 'node:crypto';
+import { access, readFile } from 'node:fs/promises';
+import { ownerLiveness } from '../lib/lock-owner.mjs';
+import { killProcessTree } from '../lib/process-tree.mjs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -146,6 +149,48 @@ export function scheduledTaskSource({ root, launcher }) {
 `;
 }
 
+const exists = (file) => access(file).then(() => true, () => false);
+// On Windows a command on PATH is found with one of its PATHEXT extensions
+// (npm installs codebuddy as codebuddy.cmd).
+export async function resolveExecutable(command, hint, skip = () => false) {
+  if (path.isAbsolute(command) || command.includes('/') || command.includes(path.sep)) {
+    const resolved = path.resolve(command); if (!await exists(resolved)) throw new Error(`Executable not found: ${resolved}`); return resolved;
+  }
+  const extensions = process.platform === 'win32' && !path.extname(command) ? String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((ext) => ext.toLowerCase()) : [''];
+  for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    for (const ext of extensions) { const candidate = path.join(dir, command + ext); if (!skip(candidate) && await exists(candidate)) return candidate; }
+  }
+  throw new Error(`Executable not found on PATH: ${command}. ${hint}`);
+}
+
+// How to start the CodeBuddy CLI. On Windows npm installs it as a .cmd shim,
+// which Node cannot start without a shell (and a shell would reparse the
+// prompt), so the CLI's JavaScript entry point is run with node instead.
+export async function codebuddyCommand(platform, bin, nodeBin) {
+  const ext = path.extname(bin).toLowerCase();
+  if (['.js', '.mjs', '.cjs'].includes(ext)) return [nodeBin, bin];
+  if (platform !== 'win32' || ext === '.exe') return [bin];
+  const packageDir = path.join(path.dirname(bin), 'node_modules', '@tencent-ai', 'codebuddy-code');
+  const pkg = await readFile(path.join(packageDir, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
+  const entry = typeof pkg?.bin === 'string' ? pkg.bin : pkg?.bin?.codebuddy ?? (pkg?.bin ? Object.values(pkg.bin)[0] : null);
+  if (!entry || !await exists(path.join(packageDir, entry))) throw new Error(`Cannot find the CodeBuddy CLI's entry point next to ${bin} (looked in ${packageDir}); pass --codebuddy-bin with the path of its .js entry point.`);
+  return [nodeBin, path.join(packageDir, entry)];
+}
+// Stops the queue runner that holds the queue lock, if it is alive on this
+// machine and its lease is current (a live runner keeps renewing it, so an
+// old lock cannot point at a reused PID). Unloading the scheduled job alone
+// leaves the worker running: it is in its own process group (POSIX), and
+// deleting a Windows task stops nothing. On POSIX the runner gets SIGTERM and
+// stops its workers' process groups; on Windows taskkill /T ends the tree.
+export async function stopQueueRunner(root, queue, { waitMs = 15000 } = {}) {
+  const lock = await readFile(path.join(root, 'runtime', 'loops', queue, 'queue.lock'), 'utf8').then(JSON.parse, () => null);
+  if (!lock || lock.pid === process.pid || !(Date.parse(lock.expiresAt) > Date.now()) || ownerLiveness(lock) !== 'alive') return null;
+  if (process.platform === 'win32') killProcessTree(lock.pid);
+  else { try { process.kill(lock.pid, 'SIGTERM'); } catch { return null; } }
+  for (const until = Date.now() + waitMs; Date.now() < until && ownerLiveness(lock) === 'alive'; ) await new Promise((resolve) => setTimeout(resolve, 100));
+  return lock.pid;
+}
+
 export const defaultSchedulerBin = (platform) => platform === 'win32' ? 'schtasks' : '/bin/launchctl';
 // A scheduler tool given as a JavaScript file (a test double) runs with node.
 export const toolCommand = (bin, nodeBin = process.execPath) => /\.(c|m)?js$/i.test(bin) ? [nodeBin, bin] : [bin];
@@ -161,6 +206,8 @@ export function scheduledJob({ platform, root, queue, schedulerBin = defaultSche
     return {
       kind: 'schtasks', id: name, file: files.definition, launcherFile: files.launcher, schedulerBin,
       load: [[...tool, '/Create', '/TN', name, '/XML', files.definition, '/F']],
+      // Deleting a task does not stop a running instance; /End does.
+      stop: [...tool, '/End', '/TN', name],
       unload: [...tool, '/Delete', '/TN', name, '/F'],
       check: [...tool, '/Query', '/TN', name],
       kick: [...tool, '/Run', '/TN', name]
@@ -195,6 +242,16 @@ export function workbuddyFiles(root, queue, platform = 'darwin') {
 // task XML as UTF-16 with a byte order mark.
 export function jobFileBytes(kind, content) {
   return kind === 'schtasks' ? Buffer.from(`\ufeff${content}`, 'utf16le') : Buffer.from(content, 'utf8');
+}
+
+// Windows Script Host reads a .vbs file in the ANSI code page unless it is
+// UTF-16 with a byte order mark, so a launcher naming a non-ASCII folder
+// (C:\Users\张三\...) is written that way.
+export function generatedFileBytes(kind, content) {
+  return kind === 'launcher' ? Buffer.from(`\ufeff${content}`, 'utf16le') : Buffer.from(content, 'utf8');
+}
+export function decodeGeneratedFile(bytes) {
+  return bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.subarray(2).toString('utf16le') : bytes.toString('utf8');
 }
 
 export function queueConfigSource({ queue, language }) {
@@ -303,7 +360,11 @@ async function kick() {
   await writeFile(kickFile, new Date().toISOString() + '\\n');
   await new Promise((resolve) => { const child = spawn(${JSON.stringify(kick[0])}, ${JSON.stringify(kick.slice(1))}, { stdio: 'ignore', windowsHide: true }); child.on('error', resolve); child.on('close', resolve); });
 }
-function run(args, capture = false) { return new Promise((resolve) => { let stdout = ''; const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: ['inherit', capture ? 'pipe' : 'inherit', 'inherit'] }); if (capture) child.stdout.on('data', (chunk) => { stdout += chunk; }); child.on('error', (error) => { console.error(error.message); resolve(capture ? { code: 1, stdout } : 1); }); child.on('close', (code, signal) => { const exit = code ?? (signal ? 128 : 1); resolve(capture ? { code: exit, stdout } : exit); }); }); }
+// A stop signal (launchd unloading the job, Ctrl+C) goes to the running CLI,
+// which stops its worker first; this process exits once that has ended.
+let current = null; let stopping = null;
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) process.on(signal, () => { stopping = code; if (current) current.kill(signal); else process.exit(code); });
+function run(args, capture = false, input = null) { return new Promise((resolve) => { let stdout = ''; const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: [input === null ? 'inherit' : 'pipe', capture ? 'pipe' : 'inherit', 'inherit'] }); current = child; if (input !== null) child.stdin.end(input); if (capture) child.stdout.on('data', (chunk) => { stdout += chunk; }); child.on('error', (error) => { console.error(error.message); current = null; resolve(capture ? { code: 1, stdout } : 1); }); child.on('close', (code, signal) => { current = null; if (stopping !== null) process.exit(stopping); const exit = code ?? (signal ? 128 : 1); resolve(capture ? { code: exit, stdout } : exit); }); }); }
 const messages = ${JSON.stringify(messages)};
 const config = ${JSON.stringify(`configs/loops/queues/${queue}.json`)};
 if (command === 'route') {
@@ -312,7 +373,7 @@ if (command === 'route') {
   const messageIndex = rest.indexOf('--message'); const message = messageIndex >= 0 ? String(rest[messageIndex + 1] || '') : '';
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
   // Report what the router did: it queues only explicit loop requests.
-  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', ...rest.filter((arg) => arg !== '--json'), '--json'], true);
+  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', '--message', message, '--json'], true);
   let result = null;
   try { result = JSON.parse(routed.stdout); } catch {}
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
@@ -382,7 +443,8 @@ if (command === 'route') {
   const gateId = option('--gate-id'); const input = option('--input');
   if (!gateId || input === null) { console.error(${JSON.stringify(usage)}); process.exitCode = 1; }
   else {
-    process.exitCode = await run(['queue-human-input-resolve', '--queue', ${JSON.stringify(queue)}, '--gate-id', gateId, '--input', input]);
+    // Through stdin: an answer may start with "--", and argv is visible to other processes.
+    process.exitCode = await run(['queue-human-input-resolve', '--queue', ${JSON.stringify(queue)}, '--gate-id', gateId, '--input-stdin'], false, input);
     if (process.exitCode === 0) await kick();
   }
 } else if (command === 'kick') {
