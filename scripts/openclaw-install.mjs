@@ -205,8 +205,10 @@ function wrapperSource({ queue, loopBin, language }) {
     : '(?:queue\\s+(?:this|it)\\s+only|only\\s+queue\\s+(?:this|it)|enqueue\\s+(?:this|it)\\s+only|do\\s+not\\s+(?:run|execute)\\s+(?:this|it)\\s+(?:yet|now))';
   return `#!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, closeSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, readdirSync } from 'node:fs';
 const [command, ...rest] = process.argv.slice(2);
+// Tasks waiting to run; a worker is launched only when route added one.
+const inboxTasks = () => { try { return new Set(readdirSync('runtime/loops/${queue}/inbox').filter((name) => name.endsWith('.json'))); } catch { return new Set(); } };
 async function launchWorker() {
   mkdirSync('runtime/loops/${queue}/launches', { recursive: true });
   const log = 'runtime/loops/${queue}/launches/' + Date.now() + '-' + process.pid + '.log';
@@ -285,9 +287,12 @@ if (command === 'route') {
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
   const routeMode = amendment ? '--amend-active' : '--supersede-active';
   const routedArgs = rest.filter((arg) => arg !== '--relay-enqueue');
+  const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', routeMode, ...routedArgs]);
   const queueOnly = relayEnqueue || new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
-  if (!routeCode && !queueOnly && !amendment) {
+  // Not queued (handled directly, a status summary): there is nothing to run.
+  const added = [...inboxTasks()].some((name) => !before.has(name));
+  if (!routeCode && !queueOnly && !amendment && added) {
     await launchWorker();
     process.exit(0);
   }

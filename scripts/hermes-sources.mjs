@@ -44,7 +44,22 @@ export function wrapperSource({ queue, loopBin, language }) {
   const queueOnlyPattern = language === 'zh' ? '(?:只入队|只排队|暂不执行|不立即执行)' : '(?:queue\\s+(?:this|it)\\s+only|only\\s+queue\\s+(?:this|it)|enqueue\\s+(?:this|it)\\s+only|do\\s+not\\s+(?:run|execute)\\s+(?:this|it)\\s+(?:yet|now))';
   return `#!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, readdirSync } from 'node:fs';
 const [command, ...rest] = process.argv.slice(2);
+const inboxTasks = () => { try { return new Set(readdirSync('runtime/loops/${queue}/inbox').filter((name) => name.endsWith('.json'))); } catch { return new Set(); } };
+// Routing returns a launch receipt instead of waiting for the run (which can
+// take up to the task timeout); the run continues in the background.
+async function launchWorker() {
+  mkdirSync('runtime/loops/${queue}/launches', { recursive: true });
+  const log = 'runtime/loops/${queue}/launches/' + Date.now() + '-' + process.pid + '.log';
+  const fd = openSync(log, 'wx', 0o600);
+  try {
+    const child = spawn(process.execPath, [process.argv[1], 'run-background'], { cwd: process.cwd(), env: process.env, detached: true, stdio: ['ignore', fd, fd] });
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    child.unref();
+    console.log(JSON.stringify({ status: 'worker_started', pid: child.pid, log }));
+  } finally { closeSync(fd); }
+}
 function run(args, inspectLock = false) { return new Promise((resolve) => { const child = spawn(process.execPath, [${JSON.stringify(loopBin)}, ...args], { cwd: process.cwd(), env: process.env, stdio: inspectLock ? ['ignore', 'pipe', 'inherit'] : 'inherit' }); let stdout = ''; let overflow = false; if (inspectLock) child.stdout.on('data', (chunk) => { process.stdout.write(chunk); if (!overflow && stdout.length + chunk.length <= 1024 * 1024) stdout += chunk; else { stdout = ''; overflow = true; } }); child.on('error', (error) => { console.error(error.message); resolve(inspectLock ? { code: 1, locked: false } : 1); }); child.on('close', (code, signal) => { code = code ?? (signal ? 128 : 1); let result; if (inspectLock && !overflow) { try { result = JSON.parse(stdout); } catch {} } resolve(inspectLock ? { code, locked: code === 2 && result?.status === 'locked' && result?.processed === false } : code); }); }); }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Exit 2 also means a preflight or gate failure. Retry only a run that the
@@ -56,12 +71,20 @@ if (command === 'route') {
   // Hermes has one account per platform: without it a question the task asks
   // could not become a gate (gates need a complete source binding).
   const account = rest.includes('--source-account') ? [] : ['--source-account', 'hermes'];
+  const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
-  const runCode = routeCode || queueOnly || amendment ? routeCode : await runWhenUnlocked(['run-queue', '--config', ${JSON.stringify(`configs/loops/queues/${queue}.json`)}, '--progress-notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
+  const added = [...inboxTasks()].some((name) => !before.has(name));
+  if (!routeCode && !queueOnly && !amendment && added) await launchWorker();
+  const runCode = routeCode;
   const humanCode = await run(['queue-human-input-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
   const terminalCode = await run(['queue-terminal-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
   process.exitCode = routeCode || runCode || humanCode || terminalCode;
+} else if (command === 'run-background') {
+  const runCode = await runWhenUnlocked(['run-queue', '--config', ${JSON.stringify(`configs/loops/queues/${queue}.json`)}, '--progress-notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
+  const humanCode = await run(['queue-human-input-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
+  const terminalCode = await run(['queue-terminal-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
+  process.exitCode = runCode || humanCode || terminalCode;
 } else if (command === 'run-once') {
   const runCode = await run(['run-queue', '--config', ${JSON.stringify(`configs/loops/queues/${queue}.json`)}, '--progress-notify-command', 'node scripts/loops/hermes-loop-notify.mjs', ...rest]);
   const humanCode = await run(['queue-human-input-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);

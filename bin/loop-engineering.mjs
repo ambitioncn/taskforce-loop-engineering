@@ -2162,7 +2162,14 @@ async function queueStatusCommand(args) {
   } else {
     console.log(result.queue);
     for (const [key, value] of Object.entries(result)) {
-      if (key !== 'queue') console.log(`  ${key}: ${value}`);
+      if (key === 'queue') continue;
+      if (Array.isArray(value)) {
+        console.log(`  ${key}: ${value.length}`);
+        for (const item of value) console.log(`    - ${item.taskId ?? item.file ?? JSON.stringify(item)}${item.displayState ? ` (${item.displayState})` : ''}`);
+      } else if (value && typeof value === 'object') {
+        const entries = Object.entries(value);
+        console.log(`  ${key}: ${entries.length ? entries.map(([name, count]) => `${name} ${count}`).join(', ') : 'none'}`);
+      } else console.log(`  ${key}: ${value}`);
     }
   }
   return 0;

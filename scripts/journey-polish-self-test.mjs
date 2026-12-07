@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// User-journey details: what people see in progress messages, queue status,
+// the dashboard, hints and generated instructions.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { buildOperatorProjection } from '../lib/operator-dashboard.mjs';
+
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../bin/loop-engineering.mjs');
+function run(args, cwd) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test('progress messages follow the queue language and label what happened', async () => {
+  for (const [language, started, other] of [['en', /^Loop progress \| Task started/m, /Loop 进度/], ['zh', /^Loop 进度｜任务启动/m, /Loop progress/]]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'loop-progress-'));
+    await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+    await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q', language }));
+    const log = path.join(root, 'progress.log');
+    const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(0)');
+    await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+    await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0,
+      progressNotifyCommand: `sh -c 'printf "%s\\n---\\n" "$1" >> "${log}"' x` });
+    const sent = await readFile(log, 'utf8');
+    assert.match(sent, started, language);
+    assert.doesNotMatch(sent, other, `${language}: one language only`);
+  }
+});
+
+test('queue status shows what stopped tasks wait for, in readable text', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-status-'));
+  await mkdir(path.join(root, 'runtime/loops/q/failed'), { recursive: true });
+  await writeFile(path.join(root, 'runtime/loops/q/failed/a.json'), JSON.stringify({ id: 'a', status: 'ready_for_human_review' }));
+  await writeFile(path.join(root, 'runtime/loops/q/failed/b.json'), JSON.stringify({ id: 'b', status: 'needs_revision' }));
+  const json = JSON.parse((await run(['queue-status', '--root', root, '--queue', 'q', '--json'], root)).stdout);
+  assert.deepEqual(json.failedStates, { ready_for_human_review: 1, needs_revision: 1 });
+  const text = (await run(['queue-status', '--root', root, '--queue', 'q'], root)).stdout;
+  assert.doesNotMatch(text, /\[object Object\]/);
+  assert.match(text, /failedStates: (?:ready_for_human_review 1, needs_revision 1|needs_revision 1, ready_for_human_review 1)/);
+});
+
+test('the dashboard counts done, review, waiting and canceled tasks and shows the open question', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-dash-proj-'));
+  const base = path.join(root, 'runtime/loops/q');
+  for (const dir of ['done', 'failed', 'waiting', 'canceled', 'scheduler', 'human-input/gates']) await mkdir(path.join(base, dir), { recursive: true });
+  await writeFile(path.join(base, 'done/d.json'), JSON.stringify({ id: 'd', status: 'completed', title: 'done task' }));
+  await writeFile(path.join(base, 'failed/r.json'), JSON.stringify({ id: 'r', status: 'ready_for_human_review', title: 'review me' }));
+  await writeFile(path.join(base, 'canceled/c.json'), JSON.stringify({ id: 'c', status: 'canceled', title: 'canceled' }));
+  await writeFile(path.join(base, 'waiting/w.json'), JSON.stringify({ id: 'w', status: 'waiting_for_human', waitingGateId: 'w:cp1', title: 'question' }));
+  await writeFile(path.join(base, 'human-input/gates/w.cp1.json'), JSON.stringify({ gate_id: 'w:cp1', request: 'Which database should the export use?' }));
+  await writeFile(path.join(base, 'scheduler/state.json'), JSON.stringify({ version: 1, nextRunAt: '2026-12-07T00:00:00Z' }));
+  const projection = await buildOperatorProjection(root);
+  const queue = projection.queues.find((item) => item.id === 'q');
+  assert.equal(queue.counts.completed, 1);
+  assert.equal(queue.counts.waiting_for_human, 2, 'the review and the question wait for a person');
+  assert.equal(queue.counts.failed, 1, 'the canceled task');
+  assert.equal(queue.scheduler?.nextRunAt, '2026-12-07T00:00:00Z');
+  assert.match(queue.tasks.find((task) => task.id === 'w').next_action, /Which database/);
+});
+
+test('a checkpoint written after an amendment must record that it applied it', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-'));
+  const worker = path.join(root, 'w.mjs');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+const applied = process.env.APPLY === '1' ? { amendment_version: 1 } : {};
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id, revises_checkpoint_id: s.revises_checkpoint_id, sequence: Number(s.checkpoint_id.slice(2)), created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'done', files_changed: [], verification: ['checked'], blockers: [], risks: [], next_action: 'complete', ...applied }));`);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  const amendments = path.join(root, 'runtime/loops/q/tasks', task.id, 'amendments');
+  await mkdir(amendments, { recursive: true });
+  await writeFile(path.join(amendments, '0001.json'), JSON.stringify({ sequence: 1, instruction: 'Also cover Windows.', requestedAt: new Date(Date.now() - 60000).toISOString() }));
+  const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  const ignored = await runQueueOnce(root, options);
+  assert.equal(ignored.status, 'needs_revision', 'ignoring the amendment is not accepted');
+  const { queueRequeue } = await import('../lib/core.mjs');
+  await queueRequeue(root, 'q', task.id);
+  process.env.APPLY = '1';
+  try { assert.equal((await runQueueOnce(root, options)).status, 'completed'); } finally { delete process.env.APPLY; }
+});
+
+test('canceling a running task says how; an operator stop does not point at a replacement', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-cancel-'));
+  await mkdir(path.join(root, 'runtime/loops/q/active'), { recursive: true });
+  await writeFile(path.join(root, 'runtime/loops/q/active/t.json'), JSON.stringify({ id: 't', status: 'running' }));
+  const refused = await run(['queue-cancel', '--root', root, '--queue', 'q', '--task-id', 't'], root);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.stderr, /is running; pass --include-active/);
+});
