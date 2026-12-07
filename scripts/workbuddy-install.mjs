@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { integrationQueueConflict, manageCommand } from './install-shared.mjs';
-import { DEFAULT_AUTOMATION_HOURS, PERMISSION_MODES, SKILL_MARKER, automationInstruction, dispatcherSource, queueConfigSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
+import { DEFAULT_AUTOMATION_HOURS, PERMISSION_MODES, SKILL_MARKER, automationInstruction, dispatcherSource, every, queueConfigSource, skillSource, text, userSkillFile, workbuddyFiles, wrapperSource } from './workbuddy-sources.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', codebuddyBin: 'codebuddy', permissionMode: 'auto', model: null, automationHours: DEFAULT_AUTOMATION_HOURS, language: 'auto', json: false, confirmInstall: false, force: false };
@@ -103,7 +103,7 @@ async function main() {
     workspace: args.root,
     queue: args.queue,
     skill: text(args.language, `${skillFile} (${userSkill.action}; loaded in every WorkBuddy workspace)`, `${skillFile}（${userSkill.action}；在所有 WorkBuddy 工作区生效）`),
-    scheduler: text(args.language, `a WorkBuddy scheduled task every ${args.automationHours} hour(s) (created in WorkBuddy)`, `WorkBuddy 定时任务，每 ${args.automationHours} 小时（在 WorkBuddy 中创建）`),
+    scheduler: text(args.language, `a WorkBuddy scheduled task ${every('en', args.automationHours)} (created in WorkBuddy)`, `WorkBuddy 定时任务，${every('zh', args.automationHours)}（在 WorkBuddy 中创建）`),
     permissionMode: args.permissionMode,
     notifications: text(args.language, 'operator dashboard (loop-engineering dashboard-serve)', '运维仪表盘（loop-engineering dashboard-serve）'),
     writesEnabled: args.confirmInstall

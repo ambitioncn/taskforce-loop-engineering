@@ -20,7 +20,7 @@ export const PERMISSION_MODES = ['auto', 'acceptEdits', 'default', 'dontAsk', 'b
 // WorkBuddy runs a scheduled task at most once an hour.
 export const DEFAULT_AUTOMATION_HOURS = 1;
 
-function every(language, hours) {
+export function every(language, hours) {
   return hours === 1 ? text(language, 'every hour', '每小时') : text(language, `every ${hours} hours`, `每 ${hours} 小时`);
 }
 
