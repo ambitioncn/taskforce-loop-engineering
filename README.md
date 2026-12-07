@@ -108,13 +108,13 @@ isolated git worktree.
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.10
+npm install -g taskforce-loop-engineering@0.16.11
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.10 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.11 loop-engineering --help
 ```
 
 ## OpenClaw conversation installer
@@ -420,7 +420,13 @@ scheduled task is needed.
   when the CLI's JSON transcript ends in a successful result: the CLI exits 0
   even when it is not logged in, which stops the task as `needs_human_input`
   with the `/login` instruction.
-- Human gates and progress go to the operator dashboard
+- Work that waits for you is listed by `node scripts/loops/workbuddy-loop.mjs
+  pending`: questions and authorizations a task asks for (answer with
+  `answer --gate-id <id> --input "..."`), finished work waiting for review
+  (`approve --task-id <id>` or `request-changes --task-id <id> --comment
+  "..."`), and tasks that stopped (`revise --task-id <id>` starts another
+  round when verification or acceptance failed). The skill has WorkBuddy run these when you
+  ask, never on your behalf. Progress is also on the operator dashboard
   (`loop-engineering dashboard-serve --root .`); there is no WorkBuddy or
   WeChat notification channel.
 - The doctor checks the files, queue wiring, the user skill, that the
