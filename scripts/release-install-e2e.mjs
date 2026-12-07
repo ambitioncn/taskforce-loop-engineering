@@ -98,6 +98,11 @@ async function workspace(label) {
   await writeFile(path.join(root, 'AGENTS.md'), '# Workspace\n\nKeep this line.\n');
   const mocks = {};
   for (const [kind, source] of Object.entries(mockSources)) { mocks[kind] = path.join(root, `mock-${kind}.mjs`); await writeFile(mocks[kind], source); await chmod(mocks[kind], 0o755); }
+  // Doctors that check the scheduler timer call systemctl by name: they must
+  // see the mock (the units exist only there), whatever the release.
+  await mkdir(path.join(root, 'bin'), { recursive: true });
+  await writeFile(path.join(root, 'bin', 'systemctl'), mockSources.systemctl); await chmod(path.join(root, 'bin', 'systemctl'), 0o755);
+  env.PATH = `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`;
   return { root, env, mocks, calls: () => readFile(env.SYSTEMCTL_CAPTURE, 'utf8').catch(() => '') };
 }
 const node = (pkg, script, args, w) => run(process.execPath, [path.join(pkg, 'scripts', script), ...args], { env: w.env });
