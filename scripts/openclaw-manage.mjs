@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { dashboardForRoot, dashboardRemoval, sharedQueueAdvice, trustedBinary, userSystemdDir } from './install-shared.mjs';
@@ -102,10 +102,14 @@ async function main() {
     for (const item of units) if (item.present && item.clean) await rm(item.path, { force: true });
     if (dashboardShared) {
       for (const item of dashboardFiles) if (item.gateway === 'openclaw' && item.present && item.clean) await rm(item.path, { force: true });
+      // A drop-in directory left empty is removed too.
+      for (const item of dashboardFiles) if (item.kind === 'dropIn') await rmdir(path.dirname(item.path)).catch(() => {});
     } else if (dashboardOwned) {
       const stopped = await run(systemctlBin, ['--user', 'stop', 'loop-engineering-dashboard.service'], args.root);
       if (stopped.code !== 0) throw new Error(`Cannot stop the Dashboard service: ${stopped.stderr || stopped.stdout}`);
       for (const item of dashboardFiles) if (item.present && item.clean) await rm(item.path, { force: true });
+      // A drop-in directory left empty is removed too.
+      for (const item of dashboardFiles) if (item.kind === 'dropIn') await rmdir(path.dirname(item.path)).catch(() => {});
     }
     const reload = await run(systemctlBin, ['--user', 'daemon-reload'], args.root);
     if (reload.code !== 0) throw new Error(`Cannot reload user systemd units: ${reload.stderr || reload.stdout}`);

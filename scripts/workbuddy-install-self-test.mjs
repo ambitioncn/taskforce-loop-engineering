@@ -474,6 +474,13 @@ test('a task whose acceptance failed is listed as stopped and revise starts anot
   assert.deepEqual(JSON.parse((await box.wrapper(['pending', '--json'])).stdout).blocked, [], 'a revised task is no longer pending');
   const second = JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: '{}' })).stdout).status;
   assert.ok(['completed', 'ready_for_human_review'].includes(second), second);
+  if (second === 'ready_for_human_review') {
+    // Asking for changes after a revision round starts another round.
+    const [review] = JSON.parse((await box.wrapper(['pending', '--json'])).stdout).review;
+    const changes = await box.wrapper(['request-changes', '--task-id', review.task_id, '--comment', 'Also fix the typo in docs/README.md']);
+    assert.equal(changes.code, 0, changes.stderr);
+    assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the next round is queued');
+  }
 });
 
 test('the doctor and manager never run programs named in the workspace manifest', async () => {

@@ -97,3 +97,30 @@ test('canceling a running task says how; an operator stop does not point at a re
   assert.notEqual(refused.code, 0);
   assert.match(refused.stderr, /is running; pass --include-active/);
 });
+
+test('the doctors warn when the scheduler timer is not running, and stay quiet when they cannot tell', { skip: process.platform === 'win32' }, async () => {
+  const { schedulerTimerWarning } = await import('./install-shared.mjs');
+  const { chmod } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(tmpdir(), 'loop-timer-'));
+  const fake = async (name, body) => { const file = path.join(dir, name); await writeFile(file, `#!/bin/sh\n${body}\n`); await chmod(file, 0o755); return file; };
+  assert.equal(await schedulerTimerWarning({ systemctlBin: await fake('active', 'echo active; exit 0'), timer: 't.timer' }), null);
+  const inactive = await schedulerTimerWarning({ systemctlBin: await fake('inactive', 'echo inactive; exit 3'), timer: 't.timer' });
+  assert.equal(inactive?.id, 'scheduler_timer_inactive');
+  assert.match(inactive.detail, /systemctl --user enable --now t\.timer/);
+  assert.equal(await schedulerTimerWarning({ systemctlBin: await fake('nobus', 'echo "Failed to connect to bus: No medium found" >&2; exit 1'), timer: 't.timer' }), null);
+  assert.equal(await schedulerTimerWarning({ systemctlBin: path.join(dir, 'missing'), timer: 't.timer' }), null);
+});
+
+test('a missing queue config or dispatcher script is reported clearly, and no task is taken', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-setup-'));
+  const noConfig = await run(['run-queue', '--root', root, '--config', 'configs/loops/queues/q.json'], root);
+  assert.notEqual(noConfig.code, 0);
+  assert.match(noConfig.stderr, /does not exist\. Create one with: loop-engineering queue-init/);
+  assert.equal((await run(['queue-init', '--root', root, '--queue', 'q'], root)).code, 0);
+  await run(['enqueue', '--root', root, '--queue', 'q', '--title', 't', '--task', 'Inspect a local file, then verify.'], root);
+  const noScript = await run(['run-queue', '--root', root, '--config', 'configs/loops/queues/q.json'], root);
+  assert.notEqual(noScript.code, 0);
+  assert.match(noScript.stderr, /Dispatcher script scripts\/dispatch-task\.mjs does not exist.*No task was taken/);
+  const status = JSON.parse((await run(['queue-status', '--root', root, '--queue', 'q', '--json'], root)).stdout);
+  assert.equal(status.queued, 1, 'the task is still queued');
+});

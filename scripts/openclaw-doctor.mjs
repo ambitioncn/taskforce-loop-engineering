@@ -3,7 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { dashboardDoctorChecks, installedQueue, installedWorkerAgent, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
@@ -13,6 +13,7 @@ function parseArgs(argv) {
     else if (arg === '--queue') out.queue = argv[++i];
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
+    else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (['--source-channel', '--source-account', '--source-target'].includes(arg)) {
       const key = { '--source-channel': 'sourceChannel', '--source-account': 'sourceAccount', '--source-target': 'sourceTarget' }[arg];
       const value = argv[++i];
@@ -119,8 +120,10 @@ async function main() {
   if (dispatcherText !== null && !dispatcherText.includes('completion_rules')) {
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
   }
+  const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `openclaw-loop-${args.queue}-scheduler.timer` });
+  if (timerWarning) warnings.push(timerWarning);
   const report = { version: 1, status: failed.length ? 'fail' : 'ok', warnings, readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
-  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${warnings.map((warning) => `\nwarning: ${warning.detail}`).join('')}${sharedQueue ? `\n${sharedQueue}` : ''}`);
+  console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${failed.filter((check) => check.detail).map((check) => `\n  ${check.id}: ${check.detail}`).join('')}${warnings.map((warning) => `\nwarning: ${warning.detail}`).join('')}${sharedQueue ? `\n${sharedQueue}` : ''}`);
   if (failed.length) process.exitCode = 1;
 }
 

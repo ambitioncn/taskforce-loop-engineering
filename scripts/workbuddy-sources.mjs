@@ -357,8 +357,8 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
   Object.assign(messages, {
     nothingPending: text(language, 'Nothing is waiting for you.', '没有需要你处理的任务。'),
     review: text(language, 'Waiting for your review (approve, or request changes):', '等待你验收（批准或要求修改）：'),
-    question: text(language, 'Waiting for your answer:', '等待你回答：'),
-    blocked: text(language, 'Stopped and needs you (read the reason, then requeue or cancel):', '已停止，需要你处理（看原因后重新入队或取消）：')
+    question: text(language, 'Waiting for your answer (answer --gate-id <gate> --input "<answer>"):', '等待你回答（answer --gate-id <问题编号> --input "<回答>"）：'),
+    blocked: text(language, 'Stopped and needs you (read the reason; revise --task-id <id> starts another round):', '已停止，需要你处理（看原因；revise --task-id <id> 再改一轮）：')
   });
   const usage = text(language, 'Usage: node scripts/loops/workbuddy-loop.mjs route --message "<request>" | pending | approve --task-id <id> [--comment "..."] | request-changes --task-id <id> --comment "..." | answer --gate-id <id> --input "<answer>" | revise --task-id <id> | run-once | scheduler-tick | kick', '用法：node scripts/loops/workbuddy-loop.mjs route --message "<请求>" | pending | approve --task-id <id> [--comment "..."] | request-changes --task-id <id> --comment "..." | answer --gate-id <id> --input "<回答>" | revise --task-id <id> | run-once | scheduler-tick | kick');
   return `#!/usr/bin/env node
@@ -444,7 +444,9 @@ if (command === 'route') {
   const taskId = option('--task-id'); const comment = option('--comment');
   if (!taskId || (command === 'request-changes' && !comment)) { console.error(${JSON.stringify(usage)}); process.exitCode = 1; }
   else {
-    process.exitCode = await run(['queue-human-decision', '--queue', ${JSON.stringify(queue)}, '--task-id', taskId, '--decision', command === 'approve' ? 'approve' : 'request_changes', ...(comment ? ['--comment', comment] : []), ...(command === 'approve' ? [] : ['--enqueue-revision'])]);
+    // The requested change is the new strategy for the next round: a repeat
+    // round is refused without one.
+    process.exitCode = await run(['queue-human-decision', '--queue', ${JSON.stringify(queue)}, '--task-id', taskId, '--decision', command === 'approve' ? 'approve' : 'request_changes', ...(comment ? ['--comment', comment] : []), ...(command === 'approve' ? [] : ['--enqueue-revision', '--strategy', comment])]);
     if (command === 'request-changes' && process.exitCode === 0) await kick();
   }
 } else if (command === 'revise') {
