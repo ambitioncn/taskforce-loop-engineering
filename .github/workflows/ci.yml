@@ -22,3 +22,13 @@ jobs:
       - run: npm run pack:dry
       - name: Install and upgrade the packed release
         run: npm run check:release-install
+  windows-probe:
+    # Temporary: maps which self-tests pass on Windows; never fails the build.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts
+      - run: node scripts/windows-probe.mjs
