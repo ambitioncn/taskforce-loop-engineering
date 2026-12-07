@@ -31,14 +31,31 @@ assert.deepEqual(classifyLoopMessage('你用loop engineering把刚才那个前�
 assert.deepEqual(classifyLoopMessage('你看下loop engineering状态'), {
   intent: 'status', risk: 'model_assessed', enqueue: false, readOnly: true
 });
-// "用 loop + verb" orders work; asked as a question it asks about work done,
-// and must not enqueue (a routed order supersedes the active task).
-for (const [message, intent] of [
-  ['用loop把这个任务跑完', 'execute'], ['用 loop engineering 跑完剩下的测试', 'execute'], ['用loop把这个任务跑完，好吗？', 'execute'],
-  ['用loop完成这个功能', 'execute'], ['用loop修复为什么登录会失败', 'execute'], ['走 loop：修复 README 的错别字', 'execute'],
-  ['用loop跑完了吗？', 'status'], ['你用loop engineering跑完那个任务了吗', 'status'], ['用loop跑完的结果怎么样', 'status'],
-  ['上次用loop跑完的任务失败了，为什么', 'status'], ['用loop完成了吗？', 'status'], ['用loop修复了没有', 'status']
-]) assert.equal(classifyLoopMessage(message).intent, intent, message);
+// Running a question as an order supersedes the active task, so anything that
+// reads as a question, a negation or past work must not execute.
+for (const message of [
+  '用loop跑完了吗？', '你用loop engineering跑完那个任务了吗', '用loop跑完的结果怎么样', '上次用loop跑完的任务失败了，为什么',
+  '用loop完成了吗？', '用loop修复了没有', '用loop跑完了吗😅', '用loop跑完了吗～', '用loop跑完了吗？谢谢', '你用loop跑完了吗？我在等',
+  '用loop跑完了吗\n谢谢', '（用loop跑完了吗）', '用loop跑完?!', '用loop跑完？！', '用loop跑完没', '是不是已经用loop跑完了',
+  '用loop跑完需要多长时间', '不要用loop跑完', '先别用loop跑完', '不要用loop修复这个', '用loop修复有没有成功',
+  '用loop把README修好，修好了吗？', '用loop修复的那个任务现在怎么样了', '用loop执行到哪一步了', '用loop完成了嘛～',
+  'did you use loop engineering to finish it?', 'how do I use loop engineering?', "don't use the loop", '走loop了吗？', '丢进loop了吗',
+  'loop engineering: 状态？'
+]) assert.notEqual(classifyLoopMessage(message).intent, 'execute', message);
+for (const message of [
+  '你用loop engineering把刚才那个前台任务跑完', '用loop把这个任务跑完', '用 loop engineering 跑完剩下的测试', '用loop把这个任务跑完，好吗？',
+  '用loop完成这个功能', '用loop修复为什么登录会失败', '用loop修复：为什么启动这么慢？', '用loop把README修好，修完了告诉我结果怎么样',
+  '用loop跑完，跑完了告诉我怎么样', '用loop修复这个bug。之前那个跑完了吗？', '用loop跑完了吗？没有的话用loop跑完', '用 loop 把 README 修好',
+  '用ｌｏｏｐ跑完', '用loop跑完 🙏', '走 loop：修复 README 的错别字', '走 loop：用户问为什么没有收到邮件吗？',
+  'Use Loop Engineering: why does the login fail?', 'use the loop to fix the README, ok?', 'Use Loop Engineering: fix the typo in README'
+]) assert.equal(classifyLoopMessage(message).intent, 'execute', message);
+for (const [message, intent] of [['用loop跑完了吗？', 'status'], ['你看下loop engineering状态', 'status'], ['能不能用loop跑完这个任务？', 'direct'], ['帮我写个函数', 'direct']]) {
+  assert.equal(classifyLoopMessage(message).intent, intent, message);
+}
+// Long messages stay cheap (the old patterns were cubic on repeated phrases).
+for (const long of ['继续开发'.repeat(5000), '用loop'.repeat(10000), '吗'.repeat(50000)]) {
+  const started = performance.now(); classifyLoopMessage(long); assert.ok(performance.now() - started < 500, 'classification is bounded');
+}
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop-route-notify-'));
 const queue = 'route-smoke';
