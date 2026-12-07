@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.16 - 2026-12-07
 
 The medium and low priority findings of the 0.16.14 user-journey review:
 
