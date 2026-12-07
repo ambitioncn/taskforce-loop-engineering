@@ -30,6 +30,13 @@ if (args.includes('--version')) { console.log('2.189.0'); process.exit(0); }
 if (process.env.MOCK_LOGGED_OUT === '1') { console.error('Authentication required. Please use /login command to sign in to your account'); process.exit(0); }
 require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: args.slice(0, -1), leaked: Object.keys(process.env).filter((k) => k.startsWith('CODEBUDDY_')) }) + '\\n');
 if (process.env.MOCK_NO_OUTPUT === '1') process.exit(0);
+if (process.env.MOCK_CHECKPOINT) {
+  const fs = require('fs'); const path = require('path');
+  const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+  fs.writeFileSync(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id,
+    revises_checkpoint_id: s.revises_checkpoint_id, sequence: Number(s.checkpoint_id.slice(2)), created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'fixed the typo',
+    files_changed: ['README.md'], verification: ['checked README.md'], blockers: [], risks: [], deferred_gates: [], next_action: 'complete', ...JSON.parse(process.env.MOCK_CHECKPOINT) }));
+}
 const error = process.env.MOCK_ERROR === '1';
 console.log(JSON.stringify([{ type: 'message', role: 'user' }, { type: 'result', subtype: error ? 'error_max_turns' : 'success', is_error: error, result: 'did the work' }]));
 `;
@@ -389,4 +396,43 @@ for (const os of ['darwin', 'win32']) test(`the manager (${os}) unloads the sche
   const all = await box.manage('--action', 'uninstall', '--confirm-uninstall', '--remove-user-skill', '--json');
   assert.equal(all.code, 0, all.stderr);
   assert.equal(await exists(path.dirname(skillFile)), false, 'skill folder removed');
+});
+
+test('a project that stops changing files waits for review; pending lists it and approve closes it', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  await box.wrapper(['route', '--message', 'Use Loop Engineering: 完整项目，整理 README']);
+  const [queued] = await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'));
+  const task = JSON.parse(await readFile(path.join(box.root, 'runtime/loops/agent-tasks/inbox', queued), 'utf8'));
+  assert.deepEqual([task.source.channel, task.source.account], ['workbuddy', 'workbuddy'], 'a full source lets the task raise gates');
+  // Three runs that only re-check the work: the third stops for review.
+  const idle = JSON.stringify({ files_changed: [], project_completion: { status: 'in_progress' }, next_action: 'continue' });
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push(JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: idle })).stdout).status);
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review']);
+  const pending = JSON.parse((await box.wrapper(['pending', '--json'])).stdout);
+  assert.deepEqual(pending.review.map((item) => item.task_id), [task.id]);
+  assert.match((await box.wrapper(['pending'])).stdout, /Waiting for your review/);
+  assert.equal((await box.wrapper(['approve'])).code, 1, 'approve needs --task-id');
+  const approved = await box.wrapper(['approve', '--task-id', task.id, '--comment', 'looks good']);
+  assert.equal(approved.code, 0, approved.stderr);
+  assert.deepEqual(await readdir(path.join(box.root, 'runtime/loops/agent-tasks/done')), [queued]);
+  assert.match((await box.wrapper(['pending'])).stdout, /Nothing is waiting for you/);
+});
+
+test('a question the task asks becomes a gate on the next tick; answer requeues the task', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);
+  const question = JSON.stringify({ status: 'needs_human_input', blockers: ['Which README: the root one or docs/README.md?'], next_action: 'wait for the owner' });
+  assert.equal(JSON.parse((await box.wrapper(['run-once', '--json'], { MOCK_CHECKPOINT: question })).stdout).status, 'blocked');
+  assert.equal(JSON.parse((await box.wrapper(['pending', '--json'])).stdout).blocked.length, 1, 'before the tick it is listed as stopped');
+  await box.wrapper(['scheduler-tick', '--json']);
+  const pending = JSON.parse((await box.wrapper(['pending', '--json'])).stdout);
+  assert.equal(pending.questions.length, 1, JSON.stringify(pending));
+  assert.match(pending.questions[0].request, /Which README/);
+  const answered = await box.wrapper(['answer', '--gate-id', pending.questions[0].gate_id, '--input', 'the root one']);
+  assert.equal(answered.code, 0, answered.stderr);
+  assert.equal((await readdir(path.join(box.root, 'runtime/loops/agent-tasks/inbox'))).length, 1, 'the answered task runs again');
+  assert.ok(await exists(path.join(box.root, 'runtime/loops/agent-tasks/scheduler/kick-requested')), 'and starts within a minute');
 });
