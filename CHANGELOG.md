@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.13 - 2026-12-07
 
 - WorkBuddy and Windows (from a review of 0.16.12):
   - The doctor and manager no longer run programs named in the workspace manifest (the CodeBuddy command, the scheduler tool); a cloned repository could ship a manifest that ran any command when the read-only doctor ran. They use their options or PATH, like the installer. The smoke test passes `--codebuddy-bin` to the doctor and runs this package's CLI with node by default.
