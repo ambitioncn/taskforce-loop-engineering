@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.14 - 2026-12-07
 
 Fixes from two reviews of 0.16.13 (its new code, and regressions for OpenClaw, Hermes and CLI users):
 

@@ -13,7 +13,7 @@ for capability checks, channel/account selection, and acceptance boundaries.
 Install from npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.13
+npm install -g taskforce-loop-engineering@0.16.14
 ```
 
 Hermes Agent integration commands:
