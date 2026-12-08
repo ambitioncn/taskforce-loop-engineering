@@ -135,7 +135,7 @@ test('an amendment with nothing running reaches the newest queued task from that
   const amended = await routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：也修一下 docs/README.md', ...source });
   assert.equal(amended.action, 'active_task_amended');
   assert.equal(amended.taskId, task.id);
-  await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：x', sourceChannel: 'feishu', sourceTarget: 'chat:2', sourceAccount: 'main' }), /No running or queued loop task/);
+  await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: '继续当前 loop，补充：x', sourceChannel: 'feishu', sourceTarget: 'chat:2', sourceAccount: 'main' }), /No running, queued or finished loop task/);
 });
 
 test('a revision of a routed task keeps its risk assessment', async () => {
@@ -177,9 +177,13 @@ test('a dispatcher path built by the shell is not checked; a CLI amendment only 
   await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
   const result = await runQueueOnce(root, { queue: 'q', dispatcher: 'node "$PWD/w/x.mjs"', checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(result.processed, true, 'the dispatcher ran');
-  // A chat task is not amended from the CLI (no source).
-  await enqueueTask(root, { queue: 'q', title: 'chat', task: 'Inspect a local file.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
-  await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: 'continue the current loop: also x' }), /No running or queued loop task/);
+  // A chat task is not amended from the CLI (no source): the CLI amendment
+  // reaches the finished CLI task instead.
+  const { task: chat } = await enqueueTask(root, { queue: 'q', title: 'chat', task: 'Inspect a local file.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  const amended = await routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: 'continue the current loop: also x' });
+  assert.equal(amended.action, 'finished_task_amended');
+  assert.equal(amended.taskId, result.run.taskId);
+  assert.notEqual(amended.taskId, chat.id);
 });
 
 test('an amendment that arrives after the last checkpoint is checked by a person', async () => {

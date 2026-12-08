@@ -48,6 +48,7 @@ import {
   projectIntake,
   projectPlan,
   projectStatus,
+  projectReconcile,
   queueCancel,
   queueHumanDecision,
   queueLineage,
@@ -145,6 +146,9 @@ function parseArgs(argv) {
     else if (a === '--config') args.config = value();
     else if (a === '--queue') args.queue = value();
     else if (a === '--project') args.project = value();
+    else if (a === '--items') args.items = value();
+    else if (a === '--note') args.note = value();
+    else if (a === '--no-change') args.noChange = true;
     else if (a === '--id') args.id = value();
     else if (a === '--name') args.name = value();
     else if (a === '--brief') args.brief = value();
@@ -1701,6 +1705,7 @@ Advanced compatibility commands:
   loop-engineering project-intake --name project --brief "Project brief" [--type auto|web_app|code_project|research|content|ops|qa|knowledge_base|infra_audit|assistant_workflow] [--queue name] [--check "npm test"] [--root <workspace>] [--json]
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
+  loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
   loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
   loop-engineering run-queue --config configs/loops/queues/name.json [--progress-notify-command "command"] [--root <workspace>]
@@ -2070,6 +2075,15 @@ async function projectPlanCommand(args) {
   return 0;
 }
 
+async function projectReconcileCommand(args) {
+  if (!args.project) throw new Error('project-reconcile requires --project.');
+  const result = await projectReconcile(args.root, { project: args.project, note: args.note, noChange: args.noChange, by: args.sourceAccount ?? null });
+  if (args.json) console.log(JSON.stringify(result, null, 2));
+  else if (!result.reconciled) console.log(`${result.project}: ${result.message}`);
+  else console.log(`${result.project}: reconciled ${result.reconciled} amendment(s)${result.receipt.noChange ? ' (no project change needed)' : `; changed: ${result.receipt.changedFiles.join(', ')}`}. Receipt in ${result.file}.`);
+  return 0;
+}
+
 async function projectStatusCommand(args) {
   if (!args.name && !args.project) throw new Error('project-status requires --project or --name.');
   const result = await projectStatus(args.root, args);
@@ -2083,6 +2097,11 @@ async function projectStatusCommand(args) {
     console.log(`  queues: ${result.queues.length}`);
     console.log(`  totals: queued=${result.totals.queued}, active=${result.totals.active}, done=${result.totals.done}, failed=${result.totals.failed}, runs=${result.totals.runs}`);
     if (result.backlog) console.log(`  backlog: ${result.backlog.file} (${result.backlog.count} tasks)`);
+    if (result.consistency?.reconciliation?.required) {
+      console.log(`  reconciliation: required (${result.consistency.reconciliation.pending.length} amendment(s) not yet reflected in the project files)`);
+      for (const entry of result.consistency.reconciliation.pending) console.log(`    - ${entry.taskId} #${entry.sequence}${entry.items?.length ? ` [${entry.items.join(', ')}]` : ''}: ${entry.instruction}`);
+    }
+    for (const conflict of result.consistency?.conflicts ?? []) console.log(`  conflict: ${conflict.id} is ${conflict.backlogStatus} in the backlog but unmet in ${conflict.completionRecord}`);
     if (result.needsAttention.length) console.log(`  needs attention: ${result.needsAttention.join(', ')}`);
     for (const action of result.nextActions) console.log(`  next: ${action}`);
   }
@@ -2127,6 +2146,7 @@ async function routeMessageCommand(args) {
       enqueued: zh ? '已入队。' : 'Queued.',
       supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
       active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
+      finished_task_amended: zh ? '已补充到上一个已结束的任务，并重新排队执行。' : 'Added to the last finished task as an amendment; it is queued to run again.',
       summarize: zh ? '这是状态查询，没有入队。' : 'A status question: nothing was queued.',
       handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
       gate_answered: zh ? '已记录回答，任务会继续。' : 'Answer recorded; the task resumes.',
@@ -5869,6 +5889,7 @@ async function main() {
   if (command === 'project-intake') return projectIntakeCommand(args);
   if (command === 'project-plan') return projectPlanCommand(args);
   if (command === 'project-status') return projectStatusCommand(args);
+  if (command === 'project-reconcile') return projectReconcileCommand(args);
   if (command === 'enqueue') return enqueueCommand(args);
   if (command === 'route-message') return routeMessageCommand(args);
   if (command === 'run-queue') return runQueueCommand(args);

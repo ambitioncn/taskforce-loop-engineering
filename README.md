@@ -622,6 +622,38 @@ loop-engineering project-status --root /path/to/workspace --project launch-site
 Project intake does not enqueue work or run a scheduler by itself. Use the
 generated backlog and existing queue commands when the plan is ready.
 
+### Amendments and the project's own files
+
+An amendment (`route-message --amend-active`, or "继续当前 loop，补充要求：…")
+updates the task's contract, acceptance plan and development plan. It never
+edits the project's authoritative backlog, terminal contract or acceptance
+ledger: an instruction in prose is not turned into item states. When the
+amended task belongs to a project, the amendment instead records the project,
+the backlog items it names (or `--items OPS-2,OPS-3`) and the digests of those
+files, and marks the project as needing reconciliation:
+
+- `project-status` reports `reconciliation_required` (and `consistency.ok:
+  false`) with the pending amendments, and names the files to update;
+- the next run's development plan carries `project_reconciliation` and tells
+  the worker to update those files first (without marking items accepted);
+- `project-reconcile` clears it with a receipt once the files changed, or
+  with `--no-change` when the amendment needed no project change:
+
+```bash
+loop-engineering project-reconcile --root /path/to/workspace --project launch-site --note "OPS-2 scope narrowed to manual recovery"
+```
+
+`project-status` also reports an item the backlog calls done that the
+terminal contract or acceptance ledger still lists as unmet
+(`completion_record_conflict`). `consistency.drift` keeps its narrow meaning:
+the registry and the backlog file disagree on an item's presence, `status` or
+`required`.
+
+With nothing running or queued, an amendment from a conversation reaches the
+newest task that conversation finished (in `failed/` or `done/`) and queues it
+again (`finished_task_amended`); a task waiting for an answer, or canceled, is
+not taken over.
+
 For an existing project that should relay from one accepted scoped task to the
 next local item, opt in with `queues[].autostart: true` and an authoritative
 backlog `items`/`tasks` entry with `status: "ready"`, `autoRun: true`,

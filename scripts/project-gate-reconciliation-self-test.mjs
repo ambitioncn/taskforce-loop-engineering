@@ -139,7 +139,10 @@ await writeFile(projectFile, `${JSON.stringify({
 const externalOnly = await projectStatus(root, { project: 'openreel' });
 assert.equal(externalOnly.backlog.file, 'project/backlog.json');
 assert.equal(externalOnly.backlog.count, 1);
-assert.equal(externalOnly.consistency.ok, true);
+// No registry drift; the ledger still lists the accepted S-01 as unmet,
+// which is reported as a completion-record conflict.
+assert.deepEqual(externalOnly.consistency.drift, []);
+assert.deepEqual(externalOnly.consistency.conflicts.map((item) => item.id), ['S-01']);
 
 // When a project deliberately uses its terminal contract as the completion
 // ledger, accepted terminal bytes must project accepted status and suppress

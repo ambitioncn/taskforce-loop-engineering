@@ -9,6 +9,9 @@ From a field report of a long project that kept stopping on settled items (plan/
 - An accepted checkpoint whose `milestone_id` names no planned milestone now gets a reason naming the label to use, instead of only "Accepted checkpoints (0) do not cover required checkpoints (1)".
 - A status-only phase record (`in_progress`, nothing else wrong) is settled by a later accepted checkpoint of the same task, whatever milestone label either carries (both need `created_at`; real failures are never settled this way).
 - `verification` given as an object or a string says it must be an array of strings.
+- Amendments of a project task mark the project as needing reconciliation: the amendment records the project, the items it names (or `--items`) and the digests of the project's backlog, terminal contract and acceptance ledger. `project-status` reports `reconciliation_required` until `project-reconcile` confirms those files changed (or `--no-change`) and writes a receipt; the next run's development plan tells the worker to update them first, without marking items accepted. The files themselves are never edited from an amendment's prose.
+- `project-status` reports items the backlog calls done but the terminal contract or acceptance ledger still lists as unmet (`completion_record_conflict`). `consistency.drift` keeps its narrow meaning (registry vs backlog file).
+- An amendment with nothing running or queued reaches the newest task the same conversation finished (`failed/` or `done/`) and queues it again (`finished_task_amended`); it used to fail with "No running or queued loop task exists to amend".
 
 ## 0.16.18 - 2026-12-08
 
