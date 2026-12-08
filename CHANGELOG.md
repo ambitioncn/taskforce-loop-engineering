@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- An amendment that arrives after the newest checkpoint (before the run ends) is counted: the task stops for a human review instead of completing without it.
+- The dispatcher-script check skips node flags (`--import=./x.mjs`, quoted flags), and leaves dispatchers with value-taking flags (`-e`, `-r`, `--import x`) to run as written; 0.16.16 refused some of them.
+- `doctor` gives up on `systemctl --user is-active` after 5 seconds instead of hanging on a stuck user bus.
+
 ## 0.16.16 - 2026-12-07
 
 The medium and low priority findings of the 0.16.14 user-journey review:

@@ -182,6 +182,35 @@ test('a dispatcher path built by the shell is not checked; a CLI amendment only 
   await assert.rejects(routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, amendActive: true, message: 'continue the current loop: also x' }), /No running or queued loop task/);
 });
 
+test('an amendment that arrives after the last checkpoint is checked by a person', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-late-amend-'));
+  const worker = path.join(root, 'w.mjs');
+  await writeFile(worker, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id, revises_checkpoint_id: s.revises_checkpoint_id, sequence: Number(s.checkpoint_id.slice(2)), created_at: new Date(Date.now() - 5000).toISOString(), status: 'ready_for_acceptance', summary: 'done', files_changed: [], verification: ['checked'], blockers: [], risks: [], next_action: 'complete' }));
+const amendments = process.env.LOOP_AMENDMENTS_DIR;
+await mkdir(amendments, { recursive: true });
+await writeFile(path.join(amendments, '0001.json'), JSON.stringify({ sequence: 1, instruction: 'Also cover Windows.', requestedAt: new Date().toISOString() }));`);
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  const result = await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(result.status, 'ready_for_human_review', 'the run ended before the worker could apply it');
+});
+
+test('node flags before the dispatcher script are skipped; a missing script is still refused', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-dispatch-flags-'));
+  await writeFile(path.join(root, 'reg.mjs'), '');
+  await writeFile(path.join(root, 'd.mjs'), 'process.exit(0)');
+  const options = { queue: 'q', checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  for (const dispatcher of ['node --import=./reg.mjs d.mjs', "node '--no-warnings' d.mjs", 'node -e "process.exit(0)"', 'node --import ./reg.mjs d.mjs']) {
+    await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+    const result = await runQueueOnce(root, { ...options, dispatcher });
+    assert.equal(result.processed, true, dispatcher);
+  }
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  await assert.rejects(runQueueOnce(root, { ...options, dispatcher: "node '--no-warnings' missing.mjs" }), /missing\.mjs/);
+});
+
 test('a revision carries the amendments of the round it revises', async () => {
   const { queueRevisionNext } = await import('../lib/core.mjs');
   const root = await mkdtemp(path.join(tmpdir(), 'loop-rev-amend-'));
