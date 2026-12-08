@@ -286,6 +286,7 @@ function parseArgs(argv) {
     else if (a === '--enqueue-revision') args.enqueueRevision = true;
     else if (a === '--confirm-apply') args.confirmApply = true;
     else if (a === '--confirm-cleanup') args.confirmCleanup = true;
+    else if (a === '--allow-unaccepted') args.allowUnaccepted = true;
     else if (a === '--confirm-execute') args.confirmExecute = true;
     else if (a === '--route') args.route = true;
     else if (a === '--supersede-active') args.supersedeActive = true;
@@ -1759,7 +1760,7 @@ Advanced compatibility commands:
   loop-engineering code-review-bundle --queue name [--task-id id | --run-id id] [--output review.md] [--force] [--root <workspace>] [--json]
   loop-engineering code-task-closeout --queue name [--task-id id | --run-id id] [--output closeout.md] [--force] [--root <workspace>] [--json]
   loop-engineering code-task-autoflow --queue name [--task-id id | --run-id id | --all-actionable] [--until review|closeout] [--force] [--root <workspace>] [--json]
-  loop-engineering code-task-finish --queue name [--task-id id | --run-id id] --confirm-apply --confirm-cleanup [--force] [--root <workspace>] [--json]
+  loop-engineering code-task-finish --queue name [--task-id id | --run-id id] --confirm-apply --confirm-cleanup [--allow-unaccepted] [--force] [--root <workspace>] [--json]
   loop-engineering code-task-run --queue name --title "Title" (--task "Body" | --file task.md) --confirm-apply --confirm-cleanup [--force] [--root <workspace>] [--json]
   loop-engineering code-task-dashboard --queue name [--limit 20] [--root <workspace>] [--json]
   loop-engineering code-task-status --queue name [--task-id id | --run-id id] [--limit 20] [--root <workspace>] [--json]
@@ -5567,6 +5568,7 @@ async function codeTaskFinishCommand(args) {
     force: args.force,
     timeoutMs: args.timeoutMs,
     allowDirty: args.allowDirty,
+    allowUnaccepted: args.allowUnaccepted,
     confirmApply: args.confirmApply,
     confirmCleanup: args.confirmCleanup
   });

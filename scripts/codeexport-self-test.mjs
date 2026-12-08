@@ -51,7 +51,7 @@ async function exportReviewFinish({ root, options, taskId }, beforeFinish = asyn
   await codeReviewBundle(root, QUEUE, { taskId });
   await codeTaskCloseout(root, QUEUE, { taskId }).catch(() => {});
   await beforeFinish(exported);
-  const finish = await codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true });
+  const finish = await codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
   return { exported, finish };
 }
 
@@ -129,7 +129,7 @@ await writeFile('new.txt', 'untracked\\n');`);
   assert.equal(planAgain.status, 'ready', planAgain.applyCheck?.stderr);
   await codeReviewBundle(task.root, QUEUE, { taskId: task.taskId });
   await codeTaskCloseout(task.root, QUEUE, { taskId: task.taskId }).catch(() => {});
-  const finish = await codeTaskFinish(task.root, QUEUE, { taskId: task.taskId, config: task.options, confirmApply: true, confirmCleanup: true });
+  const finish = await codeTaskFinish(task.root, QUEUE, { taskId: task.taskId, config: task.options, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
   assert.equal(finish.status, 'finished', JSON.stringify(finish.errors));
   await assertTransferred(task.root, { 'a.txt': Buffer.from('l1\nl2\nCHANGED\n\n\n\nl7\n') });
 });

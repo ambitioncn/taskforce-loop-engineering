@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.17 - 2026-12-08
+
+- An amendment that arrives after the newest checkpoint (before the run ends) is counted: the task stops for a human review instead of completing without it.
+- The dispatcher-script check skips node flags (`--import=./x.mjs`, quoted flags), and leaves dispatchers with value-taking flags (`-e`, `-r`, `--import x`) to run as written; 0.16.16 refused some of them.
+- `doctor` gives up on `systemctl --user is-active` after 5 seconds instead of hanging on a stuck user bus.
+- A `LOOP <gate> <answer>` reply is refused from another account of the same channel and target, and a gate id must be a plain id (a reply id with `/` or `..` could probe for files outside the gates folder).
+- `code-task-finish` refuses a task that is not completed (waiting for a revision, a review or an answer) unless `--allow-unaccepted` is given; it applied any export.
+- Requeuing a task that already landed starts its run from the checkout on a fresh branch: the export no longer carries the landed change again, and the earlier finish record is kept instead of blocking the next finish.
+- Dashboard gate commands return 400/403/404/409/410 for refused commands (they returned 500 `projection_failed`) and decode the request body as a whole, so a multi-byte character split across chunks stays intact. The docs say which gates the dashboard decides.
+
 ## 0.16.16 - 2026-12-07
 
 The medium and low priority findings of the 0.16.14 user-journey review:

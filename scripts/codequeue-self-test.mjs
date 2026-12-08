@@ -80,7 +80,7 @@ async function truncatePatch(patchFile) {
 test('code-task-finish refuses a truncated patch export and keeps the worktree', async () => {
   const { root, options, tasks: [{ task, worktree, patchFile }] } = await finishedCodeTasks();
   await truncatePatch(patchFile);
-  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true });
+  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
   assert.equal(finish.ok, false);
   assert.equal(finish.patchApply, null, 'nothing was applied');
   assert.equal(await readFile(path.join(root, 'a.txt'), 'utf8'), 'one\n');
@@ -109,7 +109,7 @@ test('an intact legacy patch export still finishes', async () => {
   const manifest = await readJsonFile(`${patchFile}.json`);
   delete manifest.patchSha256;
   await writeJsonFile(`${patchFile}.json`, manifest);
-  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true });
+  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
   assert.deepEqual(finish.errors, []);
   assert.equal(await readFile(path.join(root, 'b0.txt'), 'utf8'), 'new0\n');
   assert.equal(await present(worktree), false);
@@ -132,7 +132,7 @@ test('code-task-finish refuses a task waiting for human input before applying', 
   const { root, options, tasks: [{ task, taskFile, worktree }] } = await finishedCodeTasks();
   await writeFile(path.join(root, 'runtime/loops/cq/waiting', `${task.id}.json`), await readFile(taskFile));
   await rm(taskFile);
-  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true });
+  const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
   assert.equal(finish.ok, false);
   assert.equal(finish.gates.cleanupGate.reason, 'task_in_progress');
   assert.equal(finish.patchApply, null);
@@ -196,7 +196,7 @@ test('code-task-finish re-checks the cleanup gate before removing the worktree',
   const { root, options, tasks: [{ task, worktree }] } = await finishedCodeTasks();
   // New work lands in the worktree while the patch is being applied.
   await withGitShim(t, `echo late > '${path.join(worktree, 'late.txt')}'`, async () => {
-    const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true });
+    const finish = await codeTaskFinish(root, 'cq', { config: options, taskId: task.id, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */ });
     assert.equal(finish.patchApply?.applied, true);
     assert.equal(finish.ok, false);
     assert.equal(finish.cleanup?.reason, 'dirty_worktree_changed_since_export');

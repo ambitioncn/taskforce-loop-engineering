@@ -16,7 +16,7 @@ loop-engineering dashboard-serve --root /path/to/workspace
 
 ### Human Gate commands
 
-`POST /api/v1/gate-commands` approves, rejects or requests revision of a Human Gate through `executeGateCommand`. It is disabled until an operator is registered:
+`POST /api/v1/gate-commands` approves, rejects or requests revision of a Human Gate through `executeGateCommand`. These are the P0 gates under `runtime/loops/human-gates`, which an integration creates with `createHumanGate`; queue tasks that wait for an answer or a review are not among them and are decided with `queue-human-input-resolve` and `queue-human-decision`. Refused commands return 400 (malformed), 403 (actor not allowed), 404 (no such gate), 409 (stale generation, already decided, reused idempotency key) or 410 (expired). It is disabled until an operator is registered:
 
 ```sh
 loop-engineering dashboard-operator-add --actor-id alice --root /path/to/workspace

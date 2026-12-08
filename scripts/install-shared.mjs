@@ -457,8 +457,10 @@ export async function schedulerTimerWarning({ systemctlBin = 'systemctl', timer,
     let out = '';
     const child = spawn(systemctlBin, ['--user', 'is-active', timer], { stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (chunk) => { out += chunk; }); child.stderr.on('data', (chunk) => { out += chunk; });
-    child.on('error', () => resolve(null));
-    child.on('close', (code) => resolve({ code, out: out.trim() }));
+    // A hung user bus must not hang the doctor: no answer is no warning.
+    const timer_ = setTimeout(() => { child.kill(); resolve(null); }, 5000);
+    child.on('error', () => { clearTimeout(timer_); resolve(null); });
+    child.on('close', (code) => { clearTimeout(timer_); resolve({ code, out: out.trim() }); });
   });
   if (!result || result.code === 0 || /failed to connect|no medium|not been booted|bus/i.test(result.out)) return null;
   return { id: 'scheduler_timer_inactive', detail: language === 'zh'
