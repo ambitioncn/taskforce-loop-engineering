@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.17 - 2026-12-08
 
 - An amendment that arrives after the newest checkpoint (before the run ends) is counted: the task stops for a human review instead of completing without it.
 - The dispatcher-script check skips node flags (`--import=./x.mjs`, quoted flags), and leaves dispatchers with value-taking flags (`-e`, `-r`, `--import x`) to run as written; 0.16.16 refused some of them.
