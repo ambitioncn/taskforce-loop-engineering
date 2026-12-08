@@ -151,7 +151,7 @@ test('an item done in the backlog but unmet in the terminal contract is a confli
   const status = await projectStatus(root, { project: 'ops' });
   assert.deepEqual(status.consistency.conflicts.map((item) => item.id), ['OPS-2']);
   assert.ok(status.needsAttention.includes('completion_record_conflict'));
-  assert.match(status.nextActions.join(' '), /submit each for review \(project-item-submit/);
+  assert.match(status.nextActions.join(' '), /submit each for review \(loop-engineering project-item-submit --project ops/);
 });
 
 test('amending when nothing runs reaches the last finished task from the conversation and runs it again', async () => {

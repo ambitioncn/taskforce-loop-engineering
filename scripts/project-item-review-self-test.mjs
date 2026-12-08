@@ -277,3 +277,50 @@ test('corrupt state files are refused, not read as empty; ids differing only by 
   await write('runtime/loops/projects/ops/reconciliation.json', '{ not json');
   await assert.rejects(projectStatus(root, { project: 'ops' }), /reconciliation\.json is not valid JSON/);
 });
+
+async function runWorker(root, task, source) {
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  const worker = path.join(root, `w-${Math.random().toString(36).slice(2)}.mjs`);
+  await writeFile(worker, source);
+  await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  return read0(root, `runtime/loops/opsq/tasks/${task.id}/final_judgement.json`);
+}
+const read0 = async (root, file) => JSON.parse(await readFile(path.join(root, file), 'utf8'));
+const editBacklog = (root, body) => `import { readFile, writeFile } from 'node:fs/promises';
+const file = ${JSON.stringify(path.join(root, 'state/backlog.json'))};
+const backlog = JSON.parse(await readFile(file, 'utf8'));
+${body}
+await writeFile(file, JSON.stringify(backlog));`;
+
+test('the run check: a task may mark its own local item done; other changes, unreadable records and cleared unmet lists are reported', async () => {
+  const { root } = await project([{ id: 'OPS-40', title: 'A', status: 'in_progress', required: true, ...LOCAL }, { id: 'OPS-41', title: 'B', status: 'in_progress', required: true }]);
+  const { task: own } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-40', task: 'Work on project ops item OPS-40', projectId: 'ops', backlogItemId: 'OPS-40' });
+  assert.equal((await runWorker(root, own, editBacklog(root, "backlog.items[0].status = 'completed';"))).integrity_issues, undefined, 'own local item: relay as before');
+  const { task: other } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-41', task: 'Work on project ops item OPS-41', projectId: 'ops', backlogItemId: 'OPS-40' });
+  const flagged = await runWorker(root, other, editBacklog(root, "backlog.items[1].status = 'done';"));
+  assert.match(flagged.integrity_issues.join(' '), /backlog item OPS-41 was set to done without a review receipt/);
+  const { task: unmet } = await enqueueTask(root, { queue: 'opsq', title: 'ops unmet', task: 'Work on project ops item OPS-41', projectId: 'ops' });
+  const cleared = await runWorker(root, unmet, `import { writeFile } from 'node:fs/promises';
+await writeFile(${JSON.stringify(path.join(root, 'state/terminal.json'))}, JSON.stringify({ status: 'complete', unmet: [] }));`);
+  assert.match(cleared.integrity_issues.join(' '), /OPS-41 was removed from unmet in state\/terminal\.json without a review receipt/);
+  assert.match(cleared.integrity_issues.join(' '), /state\/terminal\.json was marked complete/);
+  const { task: corrupt } = await enqueueTask(root, { queue: 'opsq', title: 'ops corrupt', task: 'Work on project ops item OPS-41', projectId: 'ops' });
+  const unreadable = await runWorker(root, corrupt, `import { mkdir, writeFile } from 'node:fs/promises';
+await mkdir(${JSON.stringify(path.join(root, 'runtime/loops/projects/ops'))}, { recursive: true });
+await writeFile(${JSON.stringify(path.join(root, 'runtime/loops/projects/ops/reconciliation.json'))}, 'garbage');`);
+  assert.match(unreadable.integrity_issues.join(' '), /reconciliation\.json became unreadable/);
+});
+
+test('the run check compares reconciliation receipts by time, not count', async () => {
+  const { root, write } = await project([{ id: 'OPS-42', title: 'A', status: 'in_progress', required: true }]);
+  const receipts = Array.from({ length: 50 }, (_, i) => ({ reconciledAt: new Date(Date.now() - 100000 + i).toISOString(), amendments: [], changedFiles: ['state/terminal.json'], noChange: false }));
+  await write('runtime/loops/projects/ops/reconciliation.json', { version: 1, pending: [{ queue: 'opsq', taskId: 'x', sequence: 1, items: [], authorityDigests: {} }], receipts });
+  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'ops reconcile', task: 'Work on project ops item OPS-42', projectId: 'ops' });
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
+  const judgement = await runWorker(root, task, `import { writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+await writeFile(${JSON.stringify(path.join(root, 'state/terminal.json'))}, JSON.stringify({ status: 'in_progress', unmet: ['OPS-42'], note: 'scope narrowed' }));
+execFileSync(process.execPath, [${JSON.stringify(cli)}, 'project-reconcile', '--root', ${JSON.stringify(root)}, '--project', 'ops', '--note', 'scope'], { stdio: 'ignore' });`);
+  assert.equal(judgement.integrity_issues, undefined, JSON.stringify(judgement.integrity_issues));
+});

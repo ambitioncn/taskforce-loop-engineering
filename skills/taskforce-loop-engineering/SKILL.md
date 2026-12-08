@@ -160,7 +160,7 @@ loop-engineering-workbuddy-doctor --root /path/to/workspace --probe
 loop-engineering-workbuddy-smoke --root /path/to/workspace
 ```
 
-`node scripts/loops/workbuddy-loop.mjs route --message "..."` queues the request and kicks the scheduled job, so it starts within a minute; do not create a WorkBuddy scheduled task, and do not run `run-once` or `scheduler-tick` from WorkBuddy. If the scheduler refuses to load the job when the install runs from WorkBuddy, ask the user to rerun it with `--confirm-install --force` in Terminal (PowerShell on Windows). Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, which also unloads the scheduled job (add `--remove-user-skill` only when no other workspace should keep Loop Engineering in WorkBuddy).
+`node scripts/loops/workbuddy-loop.mjs route --message "..."` queues the request and kicks the scheduled job, so it starts within a minute; do not create a WorkBuddy scheduled task, and do not run `run-once` or `scheduler-tick` from WorkBuddy. If the scheduler refuses to load the job when the install runs from WorkBuddy, ask the user to rerun it with `--confirm-install --force` in Terminal. Notifications and human gates go to the operator dashboard. Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace --action uninstall-plan`, then `--action uninstall --confirm-uninstall`, which also unloads the scheduled job (add `--remove-user-skill` only when no other workspace should keep Loop Engineering in WorkBuddy).
 
 ## Cross-interface Human Gates
 

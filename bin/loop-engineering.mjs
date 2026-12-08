@@ -2098,7 +2098,7 @@ async function projectItemCommand(args, action) {
   if (!args.project || !args.item) throw new Error(`project-item-${action} requires --project and --item${action === 'review' ? ' (or --request)' : ''}.`);
   // Owner decisions at the CLI come from a person at a terminal; scripts and
   // workers decide nothing (the owner can also reply LOOP ITEM in chat).
-  if (action === 'decide' && !process.stdin.isTTY) throw new Error('project-item-decide needs an interactive terminal (the owner); from chat, reply LOOP ITEM <project>:<item> accept|reject <reason>. In Git Bash on Windows, run it as winpty loop-engineering ... or from PowerShell or cmd.');
+  if (action === 'decide' && !process.stdin.isTTY) throw new Error('project-item-decide needs an interactive terminal (the owner); from chat, reply LOOP ITEM <project>:<item> accept|reject <reason>.');
   const result = action === 'submit' ? await projectItemSubmit(args.root, args)
     : action === 'review' ? await projectItemReview(args.root, args)
       : await projectItemDecide(args.root, args);
@@ -2114,7 +2114,7 @@ async function projectItemCommand(args, action) {
 
 async function projectReconcileCommand(args) {
   if (!args.project) throw new Error('project-reconcile requires --project.');
-  if (args.noChange && !process.stdin.isTTY) throw new Error('project-reconcile --no-change needs an interactive terminal (the owner confirms an amendment needs no project change). In Git Bash on Windows, run it as winpty loop-engineering ... or from PowerShell or cmd.');
+  if (args.noChange && !process.stdin.isTTY) throw new Error('project-reconcile --no-change needs an interactive terminal (the owner confirms an amendment needs no project change).');
   const result = await projectReconcile(args.root, { project: args.project, note: args.note, noChange: args.noChange, by: args.sourceAccount ?? null });
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else if (!result.reconciled) console.log(`${result.project}: ${result.message}`);
