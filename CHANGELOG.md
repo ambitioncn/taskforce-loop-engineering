@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+From a field report of a long project that kept stopping on settled items (plan/backlog/acceptance drift):
+
+- A blocker whose `needed_when` is `after_acceptance`, `after_completion`, `after_release`, `future` or `later` no longer blocks the release being accepted (unless it says `materialize: true`); it stays in the checkpoint as a record.
+- A plain-text blocker still blocks (it cannot say when it is needed), but the review records it as `unstructured_blockers` with how to record a later one, and the question notification tells the person they can reply that it is needed later.
+- An accepted checkpoint whose `milestone_id` names no planned milestone now gets a reason naming the label to use, instead of only "Accepted checkpoints (0) do not cover required checkpoints (1)".
+- A status-only phase record (`in_progress`, nothing else wrong) is settled by a later accepted checkpoint of the same task, whatever milestone label either carries (both need `created_at`; real failures are never settled this way).
+- `verification` given as an object or a string says it must be an array of strings.
+
 ## 0.16.18 - 2026-12-08
 
 - `queue-pause` and `queue-resume`: a paused queue still accepts requests but takes no task (scheduler ticks, route wrappers, `run-queue` and drains return `paused`); a running task finishes. `queue-pause --wait` waits until nothing is active, for upgrades. `queue-status`, the dashboard and routed chat requests show the pause, and a paused scheduler tick leaves the schedule as it was.
