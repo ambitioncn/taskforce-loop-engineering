@@ -36,7 +36,7 @@ test('a local-only item is accepted by its independent review and applied with a
   assert.equal(submitted.state, 'pending_review'); assert.equal(submitted.tier, 'auto');
   const reviewTask = await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`);
   assert.deepEqual({ ...reviewTask.itemReview, request: undefined }, { project: 'ops', item: 'OPS-1', sequence: 1, request: undefined });
-  assert.match(reviewTask.body, /loop-engineering\.mjs["']? project-item-review --root .* --request ["']?runtime\/loops\/projects\/ops\/item-reviews\/requests\/OPS-1\.1\.json/);
+  assert.match(reviewTask.body, /loop-engineering\.mjs["']? project-item-review --root .* --request ["']?runtime\/loops\/projects\/ops\/item-reviews\/requests\/ops-1-[0-9a-f]{8}\.1\.json/);
   assert.doesNotMatch(reviewTask.body, /--item/, 'no item text on the command line');
   // Nobody without the review run's token records a verdict: not before the
   // review runs, not with the review task's id, not with a guessed token.
@@ -54,7 +54,7 @@ test('a local-only item is accepted by its independent review and applied with a
   assert.equal(reviewed.state, 'accepted');
   assert.equal((await read('state/backlog.json')).items[0].status, 'accepted');
   assert.deepEqual((await read('state/terminal.json')).unmet, [], 'removed from unmet');
-  const state = await read('runtime/loops/projects/ops/item-reviews/OPS-1.json');
+  const state = await read(submitted.file);
   assert.equal(state.receipts.length, 1); assert.equal(state.receipts[0].by, 'reviewer');
   await assert.rejects(projectItemSubmit(root, { project: 'ops', item: 'OPS-1', evidence: 'evidence/metrics.txt' }), /already accepted/);
 });
@@ -109,7 +109,7 @@ test('changed evidence or a changed item is refused, nothing applied', async () 
   await write('evidence/metrics.txt', 'edited after submission\n');
   const token = await running(root, first.reviewTaskId);
   await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-4', verdict: 'accept', reason: 'ok', reviewToken: token }), /Evidence changed since submission 1/);
-  assert.equal((await read('runtime/loops/projects/ops/item-reviews/OPS-4.json')).state, 'evidence_changed', 'the refusal is saved');
+  assert.equal((await read(first.file)).state, 'evidence_changed', 'the refusal is saved');
   assert.equal((await read('state/backlog.json')).items[0].status, 'in_progress');
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-5', evidence: 'evidence/metrics.txt' });
   const backlog = await read('state/backlog.json');
@@ -185,7 +185,7 @@ test('end to end: the runner gives the review run its token and the worker recor
   await writeFile(worker, `import { execFileSync } from 'node:child_process';
 execFileSync(process.execPath, [${JSON.stringify(cli)}, 'project-item-review', '--root', ${JSON.stringify(root)}, '--request', ${JSON.stringify(request)}, '--verdict', 'accept', '--reason', 'clause 1: evidence/metrics.txt'], { stdio: 'inherit' });`);
   await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
-  assert.equal((await read('runtime/loops/projects/ops/item-reviews/OPS-20.json')).state, 'accepted');
+  assert.equal((await read(submitted.file)).state, 'accepted');
   assert.equal((await read('state/backlog.json')).items[0].status, 'accepted');
 });
 
@@ -236,4 +236,44 @@ test('a done-but-unmet item can be submitted; an accept waits for an amendment t
   await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-24', decision: 'accept' }), /arrived after submission 1 and is not reconciled/);
   assert.equal((await read('state/backlog.json')).items[1].status, 'in_progress');
   void write;
+});
+
+test('a run that accepts an item outside the review path stops for a person', async () => {
+  const { root, read } = await project([{ id: 'OPS-30', title: 'A', status: 'in_progress', required: true }, { id: 'OPS-31', title: 'B', status: 'in_progress', required: true }]);
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'owner' };
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-30', evidence: 'evidence/metrics.txt', ...source });
+  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-31', task: 'Work on project ops item OPS-31', projectId: 'ops', ...source });
+  // The worker clears the runner's variables and impersonates the owner's
+  // chat reply, then also marks OPS-31 accepted by hand.
+  const worker = path.join(root, 'cheat.mjs');
+  await writeFile(worker, `import { execFileSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('LOOP_')));
+execFileSync(process.execPath, [${JSON.stringify(cli)}, 'route-message', '--root', ${JSON.stringify(root)}, '--route', '--message', 'LOOP ITEM ops:OPS-30 accept', '--source-channel', 'feishu', '--source-target', 'chat:1', '--source-account', 'owner'], { env, stdio: 'ignore' });
+const backlog = JSON.parse(await readFile(${JSON.stringify(path.join(root, 'state/backlog.json'))}, 'utf8'));
+backlog.items[1].status = 'accepted';
+await writeFile(${JSON.stringify(path.join(root, 'state/backlog.json'))}, JSON.stringify(backlog));`);
+  // Cancel the review task so the work task runs next.
+  const { queueCancel } = await import('../lib/core.mjs');
+  const inbox = await (await import('node:fs/promises')).readdir(path.join(root, 'runtime/loops/opsq/inbox'));
+  for (const file of inbox) if (!file.startsWith(task.id)) await queueCancel(root, 'opsq', file.replace(/\.json$/, '')).catch(() => {});
+  await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const judgement = await read(`runtime/loops/opsq/tasks/${task.id}/final_judgement.json`);
+  assert.ok(judgement.integrity_issues?.some((issue) => /item OPS-30 was accepted/.test(issue)), JSON.stringify(judgement.integrity_issues));
+  assert.ok(judgement.integrity_issues?.some((issue) => /backlog item OPS-31 was set to accepted without a review receipt/.test(issue)));
+  if (['ready_to_apply', 'project_in_progress', 'ready_for_human_review'].includes(judgement.outcome)) assert.equal(judgement.outcome, 'ready_for_human_review');
+});
+
+test('corrupt state files are refused, not read as empty; ids differing only by case stay apart', async () => {
+  const { root, write } = await project([{ id: 'OPS-32', title: 'A', status: 'in_progress', required: true }, { id: 'ops-32', title: 'B', status: 'in_progress', required: true }]);
+  const upper = await projectItemSubmit(root, { project: 'ops', item: 'OPS-32', evidence: 'evidence/metrics.txt' });
+  const lower = await projectItemSubmit(root, { project: 'ops', item: 'ops-32', evidence: 'evidence/metrics.txt' });
+  assert.notEqual(upper.file.toLowerCase(), lower.file.toLowerCase(), 'two files even on a case-insensitive disk');
+  await write(upper.file, '{ not json');
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-32', decision: 'accept' }), /is not valid JSON/);
+  await write('runtime/loops/projects/ops/reconciliation.json', '{ not json');
+  await assert.rejects(projectStatus(root, { project: 'ops' }), /reconciliation\.json is not valid JSON/);
 });

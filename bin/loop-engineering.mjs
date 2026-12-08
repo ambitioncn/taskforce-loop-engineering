@@ -152,6 +152,7 @@ function parseArgs(argv) {
     else if (a === '--items') args.items = value();
     else if (a === '--item') args.item = value();
     else if (a === '--request') args.request = value();
+    else if (a === '--review-token') args.reviewToken = value();
     else if (a === '--summary') args.summary = value();
     else if (a === '--verdict') args.verdict = value();
     else if (a === '--replace') args.replace = true;
@@ -1715,7 +1716,7 @@ Advanced compatibility commands:
   loop-engineering project-status --project project [--root <workspace>] [--json]
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
-  loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--root <workspace>] [--json]   (the review task's own run only)
+  loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--review-token <token>] [--root <workspace>] [--json]   (the review task's own run only)
   loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]   (the owner, at a terminal)
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
   loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active [--items ID,ID]] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
@@ -2097,7 +2098,7 @@ async function projectItemCommand(args, action) {
   if (!args.project || !args.item) throw new Error(`project-item-${action} requires --project and --item${action === 'review' ? ' (or --request)' : ''}.`);
   // Owner decisions at the CLI come from a person at a terminal; scripts and
   // workers decide nothing (the owner can also reply LOOP ITEM in chat).
-  if (action === 'decide' && !process.stdin.isTTY) throw new Error('project-item-decide needs an interactive terminal (the owner); from chat, reply LOOP ITEM <project>:<item> accept|reject <reason>.');
+  if (action === 'decide' && !process.stdin.isTTY) throw new Error('project-item-decide needs an interactive terminal (the owner); from chat, reply LOOP ITEM <project>:<item> accept|reject <reason>. In Git Bash on Windows, run it as winpty loop-engineering ... or from PowerShell or cmd.');
   const result = action === 'submit' ? await projectItemSubmit(args.root, args)
     : action === 'review' ? await projectItemReview(args.root, args)
       : await projectItemDecide(args.root, args);
@@ -2113,7 +2114,7 @@ async function projectItemCommand(args, action) {
 
 async function projectReconcileCommand(args) {
   if (!args.project) throw new Error('project-reconcile requires --project.');
-  if (args.noChange && !process.stdin.isTTY) throw new Error('project-reconcile --no-change needs an interactive terminal (the owner confirms an amendment needs no project change).');
+  if (args.noChange && !process.stdin.isTTY) throw new Error('project-reconcile --no-change needs an interactive terminal (the owner confirms an amendment needs no project change). In Git Bash on Windows, run it as winpty loop-engineering ... or from PowerShell or cmd.');
   const result = await projectReconcile(args.root, { project: args.project, note: args.note, noChange: args.noChange, by: args.sourceAccount ?? null });
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else if (!result.reconciled) console.log(`${result.project}: ${result.message}`);

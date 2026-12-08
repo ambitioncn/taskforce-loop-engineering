@@ -151,3 +151,30 @@ test('approving a review is refused once an amendment queued the task again', as
   assert.equal(amended.action, 'finished_task_amended');
   await assert.rejects(queueHumanDecision(root, 'q', task.id, { decision: 'approve' }), /queued to run again after its review/);
 });
+
+test('the fence never deletes evidence it cannot restore, and reports deletions and a lost record', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-faults-');
+  await runQueueOnce(root, options);
+  const assigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  const { enforceCheckpointFence } = await import('../lib/checkpoint-fence.mjs');
+  const { rm, writeFile: write } = await import('node:fs/promises');
+  // No sealed copy matches (as after a crash between copy and record).
+  await rm(path.join(taskDir, 'checkpoint-fence/sealed'), { recursive: true, force: true });
+  await lateCheckpoint(assigned, { task_id: task.id });
+  const old = new Date(Date.now() - 3600_000);
+  await (await import('node:fs/promises')).utimes(assigned, old, old);
+  const failed = await enforceCheckpointFence(taskDir, path.dirname(assigned), { runStartedAt: new Date().toISOString(), runId: 'r2' });
+  assert.equal(failed[0]?.action, 'fence_failed');
+  assert.ok(await readFile(assigned, 'utf8'), 'the file is kept');
+  assert.deepEqual(failed.unfenced, [path.basename(assigned)], 'and left out of the run');
+  // A deleted sealed checkpoint is reported once.
+  await rm(assigned);
+  const missing = await enforceCheckpointFence(taskDir, path.dirname(assigned));
+  assert.equal(missing.find((change) => change.action === 'missing')?.file, path.basename(assigned));
+  assert.equal((await enforceCheckpointFence(taskDir, path.dirname(assigned))).filter((change) => change.action === 'missing').length, 0);
+  // A corrupt fence record is moved aside and reported, not silently reset.
+  await write(path.join(taskDir, 'checkpoint-fence/fence.json'), '{ broken');
+  const reset = await enforceCheckpointFence(taskDir, path.dirname(assigned));
+  assert.equal(reset[0]?.action, 'fence_reset');
+  void options;
+});
