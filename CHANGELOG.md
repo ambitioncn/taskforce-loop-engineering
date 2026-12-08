@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checkpoint fence: when a run is judged, its checkpoints are sealed. A worker that outlived its run (a timed-out dispatcher whose agent session kept going) can no longer change the evidence: a sealed checkpoint it rewrites is restored, a checkpoint it writes under its old id between runs is moved to `checkpoint-fence/stale/` (one written during a later run is kept and reported, for workers that name their own ids), and the old id is never reused. Operator `queue-acceptance-refresh` is not fenced. The next final judgement reports what was undone (`fenced_checkpoints`). Workers keep writing checkpoints directly; nothing needs reinstalling, and existing checkpoints stay readable. This replaces the publication protocol proposed in #73, which would have rejected checkpoints from every installed worker.
+
 From a field report of a long project that kept stopping on settled items (plan/backlog/acceptance drift):
 
 - A blocker whose `needed_when` is `after_acceptance`, `after_completion`, `after_release`, `future` or `later` no longer blocks the release being accepted (unless it says `materialize: true`); it stays in the checkpoint as a record.

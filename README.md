@@ -988,6 +988,17 @@ summary. It also records a `lineage` summary so later rounds can see the root
 task, current path, revision edges, and each known attempt's checkpoint,
 review, final judgement, and revision request status.
 
+Workers write their checkpoint straight to `LOOP_CHECKPOINTS_DIR`. A worker
+can outlive its run (a dispatcher that timed out while its agent session keeps
+going), so when a run is judged the runner seals its checkpoints in
+`tasks/<id>/checkpoint-fence/`: a sealed checkpoint changed later is restored,
+and a file written between runs under the id the run was assigned but never
+wrote is moved to `checkpoint-fence/stale/` (that id is not handed out again;
+a worker that names its own ids and reuses one during its own run is kept and
+reported). The next final judgement lists such changes in `fenced_checkpoints`
+and its residual risks. Nothing changes for workers, and checkpoints from before the fence
+existed are kept as they are.
+
 During intake, the runner searches recent queue runs as a compact local error
 and success library. Similar failed runs are written to `task_contract.json` as
 `historical_patterns.error_library_matches`; similar successful runs become
