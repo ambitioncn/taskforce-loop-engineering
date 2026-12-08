@@ -49,6 +49,9 @@ import {
   projectPlan,
   projectStatus,
   projectReconcile,
+  projectItemSubmit,
+  projectItemReview,
+  projectItemDecide,
   queueCancel,
   queueHumanDecision,
   queueLineage,
@@ -147,6 +150,10 @@ function parseArgs(argv) {
     else if (a === '--queue') args.queue = value();
     else if (a === '--project') args.project = value();
     else if (a === '--items') args.items = value();
+    else if (a === '--item') args.item = value();
+    else if (a === '--summary') args.summary = value();
+    else if (a === '--verdict') args.verdict = value();
+    else if (a === '--replace') args.replace = true;
     else if (a === '--note') args.note = value();
     else if (a === '--no-change') args.noChange = true;
     else if (a === '--id') args.id = value();
@@ -1706,6 +1713,9 @@ Advanced compatibility commands:
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
+  loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
+  loop-engineering project-item-review --project project --item id --verdict accept|reject --reason text [--root <workspace>] [--json]   (the queued review task only)
+  loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
   loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
   loop-engineering run-queue --config configs/loops/queues/name.json [--progress-notify-command "command"] [--root <workspace>]
@@ -2075,6 +2085,17 @@ async function projectPlanCommand(args) {
   return 0;
 }
 
+async function projectItemCommand(args, action) {
+  if (!args.project || !args.item) throw new Error(`project-item-${action} requires --project and --item.`);
+  const result = action === 'submit' ? await projectItemSubmit(args.root, args)
+    : action === 'review' ? await projectItemReview(args.root, args)
+      : await projectItemDecide(args.root, args);
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
+  if (action === 'submit') console.log(`${result.project} ${result.item}: submission ${result.submission.sequence} is pending review (${result.tier === 'auto' ? 'local item: the reviewer decides' : 'the owner decides after the review'}); review task ${result.reviewTaskId}.`);
+  else console.log(`${result.project} ${result.item}: ${result.state}${result.applied ? `; applied to the project files${result.applied.manualUpdates.length ? ` (update by hand: ${result.applied.manualUpdates.join(', ')})` : ''}` : ''}.`);
+  return 0;
+}
+
 async function projectReconcileCommand(args) {
   if (!args.project) throw new Error('project-reconcile requires --project.');
   const result = await projectReconcile(args.root, { project: args.project, note: args.note, noChange: args.noChange, by: args.sourceAccount ?? null });
@@ -2146,6 +2167,8 @@ async function routeMessageCommand(args) {
       enqueued: zh ? '已入队。' : 'Queued.',
       supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
       active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
+      item_decided: zh ? '已记录对条目的决定。' : 'Item decision recorded.',
+      item_decision_refused: zh ? '没有记录这个决定（原因见上）。' : 'The item decision was not recorded (see reason).',
       finished_task_amended: zh ? '已补充到上一个已结束的任务，并重新排队执行。' : 'Added to the last finished task as an amendment; it is queued to run again.',
       summarize: zh ? '这是状态查询，没有入队。' : 'A status question: nothing was queued.',
       handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
@@ -5890,6 +5913,9 @@ async function main() {
   if (command === 'project-plan') return projectPlanCommand(args);
   if (command === 'project-status') return projectStatusCommand(args);
   if (command === 'project-reconcile') return projectReconcileCommand(args);
+  if (command === 'project-item-submit') return projectItemCommand(args, 'submit');
+  if (command === 'project-item-review') return projectItemCommand(args, 'review');
+  if (command === 'project-item-decide') return projectItemCommand(args, 'decide');
   if (command === 'enqueue') return enqueueCommand(args);
   if (command === 'route-message') return routeMessageCommand(args);
   if (command === 'run-queue') return runQueueCommand(args);

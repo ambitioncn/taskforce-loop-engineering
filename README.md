@@ -649,6 +649,40 @@ terminal contract or acceptance ledger still lists as unmet
 the registry and the backlog file disagree on an item's presence, `status` or
 `required`.
 
+### Accepting project items: submit, independent review, decision
+
+An item of the authoritative backlog is accepted only through a recorded
+decision, never because a worker says so:
+
+```bash
+# The worker (or a person) submits evidence; the item becomes pending_review
+loop-engineering project-item-submit --project launch-site --item OPS-2 --evidence reports/metrics.txt,reports/download.log --summary "live /metrics and a download from the release"
+# A separate review task is queued automatically; it records its verdict
+loop-engineering project-item-review --project launch-site --item OPS-2 --verdict accept --reason "clause 1: reports/metrics.txt ..."
+# For owner items, the owner decides (or replies LOOP ITEM launch-site:OPS-2 accept|reject <reason>)
+loop-engineering project-item-decide --project launch-site --item OPS-2 --decision accept
+```
+
+- **Tiers** come from the backlog flags the owner maintains: an item with
+  `scope: "local_only"`, `externalActionsAllowed: false` and
+  `humanGateRequired: false` is accepted by its review; any other item gets the
+  reviewer's recommendation and waits for the owner (`project-status` reports
+  `item_decision_required`, and the review task's notice says how to decide).
+- **Independence**: only the review task queued for that submission records
+  the verdict (`LOOP_TASK_ID`), never the task that submitted. The review task
+  is a read-only single task (L1, no gate of its own); the item's text stays in
+  its request file under `runtime/loops/projects/<project>/item-reviews/`.
+- **Chat decisions** come only from the conversation that submitted the item;
+  an item submitted from the CLI is decided at the CLI.
+- **Rejections** need a reason (the clause and what is missing). The next
+  development plan of the project carries it, with how to resubmit.
+- **Accepting** checks that the evidence files and the backlog item are
+  unchanged since the submission, then sets the item `accepted` (with an
+  `acceptance` record) and removes it from `unmet` in the acceptance ledger and
+  terminal contract (JSON files; others are reported as manual updates), and
+  writes a receipt.
+- Items under review are listed to project workers as not development work.
+
 With nothing running or queued, an amendment from a conversation reaches the
 newest task that conversation finished (in `failed/` or `done/`) and queues it
 again (`finished_task_amended`); a task waiting for an answer, or canceled, is
