@@ -4,6 +4,17 @@
 
 - Checkpoint fence: when a run is judged, its checkpoints are sealed. A worker that outlived its run (a timed-out dispatcher whose agent session kept going) can no longer change the evidence: a sealed checkpoint it rewrites is restored, a checkpoint it writes under its old id between runs is moved to `checkpoint-fence/stale/` (one written during a later run is kept and reported, for workers that name their own ids), and the old id is never reused. Operator `queue-acceptance-refresh` is not fenced. The next final judgement reports what was undone (`fenced_checkpoints`). Workers keep writing checkpoints directly; nothing needs reinstalling, and existing checkpoints stay readable. This replaces the publication protocol proposed in #73, which would have rejected checkpoints from every installed worker.
 
+From a field report of a long project that kept stopping on settled items (plan/backlog/acceptance drift):
+
+- A blocker whose `needed_when` is `after_acceptance`, `after_completion`, `after_release`, `future` or `later` no longer blocks the release being accepted (unless it says `materialize: true`); it stays in the checkpoint as a record.
+- A plain-text blocker still blocks (it cannot say when it is needed), but the review records it as `unstructured_blockers` with how to record a later one, and the question notification tells the person they can reply that it is needed later.
+- An accepted checkpoint whose `milestone_id` names no planned milestone now gets a reason naming the label to use, instead of only "Accepted checkpoints (0) do not cover required checkpoints (1)".
+- A status-only phase record (`in_progress`, nothing else wrong) is settled by a later accepted checkpoint of the same task, whatever milestone label either carries (both need `created_at`; real failures are never settled this way).
+- `verification` given as an object or a string says it must be an array of strings.
+- Amendments of a project task mark the project as needing reconciliation: the amendment records the project, the items it names (or `--items`) and the digests of the project's backlog, terminal contract and acceptance ledger. `project-status` reports `reconciliation_required` until `project-reconcile` confirms those files changed (or `--no-change`) and writes a receipt; the next run's development plan tells the worker to update them first, without marking items accepted. The files themselves are never edited from an amendment's prose.
+- `project-status` reports items the backlog calls done but the terminal contract or acceptance ledger still lists as unmet (`completion_record_conflict`). `consistency.drift` keeps its narrow meaning (registry vs backlog file).
+- An amendment with nothing running or queued reaches the newest task the same conversation finished (`failed/` or `done/`) and queues it again (`finished_task_amended`); it used to fail with "No running or queued loop task exists to amend".
+
 ## 0.16.18 - 2026-12-08
 
 - `queue-pause` and `queue-resume`: a paused queue still accepts requests but takes no task (scheduler ticks, route wrappers, `run-queue` and drains return `paused`); a running task finishes. `queue-pause --wait` waits until nothing is active, for upgrades. `queue-status`, the dashboard and routed chat requests show the pause, and a paused scheduler tick leaves the schedule as it was.

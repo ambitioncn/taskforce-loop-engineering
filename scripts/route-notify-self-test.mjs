@@ -448,16 +448,20 @@ assert.equal(amendmentRun.run.dispatch.canceled, false);
 assert.ok(amendmentRun.progress.some((event) => event.status === 'heartbeat'));
 assert.ok(amendmentRun.progress.some((event) => event.status === 'checkpoint_update'));
 assert.ok(amendmentRun.progressNotifications.filter((item) => item.outcome === 'sent').length >= 7);
-await assert.rejects(
-  routeLoopMessage(root, {
-    route: true,
-    confirmExecute: true,
-    amendActive: true,
-    queue: amendmentQueue,
-    message: '继续当前 loop，补充要求：任务结束后不应再接受补充'
-  }),
-  /No running or queued loop task exists to amend/
-);
+// After the task finished, an amendment reaches it and queues it again (it
+// no longer gets lost).
+const lateAmendment = await routeLoopMessage(root, {
+  route: true,
+  confirmExecute: true,
+  amendActive: true,
+  queue: amendmentQueue,
+  message: '继续当前 loop，补充要求：任务结束后的补充会重新排队',
+  sourceChannel: 'feishu',
+  sourceTarget: 'user-1'
+});
+assert.equal(lateAmendment.taskId, amendmentOriginal.task.id);
+assert.equal(lateAmendment.action, 'finished_task_amended');
+assert.match(lateAmendment.file, /inbox/);
 
 const terminalFile = path.join(root, run.taskPath);
 const terminalTask = await readJson(terminalFile);
