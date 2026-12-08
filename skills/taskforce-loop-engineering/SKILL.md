@@ -307,6 +307,8 @@ loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrad
 loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering project-status --root <workspace> --project <project>   # reconciliation_required: update the project files, then project-reconcile
 loop-engineering project-reconcile --root <workspace> --project <project> --note "<what changed>" [--no-change]
+loop-engineering project-item-submit --root <workspace> --project <project> --item <id> --evidence <file,file> --summary "<what it shows>"   # never mark items accepted yourself
+loop-engineering project-item-decide --root <workspace> --project <project> --item <id> --decision accept|reject [--reason "<clause and what is missing>"]
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json
 loop-engineering queue-revision-next --root <workspace> --queue <queue> --task-id <id>
 loop-engineering queue-lineage --root <workspace> --queue <queue> --task-id <id>
