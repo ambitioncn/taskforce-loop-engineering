@@ -59,10 +59,10 @@ async function fixture(exit = 0) {
   );
   return { root, receipt };
 }
-test("missing/running is never success; unrelated tasks opt out", async () => {
+test("orphan running receipt is stale; unrelated tasks opt out", async () => {
   const { root } = await fixture();
   assert.equal((await supervisedStatus(root, "fixture")).ok, false);
-  assert.equal((await supervisedStatus(root, "fixture")).status, "running");
+  assert.equal((await supervisedStatus(root, "fixture")).status, "failed_or_stale");
   assert.equal((await supervisedStatus(root, "other")).enabled, false);
 });
 test("actual nonzero exit defeats printed green output", async () => {

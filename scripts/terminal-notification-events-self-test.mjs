@@ -4,6 +4,16 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { notifyTerminalTasks, writeJson, readJson } from '../lib/core.mjs';
+import { checkpointSnapshot, admitCheckpointAuthority, publishCheckpointFile } from '../lib/checkpoint-transaction.mjs';
+// Checkpoint fixtures must go through the fenced transaction; raw writes are rejected.
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
+  const before = await checkpointSnapshot(dir);
+  const authority = { generation: 0, attempt: (before?.value?.authority?.attempt ?? 0) + 1, checkpointId: path.basename(file, '.json') };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: 0, attempt: authority.attempt });
+}
 const root = await mkdtemp(path.join(tmpdir(), 'loop-terminal-events-'));
 const queue = 'terminal-events';
 const taskFile = path.join(root, 'runtime/loops', queue, 'failed/task.json');
@@ -60,7 +70,7 @@ assert.equal((await notify()).failed,1);
 await save({source:{channel:'test',target:'owner'},runPath:'runs/message.json'});
 const td=path.join(root,'runtime/loops',queue,'tasks/task');
 await writeJson(path.join(td,'final_judgement.json'),{outcome:'runtime_blocked',reasons:['Retry allowance exhausted.'],next_actions:['Inspect preparation failure.']});
-await writeJson(path.join(td,'checkpoints/old.json'),{sequence:1,status:'ready_for_acceptance',summary:'Previous business completed.',verification:[{}]});
+await publishFixture(path.join(td,'checkpoints/old.json'),{sequence:1,status:'ready_for_acceptance',summary:'Previous business completed.',verification:[{}]});
 r=await notifyTerminalTasks(root,{queue,dryRun:true});
 assert.match(r.results[0].message,/automatic progress stopped/);
 assert.match(r.results[0].message,/Retry allowance exhausted/);

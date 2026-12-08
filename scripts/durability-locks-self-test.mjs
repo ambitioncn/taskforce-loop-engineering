@@ -242,22 +242,22 @@ async function withFakeSystemd(root, body) {
   try { return await body(); } finally { process.env.PATH = previous; }
 }
 
-test('supervised verification: a launch lock left by a dead same-host owner is recovered', async () => {
+test('supervised verification: a launch lock left by a dead same-host owner fails closed', async () => {
   const root = await supervisedFixture();
   const lock = path.join(root, 'runtime/loops/verifications/fixture/launch.lock');
   await mkdir(lock, { recursive: true });
   await writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: DEAD_PID, host: hostname(), token: 'crashed' }));
-  await withFakeSystemd(root, () => assert.rejects(startSupervisedVerification(root, 'fixture'), (error) => !/launch already in progress/.test(error.message)));
-  assert.equal(await exists(lock), false);
+  await withFakeSystemd(root, () => assert.rejects(startSupervisedVerification(root, 'fixture'), /launch already in progress/));
+  assert.equal(await exists(lock), true);
 });
 
-test('supervised verification: an ownerless launch lock older than the bound is recovered; a live owner is not', async () => {
+test('supervised verification: an ownerless launch lock older than the bound fails closed; a live owner is not', async () => {
   const root = await supervisedFixture();
   const lock = path.join(root, 'runtime/loops/verifications/fixture/launch.lock');
   await mkdir(lock, { recursive: true });
   await age(lock, 24 * 60 * 60 * 1000);
-  await withFakeSystemd(root, () => assert.rejects(startSupervisedVerification(root, 'fixture'), (error) => !/launch already in progress/.test(error.message)));
-  assert.equal(await exists(lock), false);
+  await withFakeSystemd(root, () => assert.rejects(startSupervisedVerification(root, 'fixture'), /launch already in progress/));
+  assert.equal(await exists(lock), true);
 
   await mkdir(lock, { recursive: true });
   await writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, host: hostname(), token: 'live' }));

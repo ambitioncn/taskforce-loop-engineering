@@ -9,6 +9,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildFinalJudgement, enqueueTask, notifyHumanInputRequests, reconcileProjectGates, taskRuntimeDirFor } from '../lib/core.mjs';
 
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 const plan = { rubric: [], automation: [] };
 const review = (o) => ({ status: 'accepted', taskId: 't1', checkpointRisks: [], deferredGates: [], verification: ['npm test'], ...o });
 const judge = (scope, checkpoints, reviews) => buildFinalJudgement({ task_id: 't1', task_scope: scope, requires_human_gate: false }, plan,
@@ -59,7 +69,12 @@ async function blockedTask(root, queue, title, checkpointFile, checkpoint, proje
   const { task } = await enqueueTask(root, { queue, title, task: `Task ${title}`, ...(projectId ? { projectId } : {}), sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
   const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, checkpointFile), typeof checkpoint === 'string' ? checkpoint : JSON.stringify({ task_id: task.id, ...checkpoint }));
+  if (typeof checkpoint === 'string' || !/^[A-Za-z0-9._-]+$/.test(checkpoint.checkpoint_id)) {
+    // Deliberately unadmitted malformed/unsafe input must remain fail-closed.
+    await writeFile(path.join(dir, checkpointFile), typeof checkpoint === 'string' ? checkpoint : JSON.stringify({ task_id: task.id, ...checkpoint }));
+  } else {
+    await publishFixture(path.join(dir, checkpointFile), { task_id: task.id, ...checkpoint });
+  }
   return task;
 }
 const subdirs = async (root, queue) => Object.fromEntries(await Promise.all(['inbox', 'waiting', 'done', 'canceled'].map(async (d) => [d, await readdir(path.join(root, 'runtime/loops', queue, d)).catch(() => [])])));
@@ -124,9 +139,8 @@ test('one unreadable checkpoint or unsafe checkpoint id does not stop gates for 
   const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   const byTask = Object.fromEntries(sent.results.map((r) => [r.taskId, r.outcome]));
   assert.equal(byTask[good.id], 'sent');
-  // An unsafe checkpoint_id is gated under its file name (as its review is).
-  assert.equal(byTask[unsafe.id], 'sent');
-  assert.equal(sent.results.find((r) => r.taskId === unsafe.id).gateId, `${unsafe.id}:cp1`);
+  // Unsafe identities are no longer admitted under a filename fallback.
+  assert.notEqual(byTask[unsafe.id], 'sent');
 });
 
 test('a gate naming requirements from an external backlogSource file is not canceled as requirement_not_found', async () => {

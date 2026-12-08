@@ -21,15 +21,22 @@ async function scenario({ revise }) {
   await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { notifyHumanInputRequests } from ${JSON.stringify(core)};
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
+const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
 const plan = JSON.parse(await readFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, '..', 'dev_plan.json'), 'utf8'));
 const schema = plan.checkpoint_schema;
 const second = process.env.PHASE === '2';
-await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), JSON.stringify({
-  task_id: plan.task_id, checkpoint_id: schema.checkpoint_id, milestone_id: schema.milestone_id,
-  revises_checkpoint_id: second && ${revise} ? 'cp1' : schema.revises_checkpoint_id, sequence: Number(schema.checkpoint_id.slice(2)),
+const previous = second && ${revise}
+  ? JSON.parse(await readFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, 'cp1.json'), 'utf8'))
+  : null;
+await publishCheckpointFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), authority, {
+  generation: authority.generation, attempt: authority.attempt,
+  task_id: plan.task_id, checkpoint_id: authority.checkpointId, milestone_id: schema.milestone_id,
+  revises_checkpoint_id: previous ? previous.checkpoint_id : schema.revises_checkpoint_id, sequence: Number(schema.checkpoint_id.slice(2)),
   created_at: new Date().toISOString(), summary: second ? 'dropped the deploy step' : 'work', files_changed: [],
   verification: ['npm test passed'], blockers: [], risks: [], status: 'ready_for_acceptance',
-  ...(second ? {} : { deferred_gates: [{ id: 'prod', action: 'production_deploy', required_authority: 'Owner authorization for the production deploy.', authorization_state: 'missing', needed_when: 'now', materialize: true }] }) }));
+  ...(second ? {} : { deferred_gates: [{ id: 'prod', action: 'production_deploy', required_authority: 'Owner authorization for the production deploy.', authorization_state: 'missing', needed_when: 'now', materialize: true }] }) });
 if (!second) await notifyHumanInputRequests(${JSON.stringify(root)}, { queue: ${JSON.stringify(queue)}, notifyCommand: '/bin/true' });
 if (second) process.exit(1);
 `);

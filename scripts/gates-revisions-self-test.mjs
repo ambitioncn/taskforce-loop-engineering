@@ -15,6 +15,8 @@ import {
 } from '../lib/core.mjs';
 import { createHumanGate, executeGateCommand, getHumanGate } from '../lib/human-gate-command.mjs';
 
+import { admitCheckpointAuthority, publishCheckpointFile } from '../lib/checkpoint-transaction.mjs';
+
 // --- 1. resolveHumanInput only resolves gates that are still waiting ---
 
 async function gatedTask() {
@@ -27,7 +29,9 @@ async function gatedTask() {
   const { task } = await enqueueTask(root, { queue, title: 'X-01', task: 'Project p1 requirement X-01', projectId: 'p1', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
   const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'X-01', requirement_ids: ['X-01'], status: 'needs_human_input', blockers: ['Owner must authorize X-01'] }));
+  const authority = { generation: 0, attempt: 1, checkpointId: 'cp1' };
+  const admitted = await admitCheckpointAuthority(dir, null, authority);
+  await publishCheckpointFile(path.join(dir, 'cp1.json'), { ...authority, revision: admitted.revision }, { generation: 0, attempt: 1, version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'X-01', requirement_ids: ['X-01'], status: 'needs_human_input', blockers: ['Owner must authorize X-01'] });
   const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   assert.equal(sent.sent, 1);
   return { root, queue, task, spec, projectFile, ledger: path.join(root, sent.results[0].ledger), gateId: `${task.id}:cp1` };

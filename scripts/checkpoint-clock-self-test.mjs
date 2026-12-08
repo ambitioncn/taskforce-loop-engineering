@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { admitCheckpointAuthority, publishCheckpointFile } from '../lib/checkpoint-transaction.mjs';
 import { checkpointClockErrors, checkCheckpointClocks, checkpointClockInstructions } from '../lib/checkpoint-clocks.mjs';
 import { contextWorkerInstructions } from '../lib/context-budget.mjs';
 import { dispatcherSource } from './hermes-sources.mjs';
@@ -17,7 +18,30 @@ const accepted = { ...old, checkpoint_id: 'done', loop_run_id: 'intermediate', s
   created_at: '2024-06-01T10:06:00Z', status: 'ready_for_acceptance', revises_checkpoint_id: 'phase' };
 const repair = { ...accepted, checkpoint_id: 'repair', loop_run_id: 'current', sequence: 9, created_at: '2024-06-01T11:00:00Z' };
 const cli = fileURLToPath(new URL('./checkpoint-preflight.mjs', import.meta.url));
-const put = (file, value) => writeFile(path.join(root, file), JSON.stringify(value) + '\n');
+// Rebuild an isolated fixture world: committed records are immutable, so each
+// scenario gets fresh admissions rather than overwriting a published file.
+const fixtures = new Map();
+const put = async (file, value) => {
+  fixtures.set(file, value);
+  await rm(root, { recursive: true, force: true });
+  let revision = null;
+  let generation = 0;
+  for (const [name, record] of fixtures) {
+    const authority = { generation: generation++, attempt: 1, checkpointId: record.checkpoint_id || 'malformed-fixture' };
+    const admitted = await admitCheckpointAuthority(root, revision, authority);
+    // Missing identity cannot cross the publication fence; exercise its clock
+    // diagnostic directly as well as the fail-closed raw-file reader.
+    if (!record.checkpoint_id) {
+      assert(checkpointClockErrors(record, [], nowMs).some(error => error.includes('checkpoint_id')));
+      await writeFile(path.join(root, name), JSON.stringify(record) + '\n');
+      revision = admitted.revision;
+    } else {
+      const published = await publishCheckpointFile(path.join(root, name), { ...authority, revision: admitted.revision },
+        { ...record, generation: authority.generation, attempt: authority.attempt });
+      revision = published.revision;
+    }
+  }
+};
 const check = () => checkCheckpointClocks(root, 'current', { nowMs });
 try {
   await put('old.json', old);
@@ -72,6 +96,7 @@ try {
   await writeFile(path.join(root, 'bad.json'), '{');
   assert.equal((await check()).ok, false);
   await rm(path.join(root, 'bad.json'));
+  fixtures.delete('bad.json');
 
   // A missing checkpoints directory has nothing to check, and that is not progress.
   assert.deepEqual(await checkCheckpointClocks(path.join(root, 'not-created-yet'), 'current', { nowMs }), { ok: true, checked: 0, errors: [], needsHuman: [] });
@@ -97,6 +122,7 @@ try {
   await put('same-turn.json', { ...repair, checkpoint_id: 'later', sequence: 10, created_at: '2024-06-01T11:01:00Z' });
   assert.deepEqual(await readFile(path.join(root, 'skewed.json')), skewedBytes);
   await rm(path.join(root, 'skewed.json'));
+  fixtures.delete('skewed.json');
   assert.equal((await check()).ok, true);
 
   const instructions = checkpointClockInstructions({ LOOP_CHECKPOINTS_DIR: root, LOOP_RUN_ID: 'current' });
@@ -109,7 +135,7 @@ try {
   assert.equal(JSON.parse(green.stdout).checked, 2);
   assert.equal(spawnSync(process.execPath, [cli], { env: {}, encoding: 'utf8' }).status, 2);
   assert.match(contextWorkerInstructions({ LOOP_CHECKPOINTS_DIR: root, LOOP_RUN_ID: 'current' }), /checkpoint-preflight\.mjs/);
-  assert.match(dispatcherSource({ hermesBin: '/bin/true', language: 'en' }), /checkpointClockInstructions\(\)/);
+  assert.match(dispatcherSource({ hermesBin: '/bin/true', language: 'en' }), /contextWorkerInstructions\(\)/);
   console.log('Checkpoint clocks: contradictory revisions, truthful recovery, immutable history, progress, future/missing/duplicate clocks, CLI exit codes and worker wiring passed.');
 } finally {
   await rm(root, { recursive: true, force: true });

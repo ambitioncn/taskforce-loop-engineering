@@ -99,10 +99,10 @@ test('outcomes: a run fails closed when the outcome policy appears during the wo
   // The worker turn is when the operator enables enforcement; the worker
   // writes an unsequenced ready checkpoint claiming the project is done.
   const worker = path.join(root, 'worker.mjs');
-  await writeFile(worker, `import{readFile,writeFile}from'node:fs/promises';import path from'node:path';
+  await writeFile(worker, `import{readFile,writeFile}from'node:fs/promises';import{publishCheckpointFile}from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs',import.meta.url).href)};const e=process.env;async function publishWorker(file,bytes){const a={revision:e.LOOP_CHECKPOINT_REVISION,generation:Number(e.LOOP_CHECKPOINT_GENERATION),attempt:Number(e.LOOP_CHECKPOINT_ATTEMPT),checkpointId:e.LOOP_CHECKPOINT_ID};await publishCheckpointFile(file,a,{...JSON.parse(bytes),checkpoint_id:a.checkpointId,generation:a.generation,attempt:a.attempt});}import path from'node:path';
 const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema;
 await writeFile(path.join('configs/loops/outcomes',process.env.LOOP_TASK_ID+'.json'),${JSON.stringify(JSON.stringify(policy))});
-await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:'accepted',summary:'done',files_changed:['src/app.js'],verification:['checked'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
+await publishWorker(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:'accepted',summary:'done',files_changed:['src/app.js'],verification:['checked'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
   const result = await runQueueOnce(root, { queue: 'midturn', dispatcher: '"' + process.execPath + '" "' + worker + '"', checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(result.run.status, 'verify_failed', JSON.stringify(result.run.finalJudgement));
   assert.match(JSON.stringify(result.run.verification), /business_outcome_policy_changed/);

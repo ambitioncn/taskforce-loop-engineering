@@ -20,7 +20,7 @@ const age = async (file, ms) => { const then = new Date(Date.now() - ms); await 
 const lines = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean);
 const DEAD_PID = 2_147_483_646;
 
-test('file mutex: a live owner keeps its lock past staleMs; a dead owner is reclaimed', async () => {
+test('file mutex: a live owner keeps its lock past staleMs; a dead owner is retained fail-closed', async () => {
   const dir = await temp('mutex');
   const lock = path.join(dir, 'journal.lock');
   const held = await acquireFileMutex(lock, { staleMs: 1000 });
@@ -34,8 +34,8 @@ test('file mutex: a live owner keeps its lock past staleMs; a dead owner is recl
   const dead = path.join(dir, 'dead.lock');
   await mkdir(dead);
   await writeFile(path.join(dead, 'owner.json'), JSON.stringify({ pid: DEAD_PID, token: 'crashed' }));
-  const taken = await acquireFileMutex(dead, { timeoutMs: 1000 });
-  await releaseFileMutex(taken);
+  await assert.rejects(acquireFileMutex(dead, { timeoutMs: 300 }), /Timed out/);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dead, 'owner.json'), 'utf8')), { pid: DEAD_PID, token: 'crashed' });
 });
 
 test('kernel lease: a crashed custom owner and an empty crash lock are reclaimable; a live owner is not', async () => {
@@ -120,11 +120,13 @@ test('terminal notify: a runPath outside the workspace is never rewritten', asyn
   assert.deepEqual(JSON.parse(await readFile(outsideRun, 'utf8')), { runId: 'foreign' });
 });
 
-const projectWorker = `import { readFile, writeFile } from 'node:fs/promises';
+const checkpointModule = fileURLToPath(new URL('../lib/checkpoint-transaction.mjs', import.meta.url));
+const projectWorker = `import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { publishCheckpointFile } from ${JSON.stringify(checkpointModule)};
 const e = process.env;
 const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
-for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue local inspection', project_completion: { status: 'in_progress' } }));
+for (const cp of [{ id: e.LOOP_CHECKPOINT_ID }]) await publishCheckpointFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: cp.id }, { generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue local inspection', project_completion: { status: 'in_progress' } });
 `;
 
 test('orphan recovery: accepted project progress resets the counter', async () => {

@@ -1,3 +1,13 @@
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 import assert from 'node:assert/strict';
 import { access, mkdtemp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -43,7 +53,7 @@ await writeFile(projectFile, `${JSON.stringify(spec, null, 2)}\n`);
 const b = await enqueueTask(root, { queue, title: 'OpenReel B-01', task: 'Project openreel requirement B-01', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const checkpointDir = path.join(taskRuntimeDirFor(root, queue, b.task.id), 'checkpoints');
 await mkdir(checkpointDir, { recursive: true });
-await writeFile(path.join(checkpointDir, 'cp1.json'), `${JSON.stringify({ version: 1, task_id: b.task.id, checkpoint_id: 'cp1', milestone_id: 'B-01', requirement_ids: ['B-01'], status: 'needs_human_input', blockers: ['Authorize B-01'] }, null, 2)}\n`);
+await publishFixture(path.join(checkpointDir, 'cp1.json'), { version: 1, task_id: b.task.id, checkpoint_id: 'cp1', milestone_id: 'B-01', requirement_ids: ['B-01'], status: 'needs_human_input', blockers: ['Authorize B-01'] });
 const notified = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(notified.sent, 1);
 assert.equal((await queueStatus(root, queue)).waiting, 1);
@@ -73,7 +83,7 @@ const taskScoped = await enqueueTask(root, {
 });
 const taskScopedDir = path.join(taskRuntimeDirFor(root, queue, taskScoped.task.id), 'checkpoints');
 await mkdir(taskScopedDir, { recursive: true });
-await writeFile(path.join(taskScopedDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(taskScopedDir, 'cp1.json'), {
   version: 1,
   task_id: taskScoped.task.id,
   checkpoint_id: 'cp1',
@@ -85,7 +95,7 @@ await writeFile(path.join(taskScopedDir, 'cp1.json'), `${JSON.stringify({
     needed_when: 'now',
     materialize: true
   }]
-}, null, 2)}\n`);
+});
 const taskScopedNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 const taskScopedResult = taskScopedNotice.results.find((item) => item.taskId === taskScoped.task.id);
 assert.equal(taskScopedResult.outcome, 'sent');
@@ -170,7 +180,7 @@ await writeFile(projectFile, `${JSON.stringify({
 const deferred = await enqueueTask(root, { queue, title: 'OpenReel deferred S-01', task: 'Project openreel S-01', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const deferredDir = path.join(taskRuntimeDirFor(root, queue, deferred.task.id), 'checkpoints');
 await mkdir(deferredDir, { recursive: true });
-await writeFile(path.join(deferredDir, 'cp-ready.json'), `${JSON.stringify({
+await publishFixture(path.join(deferredDir, 'cp-ready.json'), {
   version: 1, task_id: deferred.task.id, checkpoint_id: 'cp-ready', milestone_id: 'S-01', requirement_ids: ['S-01'],
   status: 'ready_for_acceptance', blockers: [], verification: ['local phase passed'], risks: [],
   project_completion: { status: 'in_progress' },
@@ -179,7 +189,7 @@ await writeFile(path.join(deferredDir, 'cp-ready.json'), `${JSON.stringify({
     required_authority: 'Owner authorization for the exact production rollback drill scope.',
     authorization_state: 'missing', needed_when: 'now', materialize: true
   }]
-}, null, 2)}\n`);
+});
 const deferredNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 const deferredResult = deferredNotice.results.find((item) => item.taskId === deferred.task.id);
 assert.equal(deferredResult.outcome, 'sent');
@@ -202,11 +212,11 @@ await writeFile(authoritativeBacklog, `${JSON.stringify({
 const futureGateTask = await enqueueTask(root, { queue, title: 'OpenReel future production gate', task: 'Continue safe local backlog', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const futureGateDir = path.join(taskRuntimeDirFor(root, queue, futureGateTask.task.id), 'checkpoints');
 await mkdir(futureGateDir, { recursive: true });
-await writeFile(path.join(futureGateDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(futureGateDir, 'cp1.json'), {
   version: 1, task_id: futureGateTask.task.id, checkpoint_id: 'cp1', status: 'ready_for_acceptance', blockers: [],
   project_completion: { status: 'in_progress' }, next_action: 'Implement LOCAL-02 locally.',
   deferred_gates: [{ id: 'production-later', action: 'production_deploy', required_authority: 'Owner authorization after local candidate acceptance.' }]
-}, null, 2)}\n`);
+});
 const futureNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(futureNotice.results.some((item) => item.taskId === futureGateTask.task.id), false);
 assert.equal((await queueStatus(root, queue)).waiting, 0);
@@ -224,7 +234,7 @@ const nestedProjectTask = await enqueueTask(root, {
 });
 const nestedProjectDir = path.join(taskRuntimeDirFor(root, queue, nestedProjectTask.task.id), 'checkpoints');
 await mkdir(nestedProjectDir, { recursive: true });
-await writeFile(path.join(nestedProjectDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(nestedProjectDir, 'cp1.json'), {
   version: 1,
   task_id: nestedProjectTask.task.id,
   checkpoint_id: 'cp1',
@@ -240,7 +250,7 @@ await writeFile(path.join(nestedProjectDir, 'cp1.json'), `${JSON.stringify({
     needed_when: 'now',
     materialize: true
   }]
-}, null, 2)}\n`);
+});
 const nestedProjectNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(nestedProjectNotice.results.some((item) => item.taskId === nestedProjectTask.task.id), false);
 const nestedProjectStatus = await queueStatus(root, queue);
@@ -258,11 +268,11 @@ await reconcileProjectGates(root, { queue });
 const conditional = await enqueueTask(root, { queue, title: 'OpenReel conditional policy boundary', task: 'Continue safe OpenReel backlog', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const conditionalDir = path.join(taskRuntimeDirFor(root, queue, conditional.task.id), 'checkpoints');
 await mkdir(conditionalDir, { recursive: true });
-await writeFile(path.join(conditionalDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(conditionalDir, 'cp1.json'), {
   version: 1, task_id: conditional.task.id, checkpoint_id: 'cp1', status: 'ready_for_acceptance', blockers: [],
   project_completion: { status: 'in_progress' },
   deferred_gates: ['Any future paid action above the standing limit requires confirmation.']
-}, null, 2)}\n`);
+});
 const conditionalNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(conditionalNotice.results.some((item) => item.taskId === conditional.task.id), false);
 
@@ -272,14 +282,14 @@ assert.equal(conditionalNotice.results.some((item) => item.taskId === conditiona
 const conditionalNow = await enqueueTask(root, { queue, title: 'OpenReel conditional blocker now', task: 'Wait for a real external precondition', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const conditionalNowDir = path.join(taskRuntimeDirFor(root, queue, conditionalNow.task.id), 'checkpoints');
 await mkdir(conditionalNowDir, { recursive: true });
-await writeFile(path.join(conditionalNowDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(conditionalNowDir, 'cp1.json'), {
   version: 1, task_id: conditionalNow.task.id, checkpoint_id: 'cp1', status: 'blocked',
   blockers: [{
     action: 'Run the authorized provider probe.', required_authority: 'Restore the required remote execution precondition.',
     authorization_state: 'conditional', needed_when: 'now', materialize: true
   }],
   deferred_gates: []
-}, null, 2)}\n`);
+});
 const conditionalNowNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(conditionalNowNotice.results.find((item) => item.taskId === conditionalNow.task.id)?.outcome, 'sent');
 await resolveHumanInput(root, { queue, gateId: `${conditionalNow.task.id}:cp1`, input: 'external precondition restored' });
@@ -291,7 +301,7 @@ for (const authorizationState of ['authorized', 'consumed', 'future']) {
   const stateTask = await enqueueTask(root, { queue, title: `OpenReel ${authorizationState} authority`, task: 'Continue within recorded authority', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
   const stateDir = path.join(taskRuntimeDirFor(root, queue, stateTask.task.id), 'checkpoints');
   await mkdir(stateDir, { recursive: true });
-  await writeFile(path.join(stateDir, 'cp1.json'), `${JSON.stringify({
+  await publishFixture(path.join(stateDir, 'cp1.json'), {
     version: 1, task_id: stateTask.task.id, checkpoint_id: 'cp1', status: 'ready_for_acceptance', blockers: [],
     project_completion: { status: 'in_progress' },
     deferred_gates: [{
@@ -299,7 +309,7 @@ for (const authorizationState of ['authorized', 'consumed', 'future']) {
       authorization_state: authorizationState, authority_ref: 'test-authority',
       needed_when: authorizationState === 'future' ? 'after_acceptance' : 'now'
     }]
-  }, null, 2)}\n`);
+  });
   const stateNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   assert.equal(stateNotice.results.some((item) => item.taskId === stateTask.task.id), false, `${authorizationState} authority must not create a waiting gate`);
 }
@@ -317,12 +327,12 @@ await writeFile(subprojectBacklog, `${JSON.stringify({
 const subprojectTask = await enqueueTask(root, { queue, title: 'OpenReel CDQI2 actionable backlog', task: 'Continue CDQI2-11', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const subprojectDir = path.join(taskRuntimeDirFor(root, queue, subprojectTask.task.id), 'checkpoints');
 await mkdir(subprojectDir, { recursive: true });
-await writeFile(path.join(subprojectDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(subprojectDir, 'cp1.json'), {
   version: 1, task_id: subprojectTask.task.id, checkpoint_id: 'cp1', milestone_id: 'CDQI2-11',
   backlog_source: 'project/cdqi2-backlog.json', status: 'ready_for_acceptance', blockers: [],
   project_completion: { status: 'in_progress' },
   deferred_gates: [{ action: 'Publish after T11.', required_authority: 'Owner publication approval.' }]
-}, null, 2)}\n`);
+});
 const subprojectNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(subprojectNotice.results.some((item) => item.taskId === subprojectTask.task.id), false, 'safe checkpoint-bound backlog must prevent waiting');
 
@@ -332,11 +342,11 @@ await writeFile(authoritativeBacklog, `${JSON.stringify({ status: 'ongoing', ite
 const missing = await enqueueTask(root, { queue, title: 'OpenReel missing current authority', task: 'Perform currently gated action', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const missingDir = path.join(taskRuntimeDirFor(root, queue, missing.task.id), 'checkpoints');
 await mkdir(missingDir, { recursive: true });
-await writeFile(path.join(missingDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(missingDir, 'cp1.json'), {
   version: 1, task_id: missing.task.id, checkpoint_id: 'cp1', status: 'ready_for_acceptance', blockers: [],
   project_completion: { status: 'in_progress' },
   deferred_gates: [{ action: 'Publish now.', required_authority: 'Owner publication approval.', authorization_state: 'missing', needed_when: 'now' }]
-}, null, 2)}\n`);
+});
 const missingNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(missingNotice.results.find((item) => item.taskId === missing.task.id)?.outcome, 'sent');
 await reconcileProjectGates(root, { queue });
@@ -359,11 +369,11 @@ const coveredContract = await writeTaskContract(root, queue, coveredBlocker.task
 assert.equal(coveredContract.contract.constraints.project_authorization.production_authorized, true);
 const coveredDir = path.join(taskRuntimeDirFor(root, queue, coveredBlocker.task.id), 'checkpoints');
 await mkdir(coveredDir, { recursive: true });
-await writeFile(path.join(coveredDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(coveredDir, 'cp1.json'), {
   version: 1, task_id: coveredBlocker.task.id, checkpoint_id: 'cp1', status: 'needs_human_input',
   blockers: [{ action: 'Back up, deploy, restart, verify readiness and rehearse rollback on the established production target.', required_authority: 'Separate process-control confirmation.' }],
   verification: ['candidate accepted'], risks: [], project_completion: { status: 'in_progress' }
-}, null, 2)}\n`);
+});
 const coveredNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(coveredNotice.results.some((item) => item.taskId === coveredBlocker.task.id), false, 'standing-authorized production blocker must not create a gate');
 
@@ -373,11 +383,11 @@ const publication = await enqueueTask(root, { queue, title: 'OpenReel publicatio
 await writeTaskContract(root, queue, publication.task);
 const publicationDir = path.join(taskRuntimeDirFor(root, queue, publication.task.id), 'checkpoints');
 await mkdir(publicationDir, { recursive: true });
-await writeFile(path.join(publicationDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(publicationDir, 'cp1.json'), {
   version: 1, task_id: publication.task.id, checkpoint_id: 'cp1', status: 'needs_human_input',
   blockers: [{ action: 'Publish externally now.', required_authority: 'Owner publication confirmation.', authorization_state: 'missing', needed_when: 'now' }],
   verification: ['candidate ready'], risks: [], project_completion: { status: 'in_progress' }
-}, null, 2)}\n`);
+});
 const publicationNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(publicationNotice.results.find((item) => item.taskId === publication.task.id)?.outcome, 'sent', 'missing publication authority must create a gate');
 await resolveHumanInput(root, { queue, gateId: `${publication.task.id}:cp1`, input: 'test resolution' });
@@ -393,11 +403,11 @@ assert.equal(JSON.parse(await readFile(path.join(root, deferredResult.ledger), '
 const legacyTerminal = await enqueueTask(root, { queue, title: 'Legacy accepted-project gate', task: 'Project openreel terminal bookkeeping', projectId: 'openreel' });
 const legacyCheckpointDir = path.join(taskRuntimeDirFor(root, queue, legacyTerminal.task.id), 'checkpoints');
 await mkdir(legacyCheckpointDir, { recursive: true });
-await writeFile(path.join(legacyCheckpointDir, 'cp-terminal.json'), `${JSON.stringify({ checkpoint_id: 'cp-terminal', status: 'ready_for_acceptance', blockers: [] }, null, 2)}\n`);
+await publishFixture(path.join(legacyCheckpointDir, 'cp-terminal.json'), { checkpoint_id: 'cp-terminal', status: 'ready_for_acceptance', blockers: [] });
 const legacyGateId = `${legacyTerminal.task.id}:cp-terminal`;
 const legacyGateFile = path.join(root, 'runtime', 'loops', queue, 'human-input', 'gates', `${legacyTerminal.task.id}.cp-terminal.json`);
 await writeFile(legacyGateFile, `${JSON.stringify({
-  gate_id: legacyGateId, task_id: legacyTerminal.task.id, checkpoint_id: 'cp-terminal', project_id: 'openreel',
+  version: 1, queue, gate_id: legacyGateId, task_id: legacyTerminal.task.id, checkpoint_id: 'cp-terminal', project_id: 'openreel',
   requirement_ids: [], contract_hash: 'legacy', gate_kind: 'deferred_authorization', status: 'waiting_for_human'
 }, null, 2)}\n`);
 const legacyInbox = path.join(root, legacyTerminal.file);
@@ -410,11 +420,11 @@ assert.equal(JSON.parse(await readFile(legacyGateFile, 'utf8')).status, 'superse
 const acceptedOptional = await enqueueTask(root, { queue, title: 'OpenReel optional operations transfer', task: 'Project openreel optional post-completion transfer', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
 const acceptedOptionalDir = path.join(taskRuntimeDirFor(root, queue, acceptedOptional.task.id), 'checkpoints');
 await mkdir(acceptedOptionalDir, { recursive: true });
-await writeFile(path.join(acceptedOptionalDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(acceptedOptionalDir, 'cp1.json'), {
   version: 1, task_id: acceptedOptional.task.id, checkpoint_id: 'cp1', milestone_id: 'cp1',
   status: 'ready_for_acceptance', blockers: [], project_completion: { status: 'accepted' },
   deferred_gates: [{ id: 'optional-transfer', required_authority: 'Separate authorization for optional production transfer.' }]
-}, null, 2)}\n`);
+});
 const acceptedNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 assert.equal(acceptedNotice.results.some((item) => item.taskId === acceptedOptional.task.id), false);
 assert.equal((await queueStatus(root, queue)).waiting, 0);
@@ -424,10 +434,10 @@ assert.equal((await queueStatus(root, queue)).waiting, 0);
 const unbound = await enqueueTask(root, { queue, title: 'Unbound human request', task: 'Project openreel B-01', projectId: 'openreel', sourceChannel: 'test', sourceTarget: 'owner' });
 const unboundDir = path.join(taskRuntimeDirFor(root, queue, unbound.task.id), 'checkpoints');
 await mkdir(unboundDir, { recursive: true });
-await writeFile(path.join(unboundDir, 'cp1.json'), `${JSON.stringify({
+await publishFixture(path.join(unboundDir, 'cp1.json'), {
   version: 1, task_id: unbound.task.id, checkpoint_id: 'cp1', milestone_id: 'B-01',
   status: 'needs_human_input', blockers: [{ action: 'approve', required_authority: 'owner', authorization_state: 'missing', needed_when: 'now' }]
-}, null, 2)}\n`);
+});
 const unboundNotice = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
 const unboundResult = unboundNotice.results.find((item) => item.taskId === unbound.task.id);
 assert.equal(unboundResult.outcome, 'fail_closed');

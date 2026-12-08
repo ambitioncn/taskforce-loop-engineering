@@ -6,6 +6,17 @@ import path from 'node:path';
 import { contextPolicy, contextRotation, openClawContextUsage, readBoundedJson } from '../lib/context-budget.mjs';
 import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel } from '../lib/core.mjs';
 
+// Fixture workers use the same admitted publication fences as real workers.
+const workerPublisher = `import { publishCheckpointFile, checkpointSnapshot } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
+async function publishWorker(file, bytes) {
+  const e = process.env;
+  const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
+  authority.revision = (await checkpointSnapshot(path.dirname(file))).revision;
+  await publishCheckpointFile(file, authority, { ...JSON.parse(bytes), checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+`;
+
+
 const policy = contextPolicy();
 assert.equal(contextRotation(null, 2, policy).rotate, false);
 assert.equal(contextRotation(null, 3, policy).reason, 'bounded_tick_limit');
@@ -28,7 +39,7 @@ try {
     const root = await mkdtemp(path.join(tmpdir(), 'loop-context-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
-    await writeFile(worker, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
+    await writeFile(worker, `${workerPublisher}import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 const original = ${JSON.stringify(scenario)};
@@ -41,12 +52,12 @@ await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
 const checkpoint = path.join(e.LOOP_CHECKPOINTS_DIR, e.LOOP_RUN_ID + '.json');
 if (scenario.startsWith('project-') || scenario === 'terminal') {
   const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
-  for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue local inspection', ...(scenario === 'terminal' ? {} : { project_completion: { status: 'in_progress' } }) }));
+  for (const cp of plan.checkpoints) await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue local inspection', ...(scenario === 'terminal' ? {} : { project_completion: { status: 'in_progress' } }) }));
   if (scenario !== 'project-no-usage') await writeFile(e.LOOP_CONTEXT_USAGE_FILE, JSON.stringify({ version: 1, taskId: e.LOOP_TASK_ID, runId: e.LOOP_RUN_ID, generation: Number(e.LOOP_SESSION_GENERATION), attempt: Number(e.LOOP_ATTEMPT), usage: { usedTokens: scenario === 'project-soft' ? 60 : 80, windowTokens: 100 } }));
   process.exit(0);
 }
 
-if (scenario !== 'missing-checkpoint') await writeFile(checkpoint, JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: e.LOOP_RUN_ID, status: scenario === 'checkpoint-gate' ? 'needs_human_input' : 'in_progress', summary: 'bounded progress', blockers: scenario === 'checkpoint-gate' ? ['Need approval'] : [], verification: scenario === 'empty-yield' ? [] : ['verified unit ' + (scenario === 'repeat-yield' ? 'same' : e.LOOP_SESSION_GENERATION)], risks: [], next_action: 'continue' }));
+if (scenario !== 'missing-checkpoint') await publishWorker(checkpoint, JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: e.LOOP_RUN_ID, status: scenario === 'checkpoint-gate' ? 'needs_human_input' : 'in_progress', summary: 'bounded progress', blockers: scenario === 'checkpoint-gate' ? ['Need approval'] : [], verification: scenario === 'empty-yield' ? [] : ['verified unit ' + (scenario === 'repeat-yield' ? 'same' : e.LOOP_SESSION_GENERATION)], risks: [], next_action: 'continue' }));
 const handoff = { version: 1, taskId: e.LOOP_TASK_ID, runId: scenario === 'stale' ? 'old-run' : e.LOOP_RUN_ID, generation: Number(e.LOOP_SESSION_GENERATION), attempt: Number(e.LOOP_ATTEMPT), reason: 'context_budget', checkpoint, summary: 'progress', completed: ['read source'], remaining: ['verify changes'], evidence: [checkpoint], nextAction: 'inspect test', authority: 'local only', pendingActions: scenario === 'pending-action' ? ['unknown payment outcome'] : [], blockers: [] };
 await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, scenario === 'malformed' ? '{' : scenario === 'oversized' ? ' '.repeat(17000) : JSON.stringify(handoff));
 if (original !== scenario) { console.error(original.endsWith('-human-error') ? 'Permission denied; context_length_exceeded' : original.endsWith('-failure') ? 'generic failure' : 'context_length_exceeded'); process.exitCode = 1; }
@@ -113,7 +124,7 @@ if (original !== scenario) { console.error(original.endsWith('-human-error') ? '
     const root = await mkdtemp(path.join(tmpdir(), 'loop-context-no-handoff-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
-    await writeFile(worker, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
+    await writeFile(worker, `${workerPublisher}import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
@@ -121,8 +132,8 @@ const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
 const chronology = ${JSON.stringify(chronology)};
 const oldId = chronology === 'id-restart' ? 'cp99' : 'cp1';
 const newId = chronology === 'id-restart' ? 'cp1' : 'progress-latest';
-if (chronology !== 'single') await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, oldId + '.json'), JSON.stringify({ task_id: e.LOOP_TASK_ID, checkpoint_id: oldId, sequence: chronology === 'missing' ? undefined : chronology === 'conflict' ? 3 : 1, created_at: chronology === 'missing' ? undefined : '2026-10-23T00:00:00Z', status: chronology === 'terminal' ? 'ready_for_acceptance' : 'in_progress', project_completion: chronology === 'terminal' ? { status: 'complete' } : undefined, summary: 'Old progress', blockers: [], risks: [], verification: chronology === 'terminal' ? [{ command: 'mock check', outcome: 'passed' }] : [] }));
-for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, (chronology === 'single' ? cp.id : newId) + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: chronology === 'single' ? cp.id : newId, sequence: chronology === 'missing' ? undefined : 2, created_at: chronology === 'missing' ? undefined : '2026-10-23T00:01:00Z', project_completion: chronology === 'terminal' ? { status: 'needs_human_acceptance' } : undefined, status: 'needs_human_input', summary: 'External outcome unknown', files_changed: [], verification: [], blockers: ['Payment outcome unknown; reconcile before replay'], risks: [], next_action: 'Wait for human confirmation' }));
+if (chronology !== 'single') await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, oldId + '.json'), JSON.stringify({ task_id: e.LOOP_TASK_ID, checkpoint_id: oldId, sequence: chronology === 'missing' ? undefined : chronology === 'conflict' ? 3 : 1, created_at: chronology === 'missing' ? undefined : '2026-10-23T00:00:00Z', status: chronology === 'terminal' ? 'ready_for_acceptance' : 'in_progress', project_completion: chronology === 'terminal' ? { status: 'complete' } : undefined, summary: 'Old progress', blockers: [], risks: [], verification: chronology === 'terminal' ? [{ command: 'mock check', outcome: 'passed' }] : [] }));
+for (const cp of plan.checkpoints) await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, (chronology === 'single' ? cp.id : newId) + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: chronology === 'single' ? cp.id : newId, sequence: chronology === 'missing' ? undefined : 2, created_at: chronology === 'missing' ? undefined : '2026-10-23T00:01:00Z', project_completion: chronology === 'terminal' ? { status: 'needs_human_acceptance' } : undefined, status: 'needs_human_input', summary: 'External outcome unknown', files_changed: [], verification: [], blockers: ['Payment outcome unknown; reconcile before replay'], risks: [], next_action: 'Wait for human confirmation' }));
 console.error(${JSON.stringify(failure === 'abandoned' ? '"kind": "incomplete_turn"' : failure.startsWith('ordinary') ? 'generic worker failure' : 'context_length_exceeded')});
 process.exitCode = ${failure === 'abandoned' ? 0 : 1};`);
     await enqueueTask(root, { queue: 'test', title: 'blocker before handoff', task: 'Inspect local mocked data' });
@@ -144,12 +155,12 @@ process.exitCode = ${failure === 'abandoned' ? 0 : 1};`);
     const root = await mkdtemp(path.join(tmpdir(), 'loop-recovered-blocker-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
-    await writeFile(worker, `import { mkdir, writeFile } from 'node:fs/promises';
+    await writeFile(worker, `${workerPublisher}import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 if (Number(e.LOOP_SESSION_GENERATION) > 0) {
   await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
-  for (const [id, sequence, blockers] of [['cp99', 1, []], ['progress-latest', 2, ['Unknown payment outcome']]]) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, id + '.json'), JSON.stringify({task_id:e.LOOP_TASK_ID, checkpoint_id:id, sequence, status:blockers.length ? 'needs_human_input' : 'in_progress', blockers, risks:[], verification:[]}));
+  for (const [id, sequence, blockers] of [['cp99', 1, []], ['progress-latest', 2, ['Unknown payment outcome']]]) await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, id + '.json'), JSON.stringify({task_id:e.LOOP_TASK_ID, checkpoint_id:id, sequence, status:blockers.length ? 'needs_human_input' : 'in_progress', blockers, risks:[], verification:[]}));
 }
 console.error(Number(e.LOOP_SESSION_GENERATION) > 0 && ${JSON.stringify(failure)} === 'ordinary' ? 'generic failure' : 'context_length_exceeded');
 process.exitCode = 1;`);
@@ -171,11 +182,11 @@ process.exitCode = 1;`);
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
     const marker = path.join(root, 'ready');
-    await writeFile(worker, `import { mkdir, writeFile } from 'node:fs/promises';
+    await writeFile(worker, `${workerPublisher}import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 await mkdir(e.LOOP_CHECKPOINTS_DIR, {recursive:true});
-await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, 'pending.json'), JSON.stringify({ task_id:e.LOOP_TASK_ID, checkpoint_id:'pending', status:'needs_human_input', blockers:['Unknown outcome'] }));
+await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, 'pending.json'), JSON.stringify({ task_id:e.LOOP_TASK_ID, checkpoint_id:'pending', status:'needs_human_input', blockers:['Unknown outcome'] }));
 await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, '{}');
 await writeFile(${JSON.stringify(marker)}, 'ready');
 setInterval(() => {}, 1000);`);
@@ -201,13 +212,13 @@ setInterval(() => {}, 1000);`);
     const root = await mkdtemp(path.join(tmpdir(), 'loop-retry-control-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
-    await writeFile(worker, `import { mkdir, writeFile } from 'node:fs/promises';
+    await writeFile(worker, `${workerPublisher}import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
 if (${JSON.stringify(scenario)} === 'resolved') {
   for (const [id, blockers] of [['cp1', ['Await approval']], ['cp2', []]]) {
-    await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, id + '.json'), JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: id, sequence: id === 'cp1' ? 1 : 2, status: blockers.length ? 'needs_human_input' : 'in_progress', summary: 'Local progress', blockers, verification: [], risks: [], next_action: 'Continue local verification' }));
+    await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR, id + '.json'), JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: id, sequence: id === 'cp1' ? 1 : 2, status: blockers.length ? 'needs_human_input' : 'in_progress', summary: 'Local progress', blockers, verification: [], risks: [], next_action: 'Continue local verification' }));
   }
 }
 console.error('generic worker failure');
@@ -252,7 +263,7 @@ process.exitCode = await observeOpenClawWorker(child);`);
     const root = await mkdtemp(path.join(tmpdir(), 'loop-context-signals-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
-    await writeFile(worker, `import { spawn } from 'node:child_process';
+    await writeFile(worker, `${workerPublisher}import { spawn } from 'node:child_process';
 import { observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
 const child = spawn(process.execPath, ['-e', ${JSON.stringify(`const bytes = Buffer.from(${JSON.stringify(signal)}); (async () => { for (const byte of bytes) { process.${channel}.write(Buffer.from([byte])); await new Promise(r => setTimeout(r, 2)); } process.${channel}.write('x'.repeat(100000)); process.stderr.write('context_length_exceeded'); process.exitCode = 1; })();`)}], { stdio: ['ignore', 'pipe', 'pipe'] });
 process.exitCode = await observeOpenClawWorker(child);`);

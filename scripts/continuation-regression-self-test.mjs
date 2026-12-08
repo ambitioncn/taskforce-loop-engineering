@@ -6,11 +6,20 @@ import { mkdir } from 'node:fs/promises';
 import { buildFinalJudgement, enqueueTask, inferTaskScope, notifyTerminalTasks, queueRequeue, queueSchedulerTick, runQueueOnce, writeJson } from '../lib/core.mjs';
 import { contextWorkerInstructions } from '../lib/context-budget.mjs';
 
+// Fixture workers use the same admitted publication fences as real workers.
+const workerPublisher = `import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
+async function publishWorker(file, bytes) {
+  const e = process.env;
+  const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
+  await publishCheckpointFile(file, authority, { ...JSON.parse(bytes), checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+`;
+
 // A worker that follows the dev plan's checkpoint template exactly. `script`
 // receives the tick number and returns { status, exit } decisions.
 async function templateWorker(root, body) {
   const worker = path.join(root, 'worker.mjs');
-  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+  await writeFile(worker, `${workerPublisher}import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const dir = path.join(process.env.LOOP_CHECKPOINTS_DIR, '..');
 const plan = JSON.parse(await readFile(path.join(dir, 'dev_plan.json'), 'utf8'));
@@ -19,7 +28,7 @@ const marker = ${JSON.stringify(path.join(root, 'tick'))};
 let tick = 0; try { tick = Number(await readFile(marker, 'utf8')); } catch {}
 await writeFile(marker, String(tick + 1));
 const n = Number(schema.checkpoint_id.slice(2));
-const write = (fields) => writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), JSON.stringify({
+const write = (fields) => publishWorker(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), JSON.stringify({
   task_id: plan.task_id, checkpoint_id: schema.checkpoint_id, milestone_id: schema.milestone_id,
   revises_checkpoint_id: schema.revises_checkpoint_id, sequence: n, created_at: new Date(Date.UTC(2026, 0, n)).toISOString(),
   summary: 'work', files_changed: [], verification: ['npm test passed (' + schema.checkpoint_id + ')'], blockers: [], risks: [], deferred_gates: [], ...fields }));
@@ -75,12 +84,12 @@ if (tick === 1) { console.error('gateway is draining for restart'); process.exit
   {
     const handoffWorker = async (root, extra) => {
       const worker = path.join(root, 'handoff-worker.mjs');
-      await writeFile(worker, `import { mkdir, writeFile } from 'node:fs/promises';
+      await writeFile(worker, `${workerPublisher}import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const e = process.env;
 await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
 const checkpoint = path.join(e.LOOP_CHECKPOINTS_DIR, e.LOOP_RUN_ID + '.json');
-await writeFile(checkpoint, JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: e.LOOP_RUN_ID, status: 'in_progress', summary: 'still working', blockers: [], verification: [{ command: 'npm test', outcome: 'failed', log: e.LOOP_WORKER_OUTPUT_PREFIX + '.stdout.log' }], risks: [], next_action: 'continue' }));
+await publishWorker(checkpoint, JSON.stringify({ task_id: e.LOOP_TASK_ID, loop_run_id: e.LOOP_RUN_ID, checkpoint_id: e.LOOP_RUN_ID, status: 'in_progress', summary: 'still working', blockers: [], verification: [{ command: 'npm test', outcome: 'failed', log: e.LOOP_WORKER_OUTPUT_PREFIX + '.stdout.log' }], risks: [], next_action: 'continue' }));
 const handoff = { version: 1, taskId: e.LOOP_TASK_ID, runId: e.LOOP_RUN_ID, generation: Number(e.LOOP_SESSION_GENERATION), attempt: Number(e.LOOP_ATTEMPT), reason: 'context_budget', checkpoint, summary: 's', completed: [], remaining: ['fix tests'], evidence: [checkpoint], nextAction: 'fix', authority: 'local', pendingActions: [], blockers: [] };
 ${extra}
 await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
@@ -157,7 +166,7 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
     assert.doesNotThrow(() => buildFinalJudgement(contract, { rubric: [], automation: [] }, { checkpoints: [{ id: 'cp1' }] }, { count: 2 }, malformed, { dispatchStatus: 'completed' }));
   }
 
-  // An unreadable gate checkpoint does not stop the queue.
+  // A malformed canonical gate fails closed before queue dispatch.
   {
     const root = await mkdtemp(path.join(tmpdir(), 'loop-continuation-gate-')); roots.push(root);
     const gates = path.join(root, 'runtime/loops/regress/human-input/gates');
@@ -166,8 +175,11 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify(handoff));
     await mkdir(path.join(root, 'runtime/loops/regress/tasks/ghost/checkpoints'), { recursive: true });
     await writeFile(path.join(root, 'runtime/loops/regress/tasks/ghost/checkpoints/cp1.json'), '{"truncated');
     await enqueueTask(root, { queue: 'regress', title: 'healthy', task: 'Fix the login redirect bug.' });
-    const result = await runQueueOnce(root, { queue: 'regress', dispatcher: 'true', checkpointPollMs: 0, progressHeartbeatMs: 0 });
-    assert.equal(result.processed, true);
+    await assert.rejects(
+      runQueueOnce(root, { queue: 'regress', dispatcher: 'true', checkpointPollMs: 0, progressHeartbeatMs: 0 }),
+      /invalid_canonical_gate/,
+      'malformed canonical gates must reject rather than dispatch healthy queued work'
+    );
   }
 
   // Work is not split into needlessly small turns: the worker is told to

@@ -198,7 +198,7 @@ test('queue-revision-ci-doctor fails a workflow that runs the CLI from a source 
 test('queue-human-input-resolve --input-file resolves a relative path against --root', async () => {
   const root = await tempRoot('input-file');
   for (const gate of ['t1', 't2']) {
-    await writeJsonFile(path.join(root, 'runtime', 'loops', 'q', 'human-input', 'gates', `${gate}.cp1.json`), { gate_id: `${gate}:cp1`, status: 'waiting_for_human', request: 'Enter the OTP' });
+    await writeJsonFile(path.join(root, 'runtime', 'loops', 'q', 'human-input', 'gates', `${gate}.cp1.json`), { version: 1, queue: 'q', task_id: gate, checkpoint_id: 'cp1', gate_id: `${gate}:cp1`, status: 'waiting_for_human', request: 'Enter the OTP' });
   }
   await writeFile(path.join(root, 'otp.txt'), '515151\n');
   await chmod(path.join(root, 'otp.txt'), 0o600);

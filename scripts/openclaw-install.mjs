@@ -158,12 +158,12 @@ function dispatcherSource({ workerAgent, openclawBin, language }) {
     taskId: '任务 ID', taskContract: '任务合同', devPlan: '开发计划', acceptancePlan: '验收计划',
     amendments: '实时补充要求', checkpoints: '检查点目录', missing: '未提供',
     reread: '写入每个检查点以及最终完成前，如果实时补充要求文件存在，请重新读取。所有已记录的补充要求都是任务合同和验收标准的一部分。',
-    finish: '尽可能写入检查点，并包含最新已应用的 amendment_version。最终报告必须包含状态、证据、验证、阻塞和下一步。'
+    finish: '每次调度仅通过共享围栏 CLI 发布一个最终检查点，并包含最新已应用的 amendment_version。最终报告必须包含状态、证据、验证、阻塞和下一步。'
   } : {
     taskId: 'Task id', taskContract: 'Task contract', devPlan: 'Development plan', acceptancePlan: 'Acceptance plan',
     amendments: 'Live amendments', checkpoints: 'Checkpoints dir', missing: 'not provided',
-    reread: 'Before writing each checkpoint and before final completion, reread the live amendment file if it exists. Treat every recorded amendment as part of the task contract and acceptance criteria.',
-    finish: 'Write a checkpoint when possible. Include the latest amendment_version applied. Finish with status, evidence, verification, blockers, and next action.'
+    reread: 'Before publishing the single final checkpoint and before final completion, reread the live amendment file if it exists. Treat every recorded amendment as part of the task contract and acceptance criteria.',
+    finish: 'Publish exactly one final checkpoint per dispatch through the shared fenced CLI. Include the latest amendment_version applied. Finish with status, evidence, verification, blockers, and next action.'
   };
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';

@@ -16,6 +16,16 @@ import {
   writeAcceptanceReviews, writeFinalJudgement, writeJson, writeRevisionRequest
 } from '../lib/core.mjs';
 
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 const coreUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'core.mjs')).href;
 const tempRoot = (tag) => mkdtemp(path.join(tmpdir(), `gates-followup-${tag}-`));
 const queueDir = (root, queue, sub) => path.join(root, 'runtime/loops', queue, sub);
@@ -33,7 +43,7 @@ async function blockedTask(root, queue, title, checkpoint = {}, taskOptions = {}
   const { task } = await enqueueTask(root, { queue, title, task: title, sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main', ...taskOptions });
   const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Owner must log in'], ...checkpoint }));
+  await publishFixture(path.join(dir, 'cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Owner must log in'], ...checkpoint });
   return task;
 }
 
@@ -159,11 +169,11 @@ test('queue-acceptance-refresh moving a waiting task out of waiting closes its g
   await writeJson(path.join(dir, 'task_contract.json'), { version: 1, task_id: task.id, task_scope: 'project', risk_level: 'L1', requires_human_gate: false, constraints: { blocked_actions: [] } });
   await writeJson(path.join(dir, 'acceptance_plan.json'), { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] });
   await writeJson(path.join(dir, 'dev_plan.json'), { version: 1, checkpoints: [{ id: 'cp1' }] });
-  await writeJson(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'needs_human_input', summary: 's', files_changed: ['a'], verification: ['v'], blockers: ['Owner must approve the paid plan'], risks: [] });
+  await publishFixture(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'needs_human_input', summary: 's', files_changed: ['a'], verification: ['v'], blockers: ['Owner must approve the paid plan'], risks: [] });
   await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   assert.deepEqual(await where(root, queue, task.id), ['waiting']);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  await writeJson(path.join(dir, 'checkpoints/cp2.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp2', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'done', files_changed: ['a'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' } });
+  await publishFixture(path.join(dir, 'checkpoints/cp2.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp2', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'done', files_changed: ['a'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' } });
   const refreshed = await refreshTaskAcceptance(root, { queue, taskId: task.id });
   assert.equal(refreshed.outcome, 'refreshed');
   const moved = JSON.parse(await readFile(path.join(root, refreshed.task), 'utf8'));
@@ -234,8 +244,8 @@ test('revision goals come from the reviews the judgement used, plus its reasons'
   const dir = path.join(root, 'runtime/loops', queue, 'tasks', taskId);
   const contract = { version: 1, task_id: taskId, task_scope: 'task', risk_level: 'L1', requires_human_gate: false, constraints: { blocked_actions: [] } };
   const plan = { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] };
-  await writeJson(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'ready_for_acceptance', summary: 'x', files_changed: ['a'], verification: [], blockers: [], risks: [], next_action: 'n' });
-  await writeJson(path.join(dir, 'checkpoints/cp1b.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1b', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'fixed', files_changed: ['a'], verification: ['npm test passed'], blockers: [], risks: [], next_action: 'n' });
+  await publishFixture(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'ready_for_acceptance', summary: 'x', files_changed: ['a'], verification: [], blockers: [], risks: [], next_action: 'n' });
+  await publishFixture(path.join(dir, 'checkpoints/cp1b.json'), { version: 1, task_id: taskId, checkpoint_id: 'cp1b', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'fixed', files_changed: ['a'], verification: ['npm test passed'], blockers: [], risks: [], next_action: 'n' });
   const task = { id: taskId };
   const devPlan = { plan: { version: 1, checkpoints: [{ id: 'cp1' }, { id: 'cp2' }] }, file: 'dev', checkpointsDir: path.relative(root, path.join(dir, 'checkpoints')), reviewsDir: path.relative(root, path.join(dir, 'reviews')) };
   const reviews = await writeAcceptanceReviews(root, queue, task, { contract }, { plan }, devPlan);

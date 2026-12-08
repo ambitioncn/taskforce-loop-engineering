@@ -58,3 +58,6 @@ signature. Local filesystem leases provide single-host coordination, not
 distributed consensus or Byzantine-worker protection. Exactly-once effects still
 depend on an upstream idempotency/reconciliation API. Unknown outcomes lacking
 authoritative evidence fail closed and remain reconciliation debt.
+
+## Checkpoint publication worker contract
+Workers MUST NOT write checkpoints/*.json directly. The controller admits authority through checkpointTransaction(directory, expectedRevision, operation), setting authority {generation, attempt, checkpointId}. Workers call publishCheckpointFile(file, {revision, generation, attempt, checkpointId}, checkpoint). Every transition requires the latest revision; never retry a stale publication with refreshed authority automatically. Read through readPublishedCheckpoint; absent receipts and changed inode/ctime/content fail closed. Existing raw checkpoints need explicit migration; they are not implicitly trusted.

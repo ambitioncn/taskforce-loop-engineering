@@ -13,7 +13,17 @@ import {
   enqueueTask, notifyHumanInputRequests, parkQueueTask, queueCancel, queueStatus, refreshTaskAcceptance,
   resolveHumanInput, resumeParkedTask, routeLoopMessage, runQueueOnce, taskRuntimeDirFor, tickParkedTasks, writeJson
 } from '../lib/core.mjs';
+import { checkpointSnapshot, admitCheckpointAuthority, publishCheckpointFile } from '../lib/checkpoint-transaction.mjs';
 import { withFileMutex } from '../lib/file-mutex.mjs';
+
+// Synthetic offline checkpoints still pass through the publication fence.
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const previous = await checkpointSnapshot(dir);
+  const authority = { generation: 1, attempt: (previous?.value?.lastAuthority?.attempt ?? 0) + 1, checkpointId: checkpoint.checkpoint_id };
+  const admitted = await admitCheckpointAuthority(dir, previous?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, generation: authority.generation, attempt: authority.attempt });
+}
 
 const tempRoot = (tag) => mkdtemp(path.join(tmpdir(), `gaterace-${tag}-`));
 const queueDir = (root, queue, sub) => path.join(root, 'runtime/loops', queue, sub);
@@ -32,7 +42,7 @@ async function blockedTask(root, queue, title, checkpoint = {}) {
   const { task } = await enqueueTask(root, { queue, title, task: title, ...source });
   const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Owner must log in'], ...checkpoint }));
+  await publishFixture(path.join(dir, 'cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Owner must log in'], ...checkpoint });
   return task;
 }
 
@@ -64,10 +74,12 @@ test('a run that completes the task closes the gate left open on it', async () =
   const worker = path.join(root, 'worker.mjs');
   await writeFile(worker, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
 const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
 await mkdir(e.LOOP_CHECKPOINTS_DIR, { recursive: true });
 const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
-for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'none' }));
+await publishCheckpointFile(path.join(e.LOOP_CHECKPOINTS_DIR, authority.checkpointId + '.json'), authority, { generation: authority.generation, attempt: authority.attempt, version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: authority.checkpointId, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'none' });
 `);
   const { task } = await enqueueTask(root, { queue, title: 'inspect', task: 'Inspect a local file, then verify.', ...source });
   const gateId = `${task.id}:asked`;
@@ -130,11 +142,11 @@ test('refreshing a failed task to done closes a gate raised while it was active;
   await writeJson(path.join(dir, 'acceptance_plan.json'), { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] });
   await writeJson(path.join(dir, 'dev_plan.json'), { version: 1, checkpoints: [{ id: 'cp1' }] });
   await rename(path.join(queueDir(root, queue, 'inbox'), file), path.join(queueDir(root, queue, 'active'), file));
-  await writeJson(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'needs_human_input', summary: 's', files_changed: ['a'], verification: ['v'], blockers: ['Owner must approve the paid plan'], risks: [] });
+  await publishFixture(path.join(dir, 'checkpoints/cp1.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'needs_human_input', summary: 's', files_changed: ['a'], verification: ['v'], blockers: ['Owner must approve the paid plan'], risks: [] });
   assert.equal((await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' })).results[0].outcome, 'sent');
   await rename(path.join(queueDir(root, queue, 'active'), file), path.join(queueDir(root, queue, 'failed'), file));
   await sleep(20);
-  await writeJson(path.join(dir, 'checkpoints/cp2.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp2', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'done', files_changed: ['a'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' } });
+  await publishFixture(path.join(dir, 'checkpoints/cp2.json'), { version: 1, task_id: task.id, checkpoint_id: 'cp2', milestone_id: 'cp1', revises_checkpoint_id: 'cp1', sequence: 2, status: 'ready_for_acceptance', summary: 'done', files_changed: ['a'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' } });
   const refreshed = await refreshTaskAcceptance(root, { queue, taskId: task.id });
   assert.equal(refreshed.status, 'completed');
   assert.equal((await readGate(root, queue, `${task.id}:cp1`)).status, 'superseded');

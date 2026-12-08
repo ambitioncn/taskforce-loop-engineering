@@ -167,7 +167,7 @@ test('generated revision CI workflow invokes the published package, not a source
 async function humanInputFixture(gates) {
   const root = await tempRoot('human-input');
   for (const gate of gates) {
-    await writeJsonFile(path.join(root, 'runtime', 'loops', 'q', 'human-input', 'gates', `${gate}.cp1.json`), { gate_id: `${gate}:cp1`, status: 'waiting_for_human', request: 'Enter the OTP' });
+    await writeJsonFile(path.join(root, 'runtime', 'loops', 'q', 'human-input', 'gates', `${gate}.cp1.json`), { version: 1, queue: 'q', task_id: gate, checkpoint_id: 'cp1', gate_id: `${gate}:cp1`, status: 'waiting_for_human', request: 'Enter the OTP' });
     // A reply is only accepted for a task that still exists.
     await writeJsonFile(path.join(root, 'runtime', 'loops', 'q', 'waiting', `${gate}.json`), { id: gate, status: 'waiting_for_human', waitingGateId: `${gate}:cp1` });
   }

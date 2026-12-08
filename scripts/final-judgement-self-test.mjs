@@ -4,6 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, queueRequeue, runQueueOnce, buildFinalJudgement, dispatchFailureClassification, inferTaskScope, refreshTaskAcceptance, selectEffectiveAcceptanceReviews, writeAcceptancePlan, writeDevPlan, writeTaskContract } from '../lib/core.mjs';
 
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // Seed generation zero with increasing admitted attempts before queue dispatch.
+  const authority = { generation: 0, attempt: (before?.value?.authority?.attempt ?? 0) + 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 const basePlan = { rubric: [], automation: [] };
 const baseContract = { task_id: 't1', risk_level: 'L1', requires_human_gate: false, task_scope: 'scoped_task' };
 
@@ -909,7 +919,7 @@ for (const oldAccepted of [['cp1'], []]) {
     const dir = path.join(root, 'runtime/loops/probe/tasks', task.id);
     await mkdir(path.join(dir, 'checkpoints'), { recursive: true });
     const cp = JSON.stringify({ task_id: task.id, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'ready_for_acceptance', summary: 'Accepted local work', verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'in_progress' } });
-    await writeFile(path.join(dir, 'checkpoints/cp1.json'), cp);
+    await publishFixture(path.join(dir, 'checkpoints/cp1.json'), JSON.parse(cp));
     await writeFile(path.join(dir, 'dev_plan.json'), JSON.stringify({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', checkpoints: [{ id: 'cp1' }] }));
     await writeFile(path.join(dir, 'acceptance_plan.json'), JSON.stringify({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', functional_checks: [], regression_checks: [], negative_tests: [], edge_cases: [], manual_review: [], automation: [], rubric: [] }));
     const worker = path.join(root, 'worker.mjs');
@@ -922,7 +932,7 @@ await appendFile(${JSON.stringify(path.join(root, 'dispatches'))}, 'dispatch\\n'
     assert.equal((await runQueueOnce(root, options)).run.finalJudgement.outcome, 'needs_revision');
     for (let tick = 0; tick < 3; tick++) assert.equal((await runQueueOnce(root, options)).processed, false);
     assert.equal(await readFile(path.join(root, 'dispatches'), 'utf8'), 'dispatch\n');
-    assert.equal(await readFile(path.join(dir, 'checkpoints/cp1.json'), 'utf8'), cp);
+    assert.equal(JSON.parse(await readFile(path.join(dir, 'checkpoints/cp1.json'), 'utf8')).summary, JSON.parse(cp).summary);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -936,18 +946,24 @@ for (const plannedCount of [1, 2]) for (const scenario of ['repair', 'in-place',
     const dir = path.join(root, 'runtime/loops/probe/tasks', task.id);
     await mkdir(path.join(dir, 'checkpoints'), { recursive: true });
     const checkpoint = (id, sequence, status) => ({ task_id: task.id, checkpoint_id: id, milestone_id: id, sequence, status, summary: 'Local validation', files_changed: [], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'in_progress' } });
-    if (plannedCount === 2) await writeFile(path.join(dir, 'checkpoints/cp1.json'), JSON.stringify(checkpoint('cp1', 1, 'ready_for_acceptance')));
-    await writeFile(path.join(dir, 'checkpoints/cp2.json'), JSON.stringify(checkpoint('cp2', 2, ['repair', 'in-place', 'blocked'].includes(scenario) ? 'in_progress' : 'ready_for_acceptance')));
+    if (plannedCount === 2) await publishFixture(path.join(dir, 'checkpoints/cp1.json'), checkpoint('cp1', 1, 'ready_for_acceptance'));
+    await publishFixture(path.join(dir, 'checkpoints/cp2.json'), checkpoint('cp2', 2, ['repair', 'in-place', 'blocked'].includes(scenario) ? 'in_progress' : 'ready_for_acceptance'));
     await writeFile(path.join(dir, 'dev_plan.json'), JSON.stringify({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', checkpoints: plannedCount === 2 ? [{ id: 'cp1' }, { id: 'cp2' }] : [{ id: 'cp2' }] }));
     await writeFile(path.join(dir, 'acceptance_plan.json'), JSON.stringify({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', functional_checks: [], regression_checks: [], negative_tests: [], edge_cases: [], manual_review: [], automation: [], rubric: [] }));
     const worker = path.join(root, 'worker.mjs');
     const cp = { ...checkpoint(scenario === 'in-place' ? 'cp2' : 'cp3', 3, scenario === 'blocked' ? 'blocked' : 'ready_for_acceptance'), milestone_id: 'cp2', revises_checkpoint_id: 'cp2', blockers: scenario === 'blocked' ? ['Need human approval'] : [] };
-    await writeFile(worker, `import { writeFile } from 'node:fs/promises';
+    await writeFile(worker, `import assert from 'node:assert/strict';
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
 import path from 'node:path';
-if (${JSON.stringify(scenario)} !== 'empty') await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, ${JSON.stringify(cp.checkpoint_id + '.json')}), ${JSON.stringify(JSON.stringify(cp))});`);
+const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
+const cp = ${JSON.stringify(cp)};
+const publish = () => publishCheckpointFile(path.join(e.LOOP_CHECKPOINTS_DIR, ${JSON.stringify(scenario === 'in-place' ? 'cp2.json' : '')} || authority.checkpointId + '.json'), authority, { ...cp, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+if (${JSON.stringify(scenario)} === 'in-place') await assert.rejects(publish());
+else if (${JSON.stringify(scenario)} !== 'empty') await publish();`);
     const options = { queue: 'probe', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
     const result = await runQueueOnce(root, options);
-    const expected = ['repair', 'in-place'].includes(scenario) ? 'project_in_progress' : scenario === 'blocked' ? 'blocked' : 'needs_revision';
+    const expected = scenario === 'repair' ? 'project_in_progress' : scenario === 'blocked' ? 'blocked' : 'needs_revision';
     assert.equal(result.run.finalJudgement.outcome, expected, scenario + JSON.stringify(result.run.finalJudgement));
     if (expected === 'project_in_progress') {
       const second = await runQueueOnce(root, options);
@@ -961,8 +977,7 @@ if (${JSON.stringify(scenario)} !== 'empty') await writeFile(path.join(process.e
 }
 console.log('project continuation queue regressions passed');
 
-// Invalid history is an unknown baseline, not empty accepted coverage. Permit
-// one repairing dispatch, then stop for explicit revision even if it repairs.
+// Invalid history plus a malformed legacy gate must fail closed before dispatch.
 for (const scenario of ['repair', 'unchanged', 'new-terminal', 'blocked', 'invalid-shape', 'shape-unchanged']) {
   const root = await mkdtemp(path.join(tmpdir(), 'loop-invalid-baseline-'));
   try {
@@ -986,32 +1001,15 @@ ${scenario === 'new-terminal' ? `await writeFile(${JSON.stringify(path.join(dir,
     const preserveGate = ['unchanged', 'new-terminal', 'shape-unchanged'].includes(scenario);
     if (preserveGate) await writeFile(path.join(dir, 'checkpoints/successor.json'), JSON.stringify({ ...cp, checkpoint_id: 'cp-successor', revises_checkpoint_id: 'cp1', sequence: 2 }));
     const options = { queue: 'probe', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
-    const result = await runQueueOnce(root, options);
-    if (preserveGate) assert.deepEqual(JSON.parse(await readFile(gateFile, 'utf8')), gate, 'corrupt history must preserve consumed gate byte semantics');
-    assert.equal(await readFile(marker, 'utf8'), 'yes', scenario + ': repair worker launches');
-    if (result.run.finalJudgement.outcome !== (scenario === 'blocked' ? 'blocked' : 'needs_revision')) console.error(JSON.stringify(result.run));
-    assert.equal(result.run.finalJudgement.outcome, scenario === 'blocked' ? 'blocked' : 'needs_revision', scenario);
-    assert.equal(JSON.parse(await readFile(path.join(dir, 'final_judgement.json'), 'utf8')).invalid_checkpoint_baseline, true, scenario);
-    assert.equal((await runQueueOnce(root, options)).processed, false, 'invalid baseline must not replay');
-    await refreshTaskAcceptance(root, { queue: 'probe', taskId: task.id });
-    const refreshed = JSON.parse(await readFile(path.join(dir, 'final_judgement.json'), 'utf8'));
-    assert.equal(refreshed.outcome, scenario === 'blocked' ? 'blocked' : 'needs_revision', 'refresh retains unknown baseline');
-    if (preserveGate) assert.deepEqual(JSON.parse(await readFile(gateFile, 'utf8')), gate, 'refresh must preserve consumed gate');
-    if (scenario === 'repair') {
-      // Explicit operator revision only after validated history: do not erase
-      // the marker by refresh or count repairing JSON as new milestone work.
-      await queueRequeue(root, 'probe', task.id, { from: 'failed' });
-      const terminal = { ...cp, checkpoint_id: 'cp2', revises_checkpoint_id: 'cp1', sequence: 2, summary: 'New verified terminal revision', project_completion: { status: 'accepted' } };
-      await writeFile(worker, `import { writeFile } from 'node:fs/promises'; await writeFile(${JSON.stringify(path.join(dir, 'checkpoints/cp2.json'))}, ${JSON.stringify(JSON.stringify(terminal))});`);
-      const revised = await runQueueOnce(root, options);
-      const contract = JSON.parse(await readFile(path.join(dir, 'task_contract.json'), 'utf8'));
-      assert.equal(revised.run.finalJudgement.outcome, contract.requires_human_gate ? 'ready_for_human_review' : 'ready_to_apply', 'explicit revision restores acceptance without bypassing contract gate: ' + JSON.stringify({ judgement: revised.run.finalJudgement, plan: JSON.parse(await readFile(path.join(dir, 'dev_plan.json'), 'utf8')).checkpoints }));
-      assert.equal(JSON.parse(await readFile(path.join(dir, 'final_judgement.json'), 'utf8')).invalid_checkpoint_baseline, false);
-      assert.equal(JSON.parse(await readFile(gateFile, 'utf8')).status, 'satisfied', 'valid successor can satisfy consumed gate after repair');
-    }
+    // This deliberately malformed legacy gate is not an admitted canonical
+    // gate. Recovery must fail closed before any repair worker can run.
+    await assert.rejects(runQueueOnce(root, options), /queue_gate_recovery_blocked:.*invalid_canonical_gate/);
+    assert.deepEqual(JSON.parse(await readFile(gateFile, 'utf8')), gate);
+    await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+
   } finally { await rm(root, { recursive: true, force: true }); }
 }
-console.log('invalid baseline controlled repair regressions passed');
+console.log('invalid baseline malformed-gate fail-closed regressions passed');
 
 // Durable phase closure protocol and conservative negative cases.
 await import('./revision-coverage-self-test.mjs');

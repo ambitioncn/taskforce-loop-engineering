@@ -4,6 +4,18 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeAcceptanceReviews, buildFinalJudgement, enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { checkpointSnapshot, admitCheckpointAuthority, publishCheckpointFile } from '../lib/checkpoint-transaction.mjs';
+
+// Seed queue fixtures through the fenced checkpoint transaction (raw writes are
+// rejected as uncontrolled publications). Returns the exact published bytes.
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  const authority = { generation: 0, attempt: (before?.value?.authority?.attempt ?? 0) + 1, checkpointId: checkpoint.checkpoint_id };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, generation: authority.generation, attempt: authority.attempt });
+  return readFile(file, 'utf8');
+}
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop-revision-coverage-'));
 const contract = { task_id: 'coverage-task', task_scope: 'project', requires_human_gate: false };
@@ -84,14 +96,21 @@ for (const scenario of ['covered', 'uncovered', 'cross-scope', 'invalid-phase-co
     if (scenario === 'cross-scope') records[0].milestone_id = 'unrelated';
     if (scenario === 'invalid-phase-coverage') records[0].revision_coverage = [{ checkpoint_id: 'missing' }];
     if (scenario === 'blocked') Object.assign(records[0], { status: 'needs_human_input', blockers: ['Owner approval required'] });
-    for (const cp of records) await writeFile(path.join(dir, 'checkpoints', cp.checkpoint_id + '.json'), bytes(cp));
+    const published = [];
+    for (const cp of records) published.push(await publishFixture(path.join(dir, 'checkpoints', cp.checkpoint_id + '.json'), cp));
     await writeFile(path.join(dir, 'dev_plan.json'), bytes({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', ...plan }));
     await writeFile(path.join(dir, 'acceptance_plan.json'), bytes({ task_id: task.id, generated_by: 'project_scope_worker_revision_after_deterministic_planner_v1', ...acceptance }));
     const cp = { ...final(), task_id: task.id };
-    cp.revision_coverage.forEach((entry, i) => { entry.checkpoint_sha256 = digest(records[i]); });
+    cp.revision_coverage.forEach((entry, i) => { entry.checkpoint_sha256 = createHash('sha256').update(published[i]).digest('hex'); });
     if (scenario === 'uncovered') delete cp.revision_coverage;
     const worker = path.join(queueRoot, 'worker.mjs');
-    await writeFile(worker, `import {writeFile} from 'node:fs/promises'; import path from 'node:path'; await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, 'done.json'), ${JSON.stringify(bytes(cp))});`);
+    // Workers must publish through the fenced checkpoint transaction; raw
+    // filesystem writes are rejected as uncontrolled publications.
+    await writeFile(worker, `import path from 'node:path';
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
+const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
+await publishCheckpointFile(path.join(e.LOOP_CHECKPOINTS_DIR, authority.checkpointId + '.json'), authority, { ...${JSON.stringify(cp)}, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });`);
     const options = { queue: 'probe', dispatcher: `${process.execPath} '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
     const result = await runQueueOnce(queueRoot, options);
     const effectiveContract = JSON.parse(await readFile(path.join(dir, 'task_contract.json'), 'utf8'));

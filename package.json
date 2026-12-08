@@ -48,6 +48,7 @@
     "./todo-control-plane": "./lib/todo-control-plane.mjs",
     "./human-gate-command": "./lib/human-gate-command.mjs",
     "./human-gate-channel-adapter": "./lib/human-gate-channel-adapter.mjs",
+    "./queue-gate-ingress": "./lib/queue-gate-ingress.mjs",
     "./isolated-verification": "./lib/isolated-verification.mjs",
     "./business-outcomes": "./lib/business-outcomes.mjs",
     "./supervised-verification": "./lib/supervised-verification.mjs",

@@ -13,6 +13,19 @@ import {
   checkOutcomeRun,
   loadOutcomeConfig,
 } from "../lib/business-outcomes.mjs";
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const cleared = await checkpointTransaction(dir, before?.revision ?? null, current => ({ ...current, publications: {} }));
+  const admitted = await admitCheckpointAuthority(dir, cleared.revision, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+const workerPublisher = `import {publishCheckpointFile} from ${JSON.stringify(new URL("../lib/checkpoint-transaction.mjs", import.meta.url).href)};
+async function publishWorker(file, bytes) { const e=process.env; const authority={revision:e.LOOP_CHECKPOINT_REVISION,generation:Number(e.LOOP_CHECKPOINT_GENERATION),attempt:Number(e.LOOP_CHECKPOINT_ATTEMPT),checkpointId:e.LOOP_CHECKPOINT_ID}; await publishCheckpointFile(file,authority,{...JSON.parse(bytes),checkpoint_id:authority.checkpointId,generation:authority.generation,attempt:authority.attempt}); }
+`;
 const id = "fixture";
 async function fixture(script) {
   const root = await mkdtemp(path.join(os.tmpdir(), "outcomes-"));
@@ -194,9 +207,9 @@ async function boundRun(
   );
   const dir = path.join(root, "task");
   await mkdir(path.join(dir, "checkpoints"), { recursive: true });
-  await writeFile(
+  await publishFixture(
     path.join(dir, "checkpoints/current.json"),
-    JSON.stringify({
+    ({
       task_id: id,
       loop_run_id: "run",
       status,
@@ -342,7 +355,7 @@ test("real core review cannot accept worker self-check; runner boundary proof bi
       blockers: [],
       delivery: { kind: "business", batch_id: "flow" },
     };
-  await writeFile(file, JSON.stringify(c));
+  await publishFixture(file, c);
   await mkdir(path.join(dir, "reviews"));
   const task = { id },
     contract = {
@@ -454,14 +467,14 @@ test("actual queue dispatch independently re-executes worker self-check before a
     JSON.stringify(config),
   );
   const worker = path.join(root, "worker.mjs"),
-    moduleURL = pathToFileURL(path.resolve("lib/business-outcomes.mjs")).href;
+    moduleURL = new URL("../lib/business-outcomes.mjs", import.meta.url).href;
   await writeFile(
     worker,
-    `import{readFile,writeFile}from'node:fs/promises';import path from'node:path';import{verifyOutcomes}from ${JSON.stringify(moduleURL)};
+    `${workerPublisher}import{readFile,writeFile}from'node:fs/promises';import path from'node:path';import{verifyOutcomes}from ${JSON.stringify(moduleURL)};
  const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema,batch=JSON.parse(process.env.LOOP_BUSINESS_BATCH_JSON);
  if(batch.id!=='flow'||!process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS)throw Error('missing actual dispatch selection');
  const self=await verifyOutcomes(process.cwd(),process.env.LOOP_TASK_ID,'flow');if(!self.ok)throw Error('self check failed');
- await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`,
+ await publishWorker(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`,
   );
   const result = await runQueueOnce(root, {
     queue: "outcomes",
@@ -494,7 +507,7 @@ test("local criterion proof cannot promote a project with original unmet scope t
   const file = path.join(dir, "checkpoints/current.json"),
     c = JSON.parse(await readFile(file));
   Object.assign(c, { sequence: 1, project_completion: { status: "accepted" } });
-  await writeFile(file, JSON.stringify(c));
+  await publishFixture(file, c);
   const policy = await loadOutcomeConfig(root, id);
   await verifyOutcomeBoundary(
     root,
@@ -576,14 +589,14 @@ test('business enrollment rejects milestone reuse without banning shared origina
  const {root,config}=await fixture();config.batches[0].milestone_id='original-flow';config.batches[0].source_batch='source-section';config.batches.push({...config.batches[0],id:'other-flow',criteria:['other.result']});const file=path.join(root,'configs/loops/outcomes/fixture.json');await writeFile(file,JSON.stringify(config));await assert.rejects(loadOutcomeConfig(root,id),/must not share milestone_id/);config.batches[1].milestone_id='other-flow';await writeFile(file,JSON.stringify(config));assert.equal((await loadOutcomeConfig(root,id)).config.batches.length,2);
 });
 test('actual core dispatch records an undeclared source-side change and cannot accept without its full suite',async()=>{
- const {root,config}=await fixture();const {task}=await enqueueTask(root,{queue:'impact',title:'Fix source-backed user action',task:'Fix a local source-backed user action and verify it.'});config.task_id=task.id;config.mode='enforce';config.verification_scopes={ui:{inputs:['src'],verification_task_id:'required-full-suite'}};await writeFile(path.join(root,'configs/loops/outcomes',task.id+'.json'),JSON.stringify(config));const worker=path.join(root,'impact-worker.mjs');await writeFile(worker,`import{readFile,writeFile}from'node:fs/promises';import path from'node:path';const e=process.env,p=JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE,'utf8')),s=p.checkpoint_schema;if(!JSON.parse(e.LOOP_SOURCE_IMPACT_JSON).scopes.ui)throw Error('missing impact instructions');await writeFile('src/app.js','actual frontend edit');await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.json'),JSON.stringify({task_id:e.LOOP_TASK_ID,loop_run_id:e.LOOP_RUN_ID,checkpoint_id:s.checkpoint_id,milestone_id:s.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Real user-visible change',files_changed:['src/app.js'],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
+ const {root,config}=await fixture();const {task}=await enqueueTask(root,{queue:'impact',title:'Fix source-backed user action',task:'Fix a local source-backed user action and verify it.'});config.task_id=task.id;config.mode='enforce';config.verification_scopes={ui:{inputs:['src'],verification_task_id:'required-full-suite'}};await writeFile(path.join(root,'configs/loops/outcomes',task.id+'.json'),JSON.stringify(config));const worker=path.join(root,'impact-worker.mjs');await writeFile(worker,`${workerPublisher}import{readFile,writeFile}from'node:fs/promises';import path from'node:path';const e=process.env,p=JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE,'utf8')),s=p.checkpoint_schema;if(!JSON.parse(e.LOOP_SOURCE_IMPACT_JSON).scopes.ui)throw Error('missing impact instructions');await writeFile('src/app.js','actual frontend edit');await publishWorker(path.join(e.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.json'),JSON.stringify({task_id:e.LOOP_TASK_ID,loop_run_id:e.LOOP_RUN_ID,checkpoint_id:s.checkpoint_id,milestone_id:s.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Real user-visible change',files_changed:['src/app.js'],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
  const result=await runQueueOnce(root,{queue:'impact',dispatcher:'"'+process.execPath+'" "'+worker+'"',checkpointPollMs:0,progressHeartbeatMs:0});assert.equal(result.run.status,'verify_failed');assert.match(JSON.stringify(result.run.verification),/source-impact suite does not cover/);assert.equal(result.run.acceptanceReviews.accepted,0);const impact=JSON.parse(await readFile(path.join(root,'runtime/loops/source-impact',task.id,'flow.json'),'utf8'));assert.deepEqual(impact.required,['ui']);
 });
 
 // Review fixes: real file names, replans, failed turns, worktrees and cwd.
-const realWorker = (fileName) => `import{readFile,writeFile}from'node:fs/promises';import path from'node:path';
+const realWorker = (fileName) => `${workerPublisher}import{readFile,writeFile}from'node:fs/promises';import path from'node:path';
  const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema;
- await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,${JSON.stringify(fileName)}),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`;
+ await publishWorker(path.join(process.env.LOOP_CHECKPOINTS_DIR,${JSON.stringify(fileName)}),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`;
 async function enrolled(queue, mutate = () => {}) {
   const { root, config } = await fixture();
   const { task } = await enqueueTask(root, { queue, title: "Fix label download", task: "Fix the label download bug." });
@@ -672,12 +685,12 @@ test("receipts written with the previous config digest stay valid; a forged dige
 test("an edit made by one dispatch attempt and reverted by a retry in the same run stays an obligation", async () => {
   const { root, task } = await enrolled("retry-revert", (c) => { c.verification_scopes = { ui: { inputs: ["src"], verification_task_id: "required-full-suite" } }; });
   const worker = path.join(root, "retry-worker.mjs");
-  await writeFile(worker, `import{readFile,writeFile,access}from'node:fs/promises';import path from'node:path';
+  await writeFile(worker, `${workerPublisher}import{readFile,writeFile,access}from'node:fs/promises';import path from'node:path';
  const marker=path.join(process.env.LOOP_CHECKPOINTS_DIR,'..','attempt-1.marker');
  if(!(await access(marker).then(()=>true,()=>false))){await writeFile(marker,'1');await writeFile('src/app.js','edited by attempt 1');process.exit(1);}
  await writeFile('src/app.js','version1');
  const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema;
- await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Reverted and resubmitted',files_changed:[],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
+ await publishWorker(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Reverted and resubmitted',files_changed:[],verification:['Targeted check passed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`);
   const result = await runQueueOnce(root, { ...runOpts("retry-revert", worker), retry: { maxAttempts: 2, retryExitCodes: [1] } });
   assert.equal(result.run.dispatchAttempts.length, 2, "the retry ran inside the same run");
   assert.equal(await readFile(path.join(root, "src/app.js"), "utf8"), "version1", "the retry reverted the edit");

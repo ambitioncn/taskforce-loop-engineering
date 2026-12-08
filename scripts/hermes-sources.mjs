@@ -7,13 +7,14 @@ export function dispatcherSource({ hermesBin, language }) {
   const intro = language === 'zh' ? ['你收到的是一个已经由 Loop Engineering 管理的任务。', '不要再次路由或入队。', '实施前阅读任务合同、开发计划、验收计划和实时补充要求。'] : ['You are receiving an already loop-managed task.', 'Do not route or enqueue this task again.', 'Read the task contract, development plan, acceptance plan, and live amendments before implementation.'];
   // The runner kills a turn at its dispatch timeout; a one-shot Hermes turn
   // that runs into it loses unsaved work and spends a recovery attempt.
-  const timeBudget = text(language, 'Complete as much of the task as this turn allows and checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, write a checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤写一次检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，写好包含剩余工作的检查点后结束。');
-  const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action.', '每次写检查点和最终完成前都重新读取实时补充要求文件。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。');
+  const timeBudget = text(language, 'Complete as much of the task as this turn allows and save intermediate evidence in artifacts, not published checkpoints. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, write a checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，中间证据保存为任务工件，不发布检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，写好包含剩余工作的检查点后结束。');
+  const finish = text(language, 'Before publishing the single final checkpoint and final completion, reread the live amendment file. Publish exactly one final checkpoint per dispatch through the shared fenced CLI and finish with status, evidence, verification, blockers, and next action.', '每次写检查点和最终完成前都重新读取实时补充要求文件。每次调度仅通过共享围栏 CLI 发布一个最终检查点，并以状态、证据、验证、阻塞和下一步结束。');
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { checkpointClockInstructions } from ${JSON.stringify(new URL('../lib/checkpoint-clocks.mjs', import.meta.url).href)};
 const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
+import { contextWorkerInstructions } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
 const prompt = [
   ${intro.map((line) => JSON.stringify(line)).join(',\n  ')},
   \`Task id: \${task.id}\`,
@@ -26,7 +27,7 @@ const prompt = [
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
   ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
-  checkpointClockInstructions(),
+  contextWorkerInstructions(),
   ${JSON.stringify(finish)}
 ].join('\\n');
 let child;

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Lock and lease ownership: every lock records host, pid, boot id and process
-// start time, so a reused pid or a lock from before a reboot is reclaimed; a
-// holder on another host is judged by its heartbeat or lease expiry; a runner
-// that lost its queue lease writes nothing more for the task.
+// File mutex ownership fails closed even for stale identities; queue leases
+// retain their separate fenced recovery contract. A runner that loses its
+// queue lease writes nothing more for the task.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -33,15 +32,14 @@ test('owner liveness distinguishes the holder, a reused pid, a previous boot and
   assert.equal(ownerLiveness({ pid: process.pid }), 'alive', 'a legacy owner keeps the pid-only probe');
 });
 
-test('file mutex: a lock whose pid was reused or predates a reboot is reclaimed', { skip: !linux && 'needs /proc' }, async () => {
+test('file mutex: stale owner identity fails closed without reclaiming the mutex', { skip: !linux && 'needs /proc' }, async () => {
   for (const owner of [reusedPid(), previousBoot()]) {
     const dir = await temp('lock-lease-mutex-');
     const lock = path.join(dir, 'state.lock');
     await mkdir(lock);
     await writeFile(path.join(lock, 'owner.json'), JSON.stringify({ ...owner, token: 'old' }));
-    const handle = await acquireFileMutex(lock, { timeoutMs: 500 });
-    assert.equal(JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')).token, handle.token);
-    await releaseFileMutex(handle);
+    await assert.rejects(acquireFileMutex(lock, { timeoutMs: 500 }), /Timed out acquiring/);
+    assert.equal(JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')).token, 'old');
   }
 });
 
@@ -225,8 +223,8 @@ test('a lock from another PID namespace is judged by its heartbeat, not by a loc
   await writeFile(path.join(lock, 'owner.json'), JSON.stringify({ ...other, token: 'live-elsewhere' }));
   await assert.rejects(acquireFileMutex(lock, { timeoutMs: 300, staleMs: 30_000, label: 'ns mutex' }), /Timed out acquiring ns mutex/);
   await utimes(lock, old(60_000), old(60_000));
-  const handle = await acquireFileMutex(lock, { timeoutMs: 500, staleMs: 30_000 });
-  await releaseFileMutex(handle);
+  await assert.rejects(acquireFileMutex(lock, { timeoutMs: 500, staleMs: 30_000 }), /Timed out acquiring/);
+  assert.equal(JSON.parse(await readFile(path.join(lock, 'owner.json'), 'utf8')).token, 'live-elsewhere');
 });
 
 test('a queue lock from another PID namespace is kept until its lease expires', async () => {
@@ -347,13 +345,33 @@ console.log(JSON.stringify({ status: r.status }));`);
   const started = Date.now();
   while (!(await logText()).includes('attempt=1') && Date.now() - started < 20_000) await new Promise((resolve) => setTimeout(resolve, 10));
   await new Promise((resolve) => setTimeout(resolve, 100));
-  process.kill(child.pid, 'SIGSTOP');
-  await new Promise((resolve) => setTimeout(resolve, 1500)); // attempt 1 exits, the lease expires
   const lockFile = path.join(root, 'runtime/loops/q/queue.lock');
-  await mkdir(`${lockFile}.reclaim`);
-  process.kill(child.pid, 'SIGCONT');
-  await exited;
-  await rm(`${lockFile}.reclaim`, { recursive: true, force: true });
+  const guard = `${lockFile}.reclaim`;
+  try {
+    // Renewal also owns this mutex briefly. Never replace a guard belonging
+    // to a suspended renewal: its finally would remove our fixture on resume.
+    for (let tries = 0; ; tries++) {
+      process.kill(child.pid, 'SIGSTOP');
+      // SIGSTOP delivery is asynchronous; observe the stopped state first.
+      while (true) {
+        const stat = await readFile(`/proc/${child.pid}/stat`, 'utf8');
+        if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('T ')) break;
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      try { await mkdir(guard); break; }
+      catch (error) {
+        if (error.code !== 'EEXIST' || tries >= 100) throw error;
+        process.kill(child.pid, 'SIGCONT');
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  } finally {
+    // Even fixture setup failures must never strand a stopped runner.
+    try { process.kill(child.pid, 'SIGCONT'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  }
+  try { await exited; }
+  finally { await rm(guard, { recursive: true, force: true }); }
   assert.equal(JSON.parse(out.trim()).status, 'lease_lost');
   assert.doesNotMatch(await logText(), /attempt=2/, 'no second worker was started under the expired lease');
 });
@@ -414,14 +432,18 @@ test('a run that continues keeps a gate raised during it for an authorization ne
   await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { notifyHumanInputRequests } from ${JSON.stringify(new URL('../lib/core.mjs', import.meta.url).href)};
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
+const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
 const dir = path.join(process.env.LOOP_CHECKPOINTS_DIR, '..');
 const plan = JSON.parse(await readFile(path.join(dir, 'dev_plan.json'), 'utf8'));
 const schema = plan.checkpoint_schema;
-await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id + '.json'), JSON.stringify({
-  task_id: plan.task_id, checkpoint_id: schema.checkpoint_id, milestone_id: schema.milestone_id,
+await publishCheckpointFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, authority.checkpointId + '.json'), authority, {
+  generation: authority.generation, attempt: authority.attempt,
+  task_id: plan.task_id, checkpoint_id: authority.checkpointId, milestone_id: schema.milestone_id,
   revises_checkpoint_id: schema.revises_checkpoint_id, sequence: Number(schema.checkpoint_id.slice(2)), created_at: new Date().toISOString(),
   summary: 'work', files_changed: [], verification: ['npm test passed'], blockers: [], risks: [], status: 'ready_for_acceptance',
-  deferred_gates: [{ id: 'prod', action: 'production_deploy', required_authority: 'Owner authorization for the production deploy.', authorization_state: 'missing', needed_when: 'now', materialize: true }] }));
+  deferred_gates: [{ id: 'prod', action: 'production_deploy', required_authority: 'Owner authorization for the production deploy.', authorization_state: 'missing', needed_when: 'now', materialize: true }] });
 // A scheduled notify pass that happens to run while this task is active.
 await notifyHumanInputRequests(${JSON.stringify(root)}, { queue: ${JSON.stringify(queue)}, notifyCommand: '/bin/true' });
 `);
@@ -445,9 +467,10 @@ test('the final move waits out a gate lock left by a dead holder in another name
   const lock = path.join(q, 'human-input', 'gates.lock');
   const owner = JSON.stringify({ ...lockOwnerIdentity(), pid: 77, pid_ns: 'pid:[4026539999]', token: 'x' });
   const dispatcher = `mkdir -p '${lock}' && printf '%s' '${owner}' > '${lock}/owner.json'; exit 1`;
-  // The other holder heartbeats for 5 s, then dies.
+  // File mutexes fail closed for stale identities. Model explicit fixture
+  // owner cleanup after five seconds, not automatic stale reclamation.
   let beats = 0;
-  const heartbeat = setInterval(async () => { try { await access(lock); if (beats++ < 5) { const now = new Date(); await utimes(lock, now, now); } } catch {} }, 1000);
+  const heartbeat = setInterval(async () => { try { await access(lock); if (beats++ < 5) { const now = new Date(); await utimes(lock, now, now); } else { await rm(lock, { recursive: true, force: true }); } } catch {} }, 1000);
   try {
     const result = await runQueueOnce(root, { queue, dispatcher, checkpointPollMs: 0, progressHeartbeatMs: 0 });
     assert.notEqual(result.status, 'lease_lost');

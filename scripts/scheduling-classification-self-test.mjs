@@ -24,12 +24,14 @@ async function workspace(prefix) {
   const worker = path.join(root, 'worker.mjs');
   await writeFile(worker, `import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { publishCheckpointFile } from ${JSON.stringify(new URL('../lib/checkpoint-transaction.mjs', import.meta.url).href)};
 const e = process.env;
+const authority = { revision: e.LOOP_CHECKPOINT_REVISION, generation: Number(e.LOOP_CHECKPOINT_GENERATION), attempt: Number(e.LOOP_CHECKPOINT_ATTEMPT), checkpointId: e.LOOP_CHECKPOINT_ID };
 await appendFile(${JSON.stringify(log)}, e.LOOP_TASK_ID + '\\n');
 if (e.LOOP_TASK_ID.includes('flaky')) { console.error('connection reset'); process.exit(1); }
 const plan = JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE, 'utf8'));
 const project = e.LOOP_TASK_ID.includes('project');
-for (const cp of plan.checkpoints) await writeFile(path.join(e.LOOP_CHECKPOINTS_DIR, cp.id + '.json'), JSON.stringify({ version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: cp.id, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue', ...(project ? { project_completion: { status: 'in_progress' } } : {}) }));
+await publishCheckpointFile(path.join(e.LOOP_CHECKPOINTS_DIR, authority.checkpointId + '.json'), authority, { generation: authority.generation, attempt: authority.attempt, version: 1, task_id: e.LOOP_TASK_ID, checkpoint_id: authority.checkpointId, status: 'ready_for_acceptance', summary: 'Read-only inspection verified', files_changed: [], verification: [{ command: 'read-only inspection', outcome: 'passed' }], blockers: [], risks: [], next_action: 'continue', ...(project ? { project_completion: { status: 'in_progress' } } : {}) });
 `);
   const options = { queue: 'fair', dispatcher: `"${process.execPath}" "${worker}"`, checkpointPollMs: 0, progressHeartbeatMs: 0, retry: { maxAttempts: 1, runtimeRecoveryMaxAttempts: 5 } };
   return { root, log, options };

@@ -12,13 +12,14 @@ await writeFile(path.join(root, 'AGENTS.md'), '# Test workspace\n');
 await writeFile(mockHermes, `#!/usr/bin/env node
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 if (args[0] === '--version') console.log('Hermes Agent v0.20.0');
 else if (args[0] === 'send' && args.includes('--help')) console.log('hermes send --to TARGET MESSAGE');
 else if (args[0] === 'send') { if (process.env.HERMES_SEND_CAPTURE) await writeFile(process.env.HERMES_SEND_CAPTURE, JSON.stringify(args)); console.log('sent'); }
 else if (args.includes('-z')) {
   if (process.env.HERMES_PROMPT_CAPTURE) await writeFile(process.env.HERMES_PROMPT_CAPTURE, args[args.indexOf('-z') + 1]);
-  if (process.env.LOOP_CHECKPOINTS_DIR) { const dir = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR); await mkdir(dir, { recursive: true }); await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: process.env.LOOP_TASK_ID, checkpoint_id: 'cp1', status: 'ready_for_acceptance', summary: 'Hermes read-only smoke completed.', files_changed: [], verification: [{ command: 'mock hermes smoke', outcome: 'passed' }], blockers: [], risks: [], next_action: 'acceptance_review' })); }
+  if (process.env.LOOP_CHECKPOINTS_DIR) { const dir = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR); await mkdir(dir, { recursive: true }); const { publishCheckpointFile } = await import(pathToFileURL(path.resolve(path.dirname(process.env.LOOP_CHECKPOINT_PUBLISH_CLI), '../lib/checkpoint-transaction.mjs'))); const checkpointId = process.env.LOOP_CHECKPOINT_ID; const generation = Number(process.env.LOOP_CHECKPOINT_GENERATION); const attempt = Number(process.env.LOOP_CHECKPOINT_ATTEMPT); await publishCheckpointFile(path.join(dir, checkpointId + '.json'), { revision: process.env.LOOP_CHECKPOINT_REVISION, generation, attempt, checkpointId }, { version: 1, task_id: process.env.LOOP_TASK_ID, checkpoint_id: checkpointId, generation, attempt, status: 'ready_for_acceptance', summary: 'Hermes read-only smoke completed.', files_changed: [], verification: [{ command: 'mock hermes smoke', outcome: 'passed' }], blockers: [], risks: [], next_action: 'acceptance_review' }); }
   console.log('SMOKE_OK');
 } else process.exitCode = 2;
 `); await chmod(mockHermes, 0o755);

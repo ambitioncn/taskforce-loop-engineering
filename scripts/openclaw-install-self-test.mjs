@@ -16,6 +16,7 @@ process.env.SYSTEMCTL_CAPTURE = systemctlCapture;
 await writeFile(mockOpenClaw, `#!/usr/bin/env node
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 if (process.env.DIAGNOSTIC_CALLS) await appendFile(process.env.DIAGNOSTIC_CALLS, JSON.stringify({ invocation: process.env.TEST_INVOKED_AS, args }) + '\\n');
 if (args.includes('--account') && args[args.indexOf('--account') + 1] === 'doctor') {
@@ -35,12 +36,20 @@ else {
   if (args[0] === 'agent' && process.env.LOOP_CHECKPOINTS_DIR) {
     const dir = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR);
     await mkdir(dir, { recursive: true });
+    const publish = async (checkpoint) => {
+      const { publishCheckpointFile } = await import(pathToFileURL(path.resolve(path.dirname(process.env.LOOP_CHECKPOINT_PUBLISH_CLI), '../lib/checkpoint-transaction.mjs')));
+      const checkpointId = process.env.LOOP_CHECKPOINT_ID;
+      const generation = Number(process.env.LOOP_CHECKPOINT_GENERATION);
+      const attempt = Number(process.env.LOOP_CHECKPOINT_ATTEMPT);
+      await publishCheckpointFile(path.join(dir, checkpointId + '.json'), { revision: process.env.LOOP_CHECKPOINT_REVISION, generation, attempt, checkpointId }, { ...checkpoint, task_id: process.env.LOOP_TASK_ID, checkpoint_id: checkpointId, generation, attempt });
+    };
     if (process.env.LOOP_REVIEW_TEST) {
-      for (const [id, sequence, blockers] of [['cp99', 1, []], ['progress-latest', 2, ['Unknown external outcome']]]) await writeFile(path.join(dir, id + '.json'), JSON.stringify({ task_id: process.env.LOOP_TASK_ID, checkpoint_id: id, sequence, status: blockers.length ? 'needs_human_input' : 'ready_for_acceptance', project_completion: process.env.LOOP_REVIEW_TEST.startsWith('terminal-') ? { status: sequence === 1 ? 'complete' : 'needs_human_acceptance' } : undefined, summary: 'Mock progress', blockers, risks: [], verification: [{ command: 'mock check', outcome: 'passed' }] }));
+      await writeFile(path.join(dir, 'intermediate-evidence.txt'), 'Earlier ready-for-acceptance evidence; superseded by final blocker.');
+      await publish({ status: 'needs_human_input', sequence: 2, project_completion: process.env.LOOP_REVIEW_TEST.startsWith('terminal-') ? { status: 'needs_human_acceptance' } : undefined, summary: 'Mock progress', blockers: ['Unknown external outcome'], risks: [], verification: [{ command: 'mock check', outcome: 'passed' }] });
       console.error(process.env.LOOP_REVIEW_TEST.endsWith('overflow') ? 'context_length_exceeded' : 'generic worker failure');
       process.exit(1);
     }
-    await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: process.env.LOOP_TASK_ID, checkpoint_id: 'cp1', status: 'ready_for_acceptance', summary: 'Read-only smoke completed.', files_changed: [], verification: [{ command: 'mock smoke', outcome: 'passed' }], blockers: [], risks: [], next_action: 'acceptance_review' }));
+    await publish({ version: 1, status: 'ready_for_acceptance', summary: 'Read-only smoke completed.', files_changed: [], verification: [{ command: 'mock smoke', outcome: 'passed' }], blockers: [], risks: [], next_action: 'acceptance_review' });
   }
   if (process.env.DELIVERY_CAPTURE) await writeFile(process.env.DELIVERY_CAPTURE, JSON.stringify(args));
   console.log(JSON.stringify({ ok: true, dryRun: args.includes('--dry-run') }));

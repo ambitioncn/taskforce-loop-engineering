@@ -1,6 +1,16 @@
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, stat, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { appendFile, utimes as touch } from 'node:fs/promises';
 import { claimAction, reserveAction, settleAction } from '../lib/action-reservations.mjs';
@@ -57,7 +67,7 @@ try {
     const queueDir = path.join(root, 'runtime/loops/q');
     await writeJson(path.join(queueDir, 'failed', 't1.json'), { version: 1, id: 't1', queue: 'q', title: 'Deploy fix', body: 'needs approval',
       status: 'needs_human_input', source: { channel: 'slack', target: 'C1', account: 'acct' } });
-    await writeJson(path.join(queueDir, 'tasks', 't1', 'checkpoints', 'cp1.json'),
+    await publishFixture(path.join(queueDir, 'tasks', 't1', 'checkpoints', 'cp1.json'),
       { checkpoint_id: 'cp1', sequence: 1, status: 'needs_human_input', blockers: ['Need the production API key'] });
     const notified = loop(root, 'queue-human-input-notify', '--queue', 'q', '--notify-command', 'true', '--json');
     assert.equal(notified.status, 0, notified.stderr);
@@ -203,15 +213,18 @@ try {
     const root = await tempRoot('primitives');
     for (let trial = 0; trial < 10; trial += 1) {
       const key = `charge:${trial}`;
-      // A mutex left behind by a crashed process is what several waiters
-      // used to break simultaneously.
+      // An orphan mutex is ambiguous: every waiter must fail closed.
       const crashedLock = path.join(root, 'runtime/loops/action-reservations', `${createHash('sha256').update(key).digest('hex')}.lock`);
       await mkdir(crashedLock, { recursive: true });
       const old = new Date(Date.now() - 60000);
       await touch(crashedLock, old, old);
       const results = await Promise.allSettled(Array.from({ length: 8 }, (_, amount) =>
         reserveAction(root, { idempotencyKey: key, kind: 'paid_api', authorizationScope: 'scope', request: { amount } })));
-      assert.equal(results.filter((entry) => entry.status === 'fulfilled' && entry.value.created === true).length, 1, 'one key is granted to one request');
+      assert.equal(results.every((entry) => entry.status === 'rejected'), true, 'orphan lock rejects every reservation');
+      assert.equal((await stat(crashedLock)).isDirectory(), true, 'orphan lock is preserved');
+      const cleanResults = await Promise.allSettled(Array.from({ length: 8 }, (_, amount) =>
+        reserveAction(root, { idempotencyKey: `clean:${trial}`, kind: 'paid_api', authorizationScope: 'scope', request: { amount } })));
+      assert.equal(cleanResults.filter((entry) => entry.status === 'fulfilled' && entry.value.created === true).length, 1, 'one clean key is granted to one request');
     }
     await reserveAction(root, { idempotencyKey: 'late', kind: 'paid_api', authorizationScope: 'scope', request: { amount: 1 } });
     const claim = await claimAction(root, { idempotencyKey: 'late', owner: 'w', leaseMs: 50 });

@@ -39,3 +39,5 @@ Do not retry or edit that record; stop and report it as a blocker needing human
 repair. Legacy acceptance
 semantics and existing human/authority gates are unchanged. Hermes users must
 regenerate their installed dispatcher to receive the new instruction.
+
+Checkpoint publication is single-use per dispatch: stage JSON outside checkpoints/, then use LOOP_CHECKPOINT_PUBLISH_CLI with LOOP_CHECKPOINT_REVISION, LOOP_CHECKPOINT_GENERATION, LOOP_CHECKPOINT_ATTEMPT and LOOP_CHECKPOINT_ID. Never write final checkpoint files directly or refresh stale authority. See docs/checkpoint-worker-contract.md.

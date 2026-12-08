@@ -15,6 +15,16 @@ import {
 } from '../lib/core.mjs';
 import { acquireFileMutex, releaseFileMutex } from '../lib/file-mutex.mjs';
 
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority);
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
 const nowGate = { action: 'deploy', required_authority: 'production deploy approval', authorization_state: 'missing', needed_when: 'now' };
 const realBlocker = { checkpoint_id: 'cp1', milestone_id: 'X-01', status: 'needs_human_input', blockers: ['Owner must provide the SMS verification code to log in'] };
 
@@ -33,7 +43,11 @@ async function blockedTask(root, queue, title, checkpointFile, checkpoint, proje
   const { task } = await enqueueTask(root, { queue, title, task: `Task ${title}`, ...(projectId ? { projectId } : {}), sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
   const dir = path.join(taskRuntimeDirFor(root, queue, task.id), 'checkpoints');
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, checkpointFile), JSON.stringify({ task_id: task.id, ...checkpoint }));
+  if (!checkpoint.checkpoint_id || checkpoint.checkpoint_id.includes('/')) {
+    await writeFile(path.join(dir, checkpointFile), JSON.stringify({ task_id: task.id, ...checkpoint }));
+  } else {
+    await publishFixture(path.join(dir, checkpointFile), { task_id: task.id, ...checkpoint });
+  }
   return task;
 }
 const listing = async (root, queue) => Object.fromEntries(await Promise.all(['inbox', 'active', 'waiting', 'done', 'failed', 'canceled']
@@ -115,30 +129,24 @@ test('queue-cancel cancels the task\'s waiting gate so a late reply does not rev
 });
 
 // 4. Checkpoints without a usable checkpoint_id still raise a gate.
-test('a blocked checkpoint without checkpoint_id raises a gate named after its file', async () => {
+test('a blocked checkpoint without checkpoint_id cannot raise an unadmitted gate', async () => {
   const { root, queue } = await plainQueue();
   const { checkpoint_id: _omit, ...noId } = realBlocker;
   const task = await blockedTask(root, queue, 'no-id', 'checkpoint-001.json', noId, null);
   // writeAcceptanceReviews reviews such a checkpoint as 'missing'.
   await writeFile(path.join(taskRuntimeDirFor(root, queue, task.id), 'final_judgement.json'), JSON.stringify({ coverage: { effective_review_ids: ['missing'] } }));
   const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
-  assert.equal(sent.results.length, 1);
-  assert.equal(sent.results[0].outcome, 'sent');
-  assert.equal(sent.results[0].gateId, `${task.id}:checkpoint-001`);
-  assert.deepEqual((await listing(root, queue)).waiting, [`${task.id}.json`]);
+  assert.equal(sent.results.length, 0); // Unpublished malformed identity cannot authorize a gate.
+  assert.deepEqual((await listing(root, queue)).waiting, []);
 });
 
-test('a blocked checkpoint with an unsafe checkpoint_id raises a gate named after its file', async () => {
+test('a blocked checkpoint with an unsafe checkpoint_id cannot raise an unadmitted gate', async () => {
   const { root, queue } = await plainQueue();
   const task = await blockedTask(root, queue, 'unsafe', 'cp-file.json', { ...realBlocker, checkpoint_id: '../escape' }, null);
   // writeAcceptanceReviews reviews an unsafe id under the file name.
   await writeFile(path.join(taskRuntimeDirFor(root, queue, task.id), 'final_judgement.json'), JSON.stringify({ coverage: { effective_review_ids: ['cp-file'] } }));
   const sent = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
-  assert.equal(sent.results.length, 1);
-  assert.equal(sent.results[0].outcome, 'sent');
-  assert.equal(sent.results[0].gateId, `${task.id}:cp-file`);
-  const reply = await resolveHumanInput(root, { queue, gateId: `${task.id}:cp-file`, input: '123456', secretInput: true });
-  assert.equal(reply.outcome, 'resolved_and_requeued');
+  assert.equal(sent.results.length, 0); // Unsafe raw identity is not an admitted publication.
 });
 
 // 5. Gate state changes are serialized per queue.
@@ -181,7 +189,7 @@ async function refreshableTask(subdir) {
   await writeJson(path.join(runtimeDir, 'task_contract.json'), { version: 1, task_id: taskId, task_scope: 'project', risk_level: 'L1', requires_human_gate: false, constraints: { blocked_actions: [] } });
   await writeJson(path.join(runtimeDir, 'acceptance_plan.json'), { version: 1, functional_checks: [], regression_checks: [], negative_tests: [], manual_review: [], automation: [], rubric: [] });
   await writeJson(path.join(runtimeDir, 'dev_plan.json'), { version: 1, checkpoints: [{ id: 'cp1' }] });
-  await writeJson(path.join(runtimeDir, 'checkpoints', 'cp1.json'), {
+  await publishFixture(path.join(runtimeDir, 'checkpoints', 'cp1.json'), {
     version: 1, task_id: taskId, checkpoint_id: 'cp1', milestone_id: 'cp1', sequence: 1, status: 'ready_for_acceptance', summary: 'Done.',
     files_changed: ['a.txt'], verification: ['passed'], blockers: [], risks: [], project_completion: { status: 'accepted' }
   });

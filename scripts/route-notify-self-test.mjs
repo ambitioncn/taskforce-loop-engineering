@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { access, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,32 @@ import {
   writeJson
 } from '../lib/core.mjs';
 
+import { checkpointSnapshot, checkpointTransaction, admitCheckpointAuthority, publishCheckpointFile } from "../lib/checkpoint-transaction.mjs";
+async function publishFixture(file, checkpoint) {
+  const dir = path.dirname(file);
+  const before = await checkpointSnapshot(dir);
+  // A fixture replacement models a new admission, not an uncontrolled overwrite.
+  const authority = { generation: (before?.value?.authority?.generation ?? 0) + 1, attempt: 1, checkpointId: checkpoint.checkpoint_id ?? "current" };
+  const admitted = await admitCheckpointAuthority(dir, before?.revision ?? null, authority).catch(error => { error.message += ` fixture=${file}`; throw error; });
+  await publishCheckpointFile(file, { ...authority, revision: admitted.revision }, { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+}
+
+// A write made while the queue is dispatching models the worker itself: wait
+// for the runner-admitted authority and publish under it, never admit a
+// competing authority (that would be a stale CAS against the live runner).
+async function publishAsWorker(dir, checkpoint) {
+  for (let i = 0; i < 2000; i++) {
+    const state = await checkpointSnapshot(dir);
+    const authority = state?.value?.authority;
+    if (authority?.checkpointId && !state.value.publications?.[authority.checkpointId + '.json']) {
+      return publishCheckpointFile(path.join(dir, authority.checkpointId + '.json'), { ...authority, revision: state.revision },
+        { ...checkpoint, checkpoint_id: authority.checkpointId, generation: authority.generation, attempt: authority.attempt });
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('runner never admitted checkpoint authority');
+}
+
 const root = await mkdtemp(path.join(tmpdir(), 'loop-route-notify-'));
 const queue = 'route-smoke';
 
@@ -35,7 +62,7 @@ const checkpointContract = { contract: { task_id: checkpointTask.id, risk_level:
 const checkpointAcceptance = { plan: { functional_checks: [], regression_checks: [], negative_tests: [] } };
 const firstDevPlan = await writeDevPlan(root, queue, checkpointTask, checkpointContract, checkpointAcceptance);
 assert.equal(firstDevPlan.plan.checkpoints[0].id, 'cp1');
-await writeJson(path.join(taskRuntimeDirFor(root, queue, checkpointTask.id), 'checkpoints', 'cp1.json'), { checkpoint_id: 'cp1' });
+await publishFixture(path.join(taskRuntimeDirFor(root, queue, checkpointTask.id), 'checkpoints', 'cp1.json'), { checkpoint_id: 'cp1' });
 const secondDevPlan = await writeDevPlan(root, queue, checkpointTask, checkpointContract, checkpointAcceptance);
 assert.equal(secondDevPlan.plan.checkpoint_schema.checkpoint_id, 'cp2');
 assert.equal(secondDevPlan.plan.checkpoints[0].output_file, 'checkpoints/cp2.json');
@@ -45,7 +72,7 @@ assert.equal(secondDevPlan.plan.checkpoints[0].id, 'cp1');
 assert.equal(secondDevPlan.plan.checkpoint_schema.milestone_id, 'cp1');
 assert.equal(secondDevPlan.plan.checkpoint_schema.revises_checkpoint_id, 'cp1');
 // ...and only moves on once the project continued after an accepted milestone.
-await writeJson(path.join(taskRuntimeDirFor(root, queue, checkpointTask.id), 'checkpoints', 'cp2.json'), { checkpoint_id: 'cp2' });
+await publishFixture(path.join(taskRuntimeDirFor(root, queue, checkpointTask.id), 'checkpoints', 'cp2.json'), { checkpoint_id: 'cp2' });
 const continuedDevPlan = await writeDevPlan(root, queue, { ...checkpointTask, projectContinuedAt: new Date().toISOString() }, checkpointContract, checkpointAcceptance);
 assert.equal(continuedDevPlan.plan.checkpoints[0].id, 'cp3');
 assert.equal(continuedDevPlan.plan.checkpoint_schema.milestone_id, 'cp3');
@@ -157,7 +184,7 @@ await writeJson(path.join(queueDirFor(root, orphanQueue), 'queue.lock'), {
   acquiredAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + 60_000).toISOString()
 });
-await writeJson(path.join(taskRuntimeDirFor(root, orphanQueue, orphanRouted.task.id), 'checkpoints', 'cp-before-crash.json'), {
+await publishFixture(path.join(taskRuntimeDirFor(root, orphanQueue, orphanRouted.task.id), 'checkpoints', 'cp-before-crash.json'), {
   version: 1,
   task_id: orphanRouted.task.id,
   checkpoint_id: 'cp-before-crash',
@@ -205,7 +232,7 @@ const reviewRun = await runQueueOnce(root, {
   staleActiveMs: 60_000,
   onProgress: (event) => {
     if (event.phase !== 'dispatch' || event.status !== 'running' || reviewCheckpointWrite) return;
-    reviewCheckpointWrite = writeJson(path.join(taskRuntimeDirFor(root, reviewQueue, reviewTask.task.id), 'checkpoints', 'cp-review.json'), {
+    reviewCheckpointWrite = publishAsWorker(path.join(taskRuntimeDirFor(root, reviewQueue, reviewTask.task.id), 'checkpoints'), {
       version: 1,
       task_id: reviewTask.task.id,
       checkpoint_id: 'cp-review',
@@ -354,9 +381,9 @@ const amendmentRunPromise = runQueueOnce(root, {
   progressHeartbeatMs: 25,
   checkpointPollMs: 10,
   onProgress: (event) => {
-    if (event.phase === 'dispatch' && event.status === 'running') {
+    if (event.phase === 'dispatch' && event.status === 'running' && !checkpointWrite) {
       amendmentActivated();
-      checkpointWrite = writeJson(path.join(taskRuntimeDirFor(root, amendmentQueue, amendmentOriginal.task.id), 'checkpoints', 'cp-live.json'), {
+      checkpointWrite = publishAsWorker(path.join(taskRuntimeDirFor(root, amendmentQueue, amendmentOriginal.task.id), 'checkpoints'), {
         version: 1,
         task_id: amendmentOriginal.task.id,
         checkpoint_id: 'cp-live',
@@ -416,7 +443,7 @@ const terminalFile = path.join(root, run.taskPath);
 const terminalTask = await readJson(terminalFile);
 terminalTask.status = 'needs_human_input';
 const checkpointFile = path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-human.json');
-await writeJson(checkpointFile, {
+await publishFixture(checkpointFile, {
   version: 1,
   task_id: routed.task.id,
   checkpoint_id: 'cp-human',
@@ -448,12 +475,18 @@ assert.equal(requeuedTask.humanInput.secret_received, true);
 assert.equal(requeuedTask.body.includes('123456'), false);
 const resolvedGate = await readJson(path.join(root, resolved.ledger ?? gateSent.results[0].ledger));
 assert.equal(JSON.stringify(resolvedGate).includes('123456'), false);
-assert.equal(resolvedGate.response_sha256.length, 64);
+// Secret input contract (see queue-gate-r2-self-test H1): no plaintext digest is
+// retained for secrets, because a SHA-256 of a short OTP is trivially brute-forced.
+assert.equal(resolvedGate.secret_received, true);
+assert.equal(resolvedGate.response_sha256, null);
+assert.equal(resolvedGate.response, undefined);
+assert.equal(typeof resolvedGate.response_ref, 'string');
+assert.equal(JSON.stringify(resolvedGate).includes(createHash('sha256').update('123456').digest('hex')), false);
 
 // Non-sensitive decisions and attestations remain available to the next worker
 // tick instead of being destroyed like OTPs and credentials.
 const attestationCheckpoint = path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-attestation.json');
-await writeJson(attestationCheckpoint, {
+await publishFixture(attestationCheckpoint, {
   version: 1, task_id: routed.task.id, checkpoint_id: 'cp-attestation', status: 'needs_human_input',
   blockers: [{ id: 'review-decision', reason: 'Provide the independent review decision.' }],
   verification: [], risks: [], next_action: 'wait'
@@ -473,7 +506,7 @@ assert.equal(attestationResolved.gate.response_ref, undefined);
 // A project-in-progress judgement with a newer effective checkpoint must not
 // resurrect historical waiting gates from older checkpoints.
 const attestationDoneCheckpoint = path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-attestation-done.json');
-await writeJson(attestationDoneCheckpoint, {
+await publishFixture(attestationDoneCheckpoint, {
   version: 1, task_id: routed.task.id, checkpoint_id: 'cp-attestation-done',
   revises_checkpoint_id: 'cp-attestation', sequence: 2, status: 'ready_for_acceptance',
   blockers: [], verification: [{ observation: 'attestation', result: 'accepted' }], risks: [], next_action: 'continue'
@@ -489,7 +522,7 @@ await rm(finalJudgementFile, { force: true });
 
 // Queued tasks receive a non-sensitive event reference without being moved.
 const queuedCheckpoint = path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-queued.json');
-await writeJson(queuedCheckpoint, {
+await publishFixture(queuedCheckpoint, {
   version: 1, task_id: routed.task.id, checkpoint_id: 'cp-queued', status: 'needs_human_input',
   blockers: ['Provide queued input.'], verification: [], risks: [], next_action: 'wait'
 });
@@ -509,7 +542,7 @@ const activeRequeued = path.join(queueSubdirFor(root, queue, 'active'), path.bas
 await rename(inboxRequeued, activeRequeued);
 const activeBefore = await readJson(activeRequeued);
 const activeCheckpoint = path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-active.json');
-await writeJson(activeCheckpoint, {
+await publishFixture(activeCheckpoint, {
   version: 1, task_id: routed.task.id, checkpoint_id: 'cp-active', status: 'needs_human_input',
   blockers: ['Provide active input.'], verification: [], risks: [], next_action: 'wait'
 });
@@ -520,7 +553,7 @@ assert.deepEqual(await readJson(activeRequeued), activeBefore);
 await rename(activeRequeued, inboxRequeued);
 await writeJson(failedFile, { ...requeuedTask, status: 'needs_human_input' });
 await rm(inboxRequeued, { force: true });
-await writeJson(path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-terminal.json'), {
+await publishFixture(path.join(taskRuntimeDirFor(root, queue, routed.task.id), 'checkpoints', 'cp-terminal.json'), {
   version: 1, task_id: routed.task.id, checkpoint_id: 'cp-terminal', sequence: 99,
   status: 'ready_for_acceptance', summary: 'Terminal summary is visible.', blockers: [],
   verification: [{ command: 'self-test', result: 'passed' }], risks: [], next_action: 'report'
@@ -557,7 +590,7 @@ for (const [id, enqueuedAt] of [['history-done', '2026-01-01T00:00:00Z'], ['late
     id, title: `demo ${id}`, body: 'demo R-1', projectId: 'demo', status: 'completed', enqueuedAt,
     source: { channel: 'test', target: 'owner', account: 'main' }
   });
-  await writeJson(path.join(taskRuntimeDirFor(regressionRoot, regressionQueue, id), 'checkpoints', 'cp1.json'), {
+  await publishFixture(path.join(taskRuntimeDirFor(regressionRoot, regressionQueue, id), 'checkpoints', 'cp1.json'), {
     version: 1, task_id: id, checkpoint_id: 'cp1', milestone_id: 'R-1', sequence: 1,
     status: 'ready_for_acceptance', blockers: [], deferred_gates: [{
       id: 'R-1', action: 'approve_requirement', required_authority: 'Approve R-1.',
@@ -590,7 +623,7 @@ await writeJson(path.join(queueSubdirFor(regressionRoot, regressionQueue, 'faile
   enqueuedAt: '2026-01-03T00:00:00Z',
   source: { channel: 'feishu', target: 'owner', account: 'main' }
 });
-await writeJson(path.join(taskRuntimeDirFor(regressionRoot, regressionQueue, blockedProjectTask), 'checkpoints', 'cp2.json'), {
+await publishFixture(path.join(taskRuntimeDirFor(regressionRoot, regressionQueue, blockedProjectTask), 'checkpoints', 'cp2.json'), {
   version: 1,
   task_id: blockedProjectTask,
   checkpoint_id: 'cp2',
