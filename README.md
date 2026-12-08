@@ -871,7 +871,8 @@ A gate closes whenever its task stops waiting on the person: `queue-cancel`
 `--include-active`), `queue-requeue` from any directory, `queue-wait-resume`,
 `queue-human-decision --decision approve`, `queue-acceptance-refresh` or a run
 moving the task to done/ or inbox/, and `route-message --supersede-active`
-(which also supersedes an answered task no run has started yet). A late reply
+from the same conversation and account, or the CLI (which also supersedes an
+answered task no run has started yet). A late reply
 then gets `gate_not_waiting`; a reply to a gate whose task was canceled gets
 `task_canceled`, one whose task is done gets `task_finished` and one whose
 task is gone gets `task_missing`, and none of them requeues the task. A notify
@@ -1368,8 +1369,9 @@ use drain mode: a new explicit Loop Engineering request while a task from the
 same conversation and account is active supersedes that task, records the
 replacement lineage, stops the old dispatcher process group, and starts the
 corrected task after the lock is released. A task from another conversation
-(running, or waiting for its own answer) is left alone; the new request queues
-behind it. Explicit
+(running, or waiting for its own answer) is left alone, as is a task queued
+from the CLI; the new request queues behind it, and the route result says so
+(`queuedBehind`). Explicit
 queue-only wording still creates ordinary queued work. `Continue the current
 loop with this amendment: ...` uses the amendment path instead: it keeps the same task and worker session,
 writes `amendments/NNNN.json`, increments `amendment_version` in the task

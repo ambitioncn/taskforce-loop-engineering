@@ -324,3 +324,55 @@ await writeFile(${JSON.stringify(path.join(root, 'state/terminal.json'))}, JSON.
 execFileSync(process.execPath, [${JSON.stringify(cli)}, 'project-reconcile', '--root', ${JSON.stringify(root)}, '--project', 'ops', '--note', 'scope'], { stdio: 'ignore' });`);
   assert.equal(judgement.integrity_issues, undefined, JSON.stringify(judgement.integrity_issues));
 });
+
+test('relay or the task marking a submitted item completed does not block its acceptance', async () => {
+  const { root, write, read } = await project([{ id: 'OPS-50', title: 'A', status: 'in_progress', required: true, ...LOCAL }]);
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-50', evidence: 'evidence/metrics.txt' });
+  const backlog = await read('state/backlog.json');
+  backlog.items[0].status = 'completed';
+  await write('state/backlog.json', backlog);
+  const token = await running(root, submitted.reviewTaskId);
+  const reviewed = await projectItemReview(root, { project: 'ops', item: 'OPS-50', verdict: 'accept', reason: 'clause 1', reviewToken: token });
+  assert.equal(reviewed.state, 'accepted');
+});
+
+test('an accept is refused when an amendment naming the item was reconciled after it was submitted', async () => {
+  const { root, write } = await project([{ id: 'OPS-51', title: 'A', status: 'in_progress', required: true }]);
+  const { projectReconcile } = await import('../lib/core.mjs');
+  await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-51', task: 'Work on project ops item OPS-51', projectId: 'ops' });
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-51', evidence: 'evidence/metrics.txt' });
+  await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-51 也要覆盖回滚' });
+  await write('state/terminal.json', { status: 'in_progress', unmet: ['OPS-51'], note: 'rollback added' });
+  await projectReconcile(root, { project: 'ops', note: 'rollback' });
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-51', decision: 'accept' }), /its evidence predates it\. Submit the item again with --replace/);
+});
+
+test('a review run that records no verdict needs revision, and project-status says to resubmit', async () => {
+  const { root } = await project([{ id: 'OPS-52', title: 'A', status: 'in_progress', required: true }]);
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-52', evidence: 'evidence/metrics.txt' });
+  const worker = path.join(root, 'idle.mjs');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id, created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'read it', files_changed: [], verification: ['read'], blockers: [], risks: [], next_action: 'complete' }));`);
+  await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const judgement = JSON.parse(await readFile(path.join(root, `runtime/loops/opsq/tasks/${submitted.reviewTaskId}/final_judgement.json`), 'utf8'));
+  assert.equal(judgement.outcome, 'needs_revision');
+  assert.match(judgement.reasons.join(' '), /The review recorded no verdict/);
+  const status = await projectStatus(root, { project: 'ops' });
+  assert.ok(status.needsAttention.includes('review_without_verdict'));
+  assert.match(status.nextActions.join(' '), /ended \(failed\) without a verdict; submit it again/);
+});
+
+test("a task's own request that names an item under review tells it to resubmit, not to leave it", async () => {
+  const { root } = await project([{ id: 'OPS-53', title: 'A', status: 'in_progress', required: true }, { id: 'OPS-54', title: 'B', status: 'in_progress', required: true }]);
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-53', evidence: 'evidence/metrics.txt' });
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-54', evidence: 'evidence/metrics.txt' });
+  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-53 rework', task: 'Rework project ops item OPS-53 as the owner asked', projectId: 'ops' });
+  const contract = await writeTaskContract(root, 'opsq', task);
+  const plan = (await writeDevPlan(root, 'opsq', task, contract, await writeAcceptancePlan(root, 'opsq', task, contract))).plan;
+  const text = plan.supplemental_instructions.join(' ');
+  assert.match(text, /Item OPS-53 is under review .* submit it again with --replace/);
+  assert.match(text, /Items under review, not development work: OPS-54/);
+});

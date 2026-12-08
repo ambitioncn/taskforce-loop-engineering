@@ -56,3 +56,33 @@ test('a chat request does not supersede another conversation\'s task; it queues 
   const again = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', message: 'Use Loop Engineering: rewrite the README, then verify', ...alice });
   assert.equal(again.action, 'supersede_requested', 'her own new request still replaces it');
 });
+
+test('a request that queues behind another conversation\'s running task says so', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-queued-behind-'));
+  await mkdir(path.join(root, 'runtime/loops/q/active'), { recursive: true });
+  await writeFile(path.join(root, 'runtime/loops/q/active/cli-task.json'), JSON.stringify({ id: 'cli-task', title: 'nightly build', body: 'x', status: 'running', queue: 'q' }));
+  const result = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', message: 'Use Loop Engineering: fix the login page, then verify', sourceChannel: 'feishu', sourceTarget: 'chat:bob', sourceAccount: 'bob' });
+  assert.equal(result.action, 'enqueued');
+  assert.deepEqual(result.queuedBehind, [{ taskId: 'cli-task', title: 'nightly build' }]);
+});
+
+test('a decision on an earlier result is archived when the task is queued again; deciding while it runs again is refused', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-decision-archive-'));
+  const { queueHumanDecision, queueRequeue } = await import('../lib/core.mjs');
+  const worker = path.join(root, 'w.mjs');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id, created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'done', files_changed: [], verification: ['checked'], blockers: [], risks: [], next_action: 'complete' }));`);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'deploy', task: 'Deploy to production, then verify.' });
+  const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  assert.equal((await runQueueOnce(root, options)).status, 'ready_for_human_review');
+  await queueHumanDecision(root, 'q', task.id, { decision: 'request_changes', comment: 'cover Windows' });
+  await queueRequeue(root, 'q', task.id);
+  await assert.rejects(queueHumanDecision(root, 'q', task.id, { decision: 'approve' }), /queued to run again/);
+  assert.equal((await runQueueOnce(root, options)).status, 'ready_for_human_review');
+  const decided = await queueHumanDecision(root, 'q', task.id, { decision: 'approve' });
+  assert.ok(decided, 'the new result can be decided');
+  const files = await readdir(path.join(root, 'runtime/loops/q/tasks', task.id));
+  assert.ok(files.some((file) => /^human_review_decision\..+\.json$/.test(file)), 'the earlier decision is kept');
+});

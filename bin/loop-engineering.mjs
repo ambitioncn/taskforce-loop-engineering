@@ -2211,6 +2211,7 @@ async function routeMessageCommand(args) {
       const localized = zh ? zhReasons.find(([pattern]) => pattern.test(String(result.reason)))?.[1] : null;
       console.log(`${zh ? '原因' : 'reason'}: ${localized ?? result.reason}`);
     }
+    if (result.queuedBehind?.length) console.log(`${zh ? '说明' : 'note'}: ${zh ? `另一个会话的任务正在运行（${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join('、')}），这个请求排在它后面，它结束后才开始。` : `another conversation's task is running (${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join(', ')}); this request starts after it.`}`);
     if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
   }
   return 0;
@@ -2400,7 +2401,7 @@ async function queueSchedulerTickCommand(args) {
   } else {
     console.log(`${result.queue}: scheduler ${result.status}`);
     // A paused queue's tick runs nothing and has no progress report.
-    if (result.status === 'paused') console.log(`  paused: nothing runs until queue-resume (${result.reasons.join(', ')})`);
+    if (result.status === 'paused') console.log('  paused: nothing runs until queue-resume');
     console.log(`  due: ${result.due ? 'yes' : 'no'}`);
     console.log(`  executed: ${result.executed ? 'yes' : 'no'}`);
     console.log(`  next interval: ${Number.isFinite(result.currentIntervalMs) ? formatDurationApprox(result.currentIntervalMs) : 'unchanged'}`);

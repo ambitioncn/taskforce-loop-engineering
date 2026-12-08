@@ -354,6 +354,7 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
     amended: text(language, 'Added to the active task; its worker reads the amendment.', '已补充到当前任务，执行中的任务会读取这条补充要求。'),
     answered: text(language, 'Answer recorded; the task resumes within a minute.', '已记录回答，任务会在一分钟内继续。'),
     notAnswered: text(language, 'Not recorded: no such question is waiting. Run pending to see the open questions.', '没有记录：没有等待这个回答的问题。运行 pending 查看待回答的问题。'),
+    queuedBehind: text(language, 'Queued behind a task that is already running; it starts when that one ends.', '已入队，排在一个正在运行的任务后面，那个任务结束后才开始。'),
     finishedAmended: text(language, 'Added to the last finished task; it runs again within a minute.', '已补充到上一个已结束的任务，一分钟内会重新执行。'),
     itemDecided: text(language, 'Item decision recorded.', '已记录对条目的决定。'),
     itemRefused: text(language, 'Item decision not recorded:', '没有记录对条目的决定：'),
@@ -402,7 +403,7 @@ if (command === 'route') {
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
   else {
     if (result.action === 'enqueued' || result.action === 'supersede_requested' || result.action === 'finished_task_amended' || (result.action === 'gate_answered' && result.requeued)) await kick();
-    const note = { enqueued: messages.queued, supersede_requested: messages.superseded, active_task_amended: messages.amended, finished_task_amended: messages.finishedAmended, handle_directly: messages.notQueued, gate_answered: messages.answered, gate_not_found: messages.notAnswered, gate_reply_refused: messages.notAnswered,
+    const note = { enqueued: result.queuedBehind?.length ? messages.queuedBehind : messages.queued, supersede_requested: messages.superseded, active_task_amended: messages.amended, finished_task_amended: messages.finishedAmended, handle_directly: messages.notQueued, gate_answered: messages.answered, gate_not_found: messages.notAnswered, gate_reply_refused: messages.notAnswered,
       item_decided: messages.itemDecided + ' ' + (result.item ?? '') + ': ' + (result.state ?? ''), item_decision_refused: messages.itemRefused + ' ' + (result.reason ?? '') }[result.action];
     if (rest.includes('--json')) console.log(JSON.stringify(note ? { ...result, message: note } : result, null, 2));
     else {
