@@ -58,6 +58,9 @@ import {
   queueRevisionNext,
   queueRevisionReview,
   queueRequeue,
+  queuePause,
+  queueResume,
+  readQueuePause,
   queueSchedulerTick,
   queueSubdirFor,
   queueStatus,
@@ -299,6 +302,7 @@ function parseArgs(argv) {
     else if (a === '--allowed-host') (args.allowedHosts ??= []).push(value());
     else if (a === '--actor-id') args.actorId = value();
     else if (a === '--json') args.json = true;
+    else if (a === '--wait') args.wait = true;
     else if (a === '--force') args.force = true;
     else if (a === '--help' || a === '-h') args.help = true;
     // A mistyped flag used to become an unread positional, so the command ran
@@ -1720,6 +1724,8 @@ Advanced compatibility commands:
   loop-engineering queue-peek --queue name [--root <workspace>] [--json]
   loop-engineering queue-cancel --queue name --task-id id [--reason "..."] [--include-active] [--root <workspace>]  (queued, waiting or failed tasks; running ones with --include-active)
   loop-engineering queue-requeue --queue name --task-id id [--root <workspace>]
+  loop-engineering queue-pause --queue name [--reason text] [--wait [--timeout-ms 3600000]] [--root <workspace>] [--json]
+  loop-engineering queue-resume --queue name [--root <workspace>] [--json]
   loop-engineering queue-revision-plan --queue name --task-id id [--title "Title"] [--task "Body"] [--strategy "Changed strategy" | --strategy-file file.md] [--output plan.json|plan.md | --output-dir [dir]] [--force] [--root <workspace>] [--json]
   loop-engineering queue-revision-apply-plan --plan plan.json [--queue name] [--force] [--root <workspace>] [--json]
   loop-engineering queue-revision-apply-plan --from-review action-list.json [--action apply_ready,apply_or_refresh_stale] [--output apply-report.md|apply-report.json] [--queue name] [--root <workspace>] [--json] [--force]
@@ -2099,6 +2105,11 @@ async function routeMessageCommand(args) {
   const result = args.route
     ? await routeLoopMessage(args.root, args)
     : classifyLoopMessage(args.message);
+  // A request queued while the queue is paused waits for queue-resume: say so.
+  if (args.route && args.queue && ['enqueued', 'supersede_requested'].includes(result.action)) {
+    const pause = await readQueuePause(args.root, args.queue).catch(() => null);
+    if (pause) result.queuePaused = { pausedAt: pause.pausedAt ?? null, reason: pause.reason ?? null };
+  }
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -2124,6 +2135,7 @@ async function routeMessageCommand(args) {
     };
     const note = result.action ? notes[result.action] : null;
     if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
+    if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
   }
   return 0;
 }
@@ -2140,6 +2152,8 @@ async function runQueueCommand(args) {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.status === 'locked') {
     console.log(`${result.queue}: locked until ${result.lock?.expiresAt ?? 'unknown'}`);
+  } else if (result.status === 'paused') {
+    console.log(`${result.queue}: paused since ${result.pausedAt ?? 'unknown'}; run queue-resume to continue`);
   } else if (!result.processed) {
     console.log(`${result.queue}: no queued tasks`);
   } else {
@@ -2360,6 +2374,33 @@ async function queueRequeueCommand(args) {
   const result = await queueRequeue(args.root, options.queue, args.taskId, { from: args.from });
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else console.log(`requeued ${result.taskId}: ${result.file}`);
+  return 0;
+}
+
+async function queuePauseCommand(args) {
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
+  const options = mergeQueueOptions(config, args);
+  const zh = config.language === 'zh';
+  const result = await queuePause(args.root, options.queue, { reason: args.reason, wait: args.wait, timeoutMs: args.timeoutMs });
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return result.timedOut ? 1 : 0; }
+  console.log(zh
+    ? `${result.queue}：${result.alreadyPaused ? '已经是暂停状态' : '已暂停'}（${result.pausedAt}）。新请求照常入队，不会执行；用 queue-resume 恢复。`
+    : `${result.queue}: ${result.alreadyPaused ? 'already paused' : 'paused'} (${result.pausedAt}). New requests still queue but do not run; queue-resume continues.`);
+  if (result.timedOut) console.log(zh ? `等待超时：还有 ${result.active} 个任务在运行。` : `Timed out waiting: ${result.active} task(s) still running.`);
+  else if (result.active > 0) console.log(zh ? `还有 ${result.active} 个任务在运行，会继续跑完；加 --wait 等它结束。` : `${result.active} task(s) still running; they finish on their own. Add --wait to wait for them.`);
+  else console.log(zh ? '没有正在运行的任务，可以升级了。' : 'Nothing is running: safe to upgrade.');
+  return result.timedOut ? 1 : 0;
+}
+
+async function queueResumeCommand(args) {
+  const config = await loadQueueConfig(args.root, await queueConfigPath(args));
+  const options = mergeQueueOptions(config, args);
+  const zh = config.language === 'zh';
+  const result = await queueResume(args.root, options.queue);
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
+  console.log(zh
+    ? `${result.queue}：${result.wasPaused ? '已恢复' : '本来就没有暂停'}；排队中 ${result.queued} 个任务，下一次调度会开始执行。`
+    : `${result.queue}: ${result.wasPaused ? 'resumed' : 'was not paused'}; ${result.queued} queued task(s) run from the next scheduler tick.`);
   return 0;
 }
 
@@ -5844,6 +5885,8 @@ async function main() {
   if (command === 'queue-peek') return queuePeekCommand(args);
   if (command === 'queue-cancel') return queueCancelCommand(args);
   if (command === 'queue-requeue') return queueRequeueCommand(args);
+  if (command === 'queue-pause') return queuePauseCommand(args);
+  if (command === 'queue-resume') return queueResumeCommand(args);
   if (command === 'queue-revision-plan') return queueRevisionPlanCommand(args);
   if (command === 'queue-revision-apply-plan') return queueRevisionApplyPlanCommand(args);
   if (command === 'queue-revision-review') return queueRevisionReviewCommand(args);

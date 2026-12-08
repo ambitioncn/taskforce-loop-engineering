@@ -303,6 +303,8 @@ loop-engineering summarize --root <workspace> --limit 20
 loop-engineering route-message --root <workspace> --message "<message>" --queue <queue> --route --confirm-execute [--supersede-active | --amend-active] [source options]
 loop-engineering queue-status --root <workspace> --queue <queue>
 loop-engineering queue-peek --root <workspace> --queue <queue>
+loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrade] [--wait]   # before upgrading; requests still queue
+loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json
 loop-engineering queue-revision-next --root <workspace> --queue <queue> --task-id <id>
 loop-engineering queue-lineage --root <workspace> --queue <queue> --task-id <id>
