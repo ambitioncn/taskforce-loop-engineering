@@ -2399,13 +2399,15 @@ async function queueSchedulerTickCommand(args) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(`${result.queue}: scheduler ${result.status}`);
+    // A paused queue's tick runs nothing and has no progress report.
+    if (result.status === 'paused') console.log(`  paused: nothing runs until queue-resume (${result.reasons.join(', ')})`);
     console.log(`  due: ${result.due ? 'yes' : 'no'}`);
     console.log(`  executed: ${result.executed ? 'yes' : 'no'}`);
-    console.log(`  next interval: ${formatDurationApprox(result.currentIntervalMs)}`);
-    console.log(`  next run: ${result.nextRunAt}`);
+    console.log(`  next interval: ${Number.isFinite(result.currentIntervalMs) ? formatDurationApprox(result.currentIntervalMs) : 'unchanged'}`);
+    console.log(`  next run: ${result.nextRunAt ?? 'unchanged'}`);
     console.log(`  state: ${result.statePath}`);
     console.log(`  progress report: ${result.progressReportPath}`);
-    console.log(`  notify progress: ${result.progressReport.shouldNotify ? 'yes' : 'no'}`);
+    console.log(`  notify progress: ${result.progressReport?.shouldNotify ? 'yes' : 'no'}`);
     console.log(`  reasons: ${result.reasons.join(', ') || 'none'}`);
     if (result.run?.runPath) console.log(`  run: ${result.run.runPath}`);
   }

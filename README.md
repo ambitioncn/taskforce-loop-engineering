@@ -1364,9 +1364,12 @@ loop-engineering queue-human-decision --config configs/loops/queues/agent-tasks.
 `run-queue` processes one task. `run-queue-drain` is an explicit batch/daemon
 command that keeps claiming queued tasks serially until the inbox is empty or
 `--max-tasks` is reached. The generated OpenClaw conversation wrapper does not
-use drain mode: a new explicit Loop Engineering request while a task is active supersedes the
-active task, records the replacement lineage, stops the old dispatcher process
-group, and starts the corrected task after the lock is released. Explicit
+use drain mode: a new explicit Loop Engineering request while a task from the
+same conversation and account is active supersedes that task, records the
+replacement lineage, stops the old dispatcher process group, and starts the
+corrected task after the lock is released. A task from another conversation
+(running, or waiting for its own answer) is left alone; the new request queues
+behind it. Explicit
 queue-only wording still creates ordinary queued work. `Continue the current
 loop with this amendment: ...` uses the amendment path instead: it keeps the same task and worker session,
 writes `amendments/NNNN.json`, increments `amendment_version` in the task
