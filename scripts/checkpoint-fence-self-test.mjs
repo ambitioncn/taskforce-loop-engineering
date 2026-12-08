@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+// A worker that outlives its run (a dispatcher that timed out while its agent
+// session keeps going) cannot change the evidence of a judged run. Workers
+// keep writing checkpoints/*.json directly.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { enqueueTask, queueRequeue, runQueueOnce } from '../lib/core.mjs';
+
+// The worker writes the assigned checkpoint (status from STATUS, or nothing
+// when SKIP=1) and remembers where, so the test can play the late writer.
+const WORKER = `import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+const file = path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json');
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, '..', 'last-assigned.txt'), file);
+if (process.env.SKIP !== '1') await writeFile(file, JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id, revises_checkpoint_id: s.revises_checkpoint_id, sequence: Number(s.checkpoint_id.slice(2)), created_at: new Date().toISOString(), status: process.env.STATUS ?? 'blocked', summary: 'run', files_changed: [], verification: ['checked'], blockers: process.env.STATUS === 'ready_for_acceptance' ? [] : ['needs a person'], risks: [], next_action: 'complete' }));`;
+
+async function setup(prefix) {
+  const root = await mkdtemp(path.join(tmpdir(), prefix));
+  const worker = path.join(root, 'w.mjs');
+  await writeFile(worker, WORKER);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.' });
+  const taskDir = path.join(root, 'runtime/loops/q/tasks', task.id);
+  const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  return { root, task, taskDir, options };
+}
+const lateCheckpoint = (file, extra = {}) => writeFile(file, JSON.stringify({ checkpoint_id: path.basename(file, '.json'), created_at: new Date(Date.now() + 60000).toISOString(), status: 'ready_for_acceptance', summary: 'late', files_changed: [], verification: ['late'], blockers: [], risks: [], next_action: 'complete', ...extra }));
+
+test('a checkpoint rewritten after its run was judged is put back', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-rewrite-');
+  const first = await runQueueOnce(root, options);
+  assert.notEqual(first.status, 'completed', 'the run ended blocked');
+  const assigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  const original = await readFile(assigned, 'utf8');
+  await lateCheckpoint(assigned, { task_id: task.id });
+  await queueRequeue(root, 'q', task.id);
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  assert.equal(await readFile(assigned, 'utf8'), original, 'the sealed checkpoint is restored');
+  const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+  assert.notEqual(judgement.outcome, 'ready_to_apply', 'the late write did not finish the task');
+  assert.equal(judgement.fenced_checkpoints?.[0]?.action, 'restored');
+  assert.equal((await readdir(path.join(taskDir, 'checkpoint-fence/stale'))).length, 1, 'the late write is kept for inspection');
+});
+
+test('a checkpoint written under an id whose run ended without it is moved aside, and the id is not reused', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-absent-');
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  const assigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  await lateCheckpoint(assigned, { task_id: task.id });
+  await queueRequeue(root, 'q', task.id);
+  process.env.STATUS = 'ready_for_acceptance';
+  let second;
+  try { second = await runQueueOnce(root, options); } finally { delete process.env.STATUS; }
+  const reassigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  assert.notEqual(reassigned, assigned, 'the next run gets a new id');
+  assert.equal(await readFile(assigned, 'utf8').catch(() => null), null, 'the late file is gone from checkpoints/');
+  assert.equal(second.status, 'completed', 'the real run is judged on its own checkpoint');
+  const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+  assert.equal(judgement.fenced_checkpoints?.[0]?.action, 'quarantined');
+});
+
+test('a run judges the checkpoints its own worker writes, and checkpoints from before the fence are kept', async () => {
+  const { root, taskDir, options } = await setup('loop-fence-normal-');
+  process.env.STATUS = 'ready_for_acceptance';
+  try { assert.equal((await runQueueOnce(root, options)).status, 'completed'); } finally { delete process.env.STATUS; }
+  const fence = JSON.parse(await readFile(path.join(taskDir, 'checkpoint-fence/fence.json'), 'utf8'));
+  assert.ok(Object.values(fence.sealed).some((seal) => seal.sha256), 'the run is sealed');
+  assert.equal(fence.events.length, 0);
+});
+
+test('a worker that writes an old id during its own run is kept, and the judgement says so', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-kept-');
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  const oldId = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  await queueRequeue(root, 'q', task.id);
+  // This worker ignores the assigned id and writes the earlier one.
+  const custom = path.join(root, 'custom.mjs');
+  await writeFile(custom, `import { writeFile } from 'node:fs/promises';
+await writeFile(${JSON.stringify(oldId)}, JSON.stringify({ task_id: ${JSON.stringify(task.id)}, checkpoint_id: ${JSON.stringify(path.basename(oldId, '.json'))}, created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'own id', files_changed: [], verification: ['checked'], blockers: [], risks: [], next_action: 'complete' }));`);
+  await runQueueOnce(root, { ...options, dispatcher: `node '${custom}'` });
+  assert.ok(await readFile(oldId, 'utf8'), 'the checkpoint stays');
+  const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+  assert.equal(judgement.fenced_checkpoints?.[0]?.action, 'kept');
+  assert.match(judgement.residual_risks.join(' '), /Checkpoint fence: .* kept/);
+});
