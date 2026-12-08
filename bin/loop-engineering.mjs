@@ -151,6 +151,7 @@ function parseArgs(argv) {
     else if (a === '--project') args.project = value();
     else if (a === '--items') args.items = value();
     else if (a === '--item') args.item = value();
+    else if (a === '--request') args.request = value();
     else if (a === '--summary') args.summary = value();
     else if (a === '--verdict') args.verdict = value();
     else if (a === '--replace') args.replace = true;
@@ -1714,8 +1715,8 @@ Advanced compatibility commands:
   loop-engineering project-status --project project [--root <workspace>] [--json]
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
-  loop-engineering project-item-review --project project --item id --verdict accept|reject --reason text [--root <workspace>] [--json]   (the queued review task only)
-  loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]
+  loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--root <workspace>] [--json]   (the review task's own run only)
+  loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]   (the owner, at a terminal)
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
   loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active [--items ID,ID]] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
   loop-engineering run-queue --config configs/loops/queues/name.json [--progress-notify-command "command"] [--root <workspace>]
@@ -2086,7 +2087,17 @@ async function projectPlanCommand(args) {
 }
 
 async function projectItemCommand(args, action) {
-  if (!args.project || !args.item) throw new Error(`project-item-${action} requires --project and --item.`);
+  // A review names its submission by the request file it was given (no item
+  // text on the command line).
+  if (args.request) {
+    const request = JSON.parse(await readFile(path.join(args.root, safeRelativePath(args.request, 'review request')), 'utf8'));
+    args.project = args.project ?? request.project;
+    args.item = args.item ?? String(request.item?.id ?? '');
+  }
+  if (!args.project || !args.item) throw new Error(`project-item-${action} requires --project and --item${action === 'review' ? ' (or --request)' : ''}.`);
+  // Owner decisions at the CLI come from a person at a terminal; scripts and
+  // workers decide nothing (the owner can also reply LOOP ITEM in chat).
+  if (action === 'decide' && !process.stdin.isTTY) throw new Error('project-item-decide needs an interactive terminal (the owner); from chat, reply LOOP ITEM <project>:<item> accept|reject <reason>.');
   const result = action === 'submit' ? await projectItemSubmit(args.root, args)
     : action === 'review' ? await projectItemReview(args.root, args)
       : await projectItemDecide(args.root, args);
@@ -2102,6 +2113,7 @@ async function projectItemCommand(args, action) {
 
 async function projectReconcileCommand(args) {
   if (!args.project) throw new Error('project-reconcile requires --project.');
+  if (args.noChange && !process.stdin.isTTY) throw new Error('project-reconcile --no-change needs an interactive terminal (the owner confirms an amendment needs no project change).');
   const result = await projectReconcile(args.root, { project: args.project, note: args.note, noChange: args.noChange, by: args.sourceAccount ?? null });
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else if (!result.reconciled) console.log(`${result.project}: ${result.message}`);
@@ -2184,7 +2196,20 @@ async function routeMessageCommand(args) {
     const note = result.action ? notes[result.action] : null;
     if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
     if (result.action === 'item_decided') console.log(`${zh ? '条目' : 'item'}: ${result.project}:${result.item} ${result.state}${result.applied ? (zh ? '，已写入项目文件' : '; applied to the project files') : ''}${result.applied?.manualUpdates?.length ? (zh ? `（需手动更新：${result.applied.manualUpdates.join(', ')}）` : ` (update by hand: ${result.applied.manualUpdates.join(', ')})`) : ''}`);
-    if (result.action === 'item_decision_refused') console.log(`${zh ? '原因' : 'reason'}: ${result.reason}`);
+    if (result.action === 'item_decision_refused') {
+      const zhReasons = [
+        [/another conversation or by another account/, '这个条目是在另一个会话（或由另一个账号）提交的，请在那里决定。'],
+        [/no account to check a reply against|submitted from the CLI/, '这个条目只能在命令行决定（project-item-decide）。'],
+        [/needs --reason/, `拒绝需要写原因：LOOP ITEM ${result.project}:${result.item} reject <哪条不满足、缺什么>`],
+        [/nothing to decide/, '这个条目现在没有需要决定的提交。'],
+        [/Evidence changed/, '提交后证据文件被改过了，需要重新提交（--replace）。'],
+        [/changed in .* since submission/, '提交后条目本身被改过了，需要重新提交。'],
+        [/An amendment to item/, '提交之后又有针对这个条目的补充要求还没同步，请先同步项目文件，再重新提交。'],
+        [/not from a loop worker/, '条目只能由负责人决定，不能由 loop worker 决定。']
+      ];
+      const localized = zh ? zhReasons.find(([pattern]) => pattern.test(String(result.reason)))?.[1] : null;
+      console.log(`${zh ? '原因' : 'reason'}: ${localized ?? result.reason}`);
+    }
     if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
   }
   return 0;
@@ -2264,7 +2289,8 @@ async function queueTerminalNotifyCommand(args) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(`${result.queue}: inspected=${result.inspected} sent=${result.sent} failed=${result.failed}${result.busy ? ' (another notification pass is running)' : ''}`);
-    for (const item of result.results) {
+    // Tasks notified on an earlier pass are counted, not listed again.
+    for (const item of result.results.filter((entry) => entry.outcome !== 'already_notified')) {
       console.log(`  ${item.taskId ?? item.file} ${item.status ?? ''}: ${item.outcome}${item.error ? ` (${item.error})` : ''}`);
     }
   }

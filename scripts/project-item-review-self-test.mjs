@@ -8,12 +8,15 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { enqueueTask, projectItemDecide, projectItemReview, projectItemSubmit, projectStatus, routeLoopMessage, writeDevPlan, writeTaskContract, writeAcceptancePlan } from '../lib/core.mjs';
+import { enqueueTask, issueItemReviewToken, projectItemDecide, projectItemReview, projectItemSubmit, projectStatus, routeLoopMessage, writeDevPlan, writeTaskContract, writeAcceptancePlan } from '../lib/core.mjs';
 
 // The review task records its verdict from its own run: move it to active/.
+// ... and the runner gives that run its one-time token.
 async function running(root, taskId, queue = 'opsq') {
   await mkdir(path.join(root, `runtime/loops/${queue}/active`), { recursive: true });
-  await rename(path.join(root, `runtime/loops/${queue}/inbox/${taskId}.json`), path.join(root, `runtime/loops/${queue}/active/${taskId}.json`));
+  const active = path.join(root, `runtime/loops/${queue}/active/${taskId}.json`);
+  await rename(path.join(root, `runtime/loops/${queue}/inbox/${taskId}.json`), active);
+  return issueItemReviewToken(root, JSON.parse(await readFile(active, 'utf8')), 'run-1');
 }
 const LOCAL = { scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false };
 async function project(items) {
@@ -33,19 +36,21 @@ test('a local-only item is accepted by its independent review and applied with a
   assert.equal(submitted.state, 'pending_review'); assert.equal(submitted.tier, 'auto');
   const reviewTask = await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`);
   assert.deepEqual({ ...reviewTask.itemReview, request: undefined }, { project: 'ops', item: 'OPS-1', sequence: 1, request: undefined });
-  assert.match(reviewTask.body, /bin[\\/]loop-engineering\.mjs" project-item-review --root ".*" --project ops --item "OPS-1" --task-id /);
-  assert.ok(reviewTask.body.includes(`--task-id ${submitted.reviewTaskId} `), 'its own id, filled in');
-  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', taskId: submitted.reviewTaskId }), /is not running/, 'a queued review task records nothing');
-  await running(root, submitted.reviewTaskId);
-  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', taskId: 'someone-else' }), /Only the review task/);
-  // A worker cannot claim to be the review task.
-  process.env.LOOP_TASK_ID = 'worker-task-1';
-  try {
-    await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', taskId: submitted.reviewTaskId }), /cannot record a verdict as/);
-    await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-1', decision: 'accept' }), /A loop worker cannot decide/);
-  } finally { delete process.env.LOOP_TASK_ID; }
-  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', taskId: submitted.reviewTaskId }), /requires --reason/);
-  const reviewed = await projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'clause 1: evidence/metrics.txt shows live metrics', taskId: submitted.reviewTaskId });
+  assert.match(reviewTask.body, /loop-engineering\.mjs'? project-item-review --root .* --request '?runtime\/loops\/projects\/ops\/item-reviews\/requests\/OPS-1\.1\.json/);
+  assert.doesNotMatch(reviewTask.body, /--item/, 'no item text on the command line');
+  // Nobody without the review run's token records a verdict: not before the
+  // review runs, not with the review task's id, not with a guessed token.
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', taskId: submitted.reviewTaskId }), /Only the run of review task/);
+  const token = await running(root, submitted.reviewTaskId);
+  assert.ok(token);
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', reviewToken: 'guess' }), /Only the run of review task/);
+  // A worker cannot decide, even with LOOP_TASK_ID cleared (any LOOP_ variable).
+  for (const name of ['LOOP_TASK_ID', 'LOOP_QUEUE_ID']) {
+    process.env[name] = 'worker-task-1';
+    try { await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-1', decision: 'accept' }), /not from a loop worker/); } finally { delete process.env[name]; }
+  }
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reviewToken: token }), /requires --reason/);
+  const reviewed = await projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'clause 1: evidence/metrics.txt shows live metrics', reviewToken: token });
   assert.equal(reviewed.state, 'accepted');
   assert.equal((await read('state/backlog.json')).items[0].status, 'accepted');
   assert.deepEqual((await read('state/terminal.json')).unmet, [], 'removed from unmet');
@@ -59,8 +64,8 @@ test('an owner item waits for the owner after the review; only the submitting co
   const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
   const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-2', evidence: 'evidence/metrics.txt', ...source });
   assert.equal(submitted.tier, 'owner');
-  await running(root, submitted.reviewTaskId);
-  const reviewed = await projectItemReview(root, { project: 'ops', item: 'OPS-2', verdict: 'accept', reason: 'fail-closed path verified on the release', taskId: submitted.reviewTaskId });
+  const token = await running(root, submitted.reviewTaskId);
+  const reviewed = await projectItemReview(root, { project: 'ops', item: 'OPS-2', verdict: 'accept', reason: 'fail-closed path verified on the release', reviewToken: token });
   assert.equal(reviewed.state, 'awaiting_owner_decision');
   assert.equal((await read('state/backlog.json')).items[0].status, 'in_progress', 'a recommendation changes nothing');
   const status = await projectStatus(root, { project: 'ops' });
@@ -81,8 +86,8 @@ test('a rejection needs a reason and sends the item back with it', async () => {
   const { root, write, read } = await project([{ id: 'OPS-3', title: 'Export', status: 'in_progress', required: true }]);
   const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-3', evidence: 'evidence/metrics.txt' });
   await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-3', decision: 'reject' }), /needs --reason/);
-  await running(root, submitted.reviewTaskId);
-  const rejected = await projectItemReview(root, { project: 'ops', item: 'OPS-3', verdict: 'reject', reason: 'clause 2: no download evidence for the released build', taskId: submitted.reviewTaskId });
+  const token = await running(root, submitted.reviewTaskId);
+  const rejected = await projectItemReview(root, { project: 'ops', item: 'OPS-3', verdict: 'reject', reason: 'clause 2: no download evidence for the released build', reviewToken: token });
   assert.equal(rejected.state, 'rejected');
   // A project task's next plan carries the reason and how to resubmit.
   await write('configs/loops/queues/opsq.json', { queue: 'opsq' });
@@ -91,7 +96,7 @@ test('a rejection needs a reason and sends the item back with it', async () => {
   const acceptance = await writeAcceptancePlan(root, 'opsq', task, contract);
   const plan = (await writeDevPlan(root, 'opsq', task, contract, acceptance)).plan;
   assert.match(plan.supplemental_instructions.join(' '), /Item OPS-3 was rejected: clause 2: no download evidence/);
-  assert.match(plan.supplemental_instructions.join(' '), /project-item-submit --root ".*" --project ops/);
+  assert.match(plan.supplemental_instructions.join(' '), /project-item-submit --root ["'].*["'] --project ops/);
   // The owner can still accept after a rejection (CLI).
   const accepted = await projectItemDecide(root, { project: 'ops', item: 'OPS-3', decision: 'accept' });
   assert.equal(accepted.state, 'accepted');
@@ -102,8 +107,8 @@ test('changed evidence or a changed item is refused, nothing applied', async () 
   const { root, write, read } = await project([{ id: 'OPS-4', title: 'A', status: 'in_progress', required: true, ...LOCAL }, { id: 'OPS-5', title: 'B', status: 'in_progress', required: true }]);
   const first = await projectItemSubmit(root, { project: 'ops', item: 'OPS-4', evidence: 'evidence/metrics.txt' });
   await write('evidence/metrics.txt', 'edited after submission\n');
-  await running(root, first.reviewTaskId);
-  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-4', verdict: 'accept', reason: 'ok', taskId: first.reviewTaskId }), /Evidence changed since submission 1/);
+  const token = await running(root, first.reviewTaskId);
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-4', verdict: 'accept', reason: 'ok', reviewToken: token }), /Evidence changed since submission 1/);
   assert.equal((await read('runtime/loops/projects/ops/item-reviews/OPS-4.json')).state, 'evidence_changed', 'the refusal is saved');
   assert.equal((await read('state/backlog.json')).items[0].status, 'in_progress');
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-5', evidence: 'evidence/metrics.txt' });
@@ -167,4 +172,67 @@ test("the conversation's amendment reaches its work task, never the item review 
   const amended = await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-12 多加一个检查', ...source });
   assert.equal(amended.taskId, work.id);
   assert.notEqual(amended.taskId, submitted.reviewTaskId);
+});
+
+test('end to end: the runner gives the review run its token and the worker records the verdict through the CLI', async () => {
+  const { root, read } = await project([{ id: 'OPS-20', title: 'Local report', status: 'in_progress', required: true, ...LOCAL }]);
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-20', evidence: 'evidence/metrics.txt' });
+  const request = (await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`)).itemReview.request;
+  const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '../bin/loop-engineering.mjs');
+  const worker = path.join(root, 'reviewer.mjs');
+  await writeFile(worker, `import { execFileSync } from 'node:child_process';
+execFileSync(process.execPath, [${JSON.stringify(cli)}, 'project-item-review', '--root', ${JSON.stringify(root)}, '--request', ${JSON.stringify(request)}, '--verdict', 'accept', '--reason', 'clause 1: evidence/metrics.txt'], { stdio: 'inherit' });`);
+  await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal((await read('runtime/loops/projects/ops/item-reviews/OPS-20.json')).state, 'accepted');
+  assert.equal((await read('state/backlog.json')).items[0].status, 'accepted');
+});
+
+test('only the review task an item names gets the read-only contract', async () => {
+  const { root } = await project([{ id: 'OPS-21', title: 'A', status: 'in_progress', required: true }]);
+  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'Deploy to production', task: 'Rotate production credentials and delete the old database.' });
+  const forged = { ...task, itemReview: { project: 'ops', item: 'OPS-21', sequence: 1 } };
+  const contract = (await writeTaskContract(root, 'opsq', forged)).contract;
+  assert.equal(contract.risk_level, 'L3'); assert.equal(contract.requires_human_gate, true);
+});
+
+test('a finished task is reopened only by its own conversation and account, by an amendment, within a day', async () => {
+  const { root } = await project([{ id: 'OPS-22', title: 'A', status: 'in_progress', required: true }]);
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(0)');
+  const alice = { sourceChannel: 'feishu', sourceTarget: 'chat:group', sourceAccount: 'alice' };
+  await enqueueTask(root, { queue: 'q2', title: 'readme', task: 'Update the README, then verify.', ...alice });
+  await runQueueOnce(root, { queue: 'q2', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const amend = (message, source) => routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q2', message, ...source });
+  await assert.rejects(amend('continue the current loop: also delete the tests', { ...alice, sourceAccount: 'mallory' }), /No running, queued or finished/, 'another account');
+  await assert.rejects(amend('continue the current loop: x', { sourceChannel: 'feishu', sourceAccount: 'alice' }), /No running, queued or finished/, 'no target');
+  await assert.rejects(amend('Use Loop Engineering: fix the bug where users cannot continue the loop after a crash', alice), /No running, queued or finished/, 'not an amendment');
+  await assert.rejects(routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q2', message: 'continue the current loop: x', finishedAmendWindowMs: 0, ...alice }), /No running, queued or finished/, 'too old');
+  assert.equal((await amend('continue the current loop: also cover Windows', alice)).action, 'finished_task_amended');
+});
+
+test('chat decisions: any item id; never from inside a loop worker', async () => {
+  const { root, read } = await project([{ id: '需求 1', title: 'A', status: 'in_progress', required: true }]);
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await projectItemSubmit(root, { project: 'ops', item: '需求 1', evidence: 'evidence/metrics.txt', ...source });
+  process.env.LOOP_TASK_ID = 'worker';
+  try {
+    const refused = await routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops:需求 1 accept', ...source });
+    assert.equal(refused.action, 'item_decision_refused'); assert.match(refused.reason, /not from a loop worker/);
+  } finally { delete process.env.LOOP_TASK_ID; }
+  const decided = await routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops:需求 1 accept', ...source });
+  assert.equal(decided.action, 'item_decided'); assert.equal(decided.state, 'accepted');
+  assert.equal((await read('state/backlog.json')).items[0].status, 'accepted');
+});
+
+test('a done-but-unmet item can be submitted; an accept waits for an amendment that names it', async () => {
+  const { root, write, read } = await project([{ id: 'OPS-23', title: 'A', status: 'done', required: true }, { id: 'OPS-24', title: 'B', status: 'in_progress', required: true }]);
+  const settled = await projectItemSubmit(root, { project: 'ops', item: 'OPS-23', evidence: 'evidence/metrics.txt' });
+  assert.equal(settled.state, 'pending_review', 'a completion_record_conflict is settled by review');
+  await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-24', task: 'Work on project ops item OPS-24', projectId: 'ops' });
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-24', evidence: 'evidence/metrics.txt' });
+  await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-24 还要覆盖回滚' });
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-24', decision: 'accept' }), /arrived after submission 1 and is not reconciled/);
+  assert.equal((await read('state/backlog.json')).items[1].status, 'in_progress');
+  void write;
 });
