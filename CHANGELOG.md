@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.18 - 2026-12-08
+
+- `queue-pause` and `queue-resume`: a paused queue still accepts requests but takes no task (scheduler ticks, route wrappers, `run-queue` and drains return `paused`); a running task finishes. `queue-pause --wait` waits until nothing is active, for upgrades. `queue-status`, the dashboard and routed chat requests show the pause, and a paused scheduler tick leaves the schedule as it was.
+
 ## 0.16.17 - 2026-12-08
 
 - An amendment that arrives after the newest checkpoint (before the run ends) is counted: the task stops for a human review instead of completing without it.

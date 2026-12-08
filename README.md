@@ -117,14 +117,33 @@ isolated git worktree.
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.17
+npm install -g taskforce-loop-engineering@0.16.18
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.17 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.18 loop-engineering --help
 ```
+
+### Upgrading while loops run
+
+An upgrade never stops a running task: the runner keeps the code it started
+with, and the next scheduler tick uses the new version. To upgrade with
+nothing running (recommended before reinstalling an integration), pause the
+queue first. A paused queue still accepts requests but takes no task; a task
+already running finishes.
+
+```bash
+loop-engineering queue-pause --queue <name> --reason upgrade --wait
+npm install -g taskforce-loop-engineering@0.16.18
+loop-engineering queue-resume --queue <name>
+```
+
+`--wait` returns once no task is active (exit 1 after `--timeout-ms`, one hour
+by default). `queue-status` and the dashboard show a paused queue, and a chat
+request routed while paused says it runs after the resume. A paused scheduler
+tick changes nothing, so its schedule picks up where it was.
 
 ## OpenClaw conversation installer
 

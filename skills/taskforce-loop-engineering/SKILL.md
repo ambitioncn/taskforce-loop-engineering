@@ -26,26 +26,26 @@ Official distribution:
 - license: Apache-2.0
 - runtime requirement: Node.js 22 or newer
 
-Every install command below pins the exact package version this skill was released with, `0.16.17`, which is built from the `v0.16.17` tag of the official repository (`https://github.com/ambitioncn/taskforce-loop-engineering/tree/v0.16.17`). Review that source before installing. Do not drop the version, and do not switch to `@latest` or an unpinned `npx`, which download and run whatever version is newest when the command runs. To use a newer version, install the version a newer release of this skill pins, after reviewing its source.
+Every install command below pins the exact package version this skill was released with, `0.16.18`, which is built from the `v0.16.18` tag of the official repository (`https://github.com/ambitioncn/taskforce-loop-engineering/tree/v0.16.18`). Review that source before installing. Do not drop the version, and do not switch to `@latest` or an unpinned `npx`, which download and run whatever version is newest when the command runs. To use a newer version, install the version a newer release of this skill pins, after reviewing its source.
 
 Install the CLI globally from npm:
 
 ```bash
 node --version
-npm install -g taskforce-loop-engineering@0.16.17
+npm install -g taskforce-loop-engineering@0.16.18
 loop-engineering --help
 ```
 
 For a temporary read-only invocation without a global install:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.17 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.18 loop-engineering --help
 ```
 
 For source-based development, clone the official repository and install its dependencies:
 
 ```bash
-git clone --branch v0.16.17 --depth 1 https://github.com/ambitioncn/taskforce-loop-engineering.git
+git clone --branch v0.16.18 --depth 1 https://github.com/ambitioncn/taskforce-loop-engineering.git
 cd taskforce-loop-engineering
 npm install
 npm run check
@@ -303,6 +303,8 @@ loop-engineering summarize --root <workspace> --limit 20
 loop-engineering route-message --root <workspace> --message "<message>" --queue <queue> --route --confirm-execute [--supersede-active | --amend-active] [source options]
 loop-engineering queue-status --root <workspace> --queue <queue>
 loop-engineering queue-peek --root <workspace> --queue <queue>
+loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrade] [--wait]   # before upgrading; requests still queue
+loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json
 loop-engineering queue-revision-next --root <workspace> --queue <queue> --task-id <id>
 loop-engineering queue-lineage --root <workspace> --queue <queue> --task-id <id>
