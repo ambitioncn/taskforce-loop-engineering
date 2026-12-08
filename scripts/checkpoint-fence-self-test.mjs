@@ -8,6 +8,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, queueRequeue, runQueueOnce } from '../lib/core.mjs';
+import { reserveCheckpointId } from '../lib/checkpoint-fence.mjs';
 
 // The worker writes the assigned checkpoint (status from STATUS, or nothing
 // when SKIP=1) and remembers where, so the test can play the late writer.
@@ -88,4 +89,37 @@ await writeFile(${JSON.stringify(oldId)}, JSON.stringify({ task_id: ${JSON.strin
   const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
   assert.equal(judgement.fenced_checkpoints?.[0]?.action, 'kept');
   assert.match(judgement.residual_risks.join(' '), /Checkpoint fence: .* kept/);
+});
+
+test('a worker that rewrites the same checkpoint file every run is judged on its new content', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-fixed-file-');
+  assert.notEqual((await runQueueOnce(root, options)).status, 'completed', 'run 1 blocked');
+  const first = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  await queueRequeue(root, 'q', task.id);
+  const rewriter = path.join(root, 'rewrite.mjs');
+  await writeFile(rewriter, `import { readFile, writeFile } from 'node:fs/promises';
+const cp = JSON.parse(await readFile(${JSON.stringify(first)}, 'utf8'));
+await writeFile(${JSON.stringify(first)}, JSON.stringify({ ...cp, status: 'ready_for_acceptance', blockers: [], created_at: new Date().toISOString(), sequence: 99 }));`);
+  const second = await runQueueOnce(root, { ...options, dispatcher: `node '${rewriter}'` });
+  assert.equal(second.status, 'completed', 'its own rewrite during the run counts');
+  const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+  assert.equal(judgement.fenced_checkpoints?.[0]?.action, 'kept');
+});
+
+test('a run that ended without a judgement keeps its id reserved; a late write under it is moved aside', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-lease-');
+  // As if a run was dispatched with cp1 and lost its lease (no judgement).
+  await reserveCheckpointId(taskDir, 'cp1.json', { runId: 'lost-run' });
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  const assigned = path.basename((await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim());
+  assert.notEqual(assigned, 'cp1.json', 'the lost run\'s id is not handed out again');
+  const fence = JSON.parse(await readFile(path.join(taskDir, 'checkpoint-fence/fence.json'), 'utf8'));
+  assert.equal(fence.sealed['cp1.json']?.absent, true, 'sealed as absent when the next run started');
+  assert.equal(fence.reserved['cp1.json'], undefined);
+  await lateCheckpoint(path.join(taskDir, 'checkpoints/cp1.json'), { task_id: task.id });
+  await queueRequeue(root, 'q', task.id);
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  assert.equal(await readFile(path.join(taskDir, 'checkpoints/cp1.json')).catch(() => null), null, 'moved aside');
 });

@@ -1717,7 +1717,7 @@ Advanced compatibility commands:
   loop-engineering project-item-review --project project --item id --verdict accept|reject --reason text [--root <workspace>] [--json]   (the queued review task only)
   loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
-  loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
+  loop-engineering route-message --message "User message" [--queue name] [--route --confirm-execute] [--supersede-active | --amend-active [--items ID,ID]] [--source-channel name --source-target id --source-account id --source-message-id id --source-reply-to id] [--root <workspace>] [--json]
   loop-engineering run-queue --config configs/loops/queues/name.json [--progress-notify-command "command"] [--root <workspace>]
   loop-engineering run-queue --queue name --dispatcher "command" [--preflight-config configs/loops/name.json] [--root <workspace>]
   loop-engineering run-queue-drain --config configs/loops/queues/name.json [--max-tasks 100] [--root <workspace>]
@@ -2091,7 +2091,11 @@ async function projectItemCommand(args, action) {
     : action === 'review' ? await projectItemReview(args.root, args)
       : await projectItemDecide(args.root, args);
   if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
-  if (action === 'submit') console.log(`${result.project} ${result.item}: submission ${result.submission.sequence} is pending review (${result.tier === 'auto' ? 'local item: the reviewer decides' : 'the owner decides after the review'}); review task ${result.reviewTaskId}.`);
+  if (action === 'submit') {
+    console.log(`${result.project} ${result.item}: submission ${result.submission.sequence} is pending review (${result.tier === 'auto' ? 'local item: the reviewer decides' : 'the owner decides after the review'}); review task ${result.reviewTaskId}.`);
+    const pause = await readQueuePause(args.root, result.submission.reviewTask.queue).catch(() => null);
+    if (pause) console.log(`note: queue ${result.submission.reviewTask.queue} is paused; the review runs after queue-resume.`);
+  }
   else console.log(`${result.project} ${result.item}: ${result.state}${result.applied ? `; applied to the project files${result.applied.manualUpdates.length ? ` (update by hand: ${result.applied.manualUpdates.join(', ')})` : ''}` : ''}.`);
   return 0;
 }
@@ -2123,6 +2127,7 @@ async function projectStatusCommand(args) {
       for (const entry of result.consistency.reconciliation.pending) console.log(`    - ${entry.taskId} #${entry.sequence}${entry.items?.length ? ` [${entry.items.join(', ')}]` : ''}: ${entry.instruction}`);
     }
     for (const conflict of result.consistency?.conflicts ?? []) console.log(`  conflict: ${conflict.id} is ${conflict.backlogStatus} in the backlog but unmet in ${conflict.completionRecord}`);
+    for (const entry of result.itemReviews ?? []) console.log(`  item ${entry.item}: ${entry.state} (${entry.tier === 'auto' ? 'local item' : 'owner decides'}, submission ${entry.submission}${entry.state === 'pending_review' ? `, review task ${entry.reviewTaskId}` : ''}${entry.recommendation ? `, reviewer: ${entry.recommendation.verdict}` : ''})`);
     if (result.needsAttention.length) console.log(`  needs attention: ${result.needsAttention.join(', ')}`);
     for (const action of result.nextActions) console.log(`  next: ${action}`);
   }
@@ -2146,7 +2151,7 @@ async function routeMessageCommand(args) {
     ? await routeLoopMessage(args.root, args)
     : classifyLoopMessage(args.message);
   // A request queued while the queue is paused waits for queue-resume: say so.
-  if (args.route && args.queue && ['enqueued', 'supersede_requested'].includes(result.action)) {
+  if (args.route && args.queue && ['enqueued', 'supersede_requested', 'finished_task_amended'].includes(result.action)) {
     const pause = await readQueuePause(args.root, args.queue).catch(() => null);
     if (pause) result.queuePaused = { pausedAt: pause.pausedAt ?? null, reason: pause.reason ?? null };
   }
@@ -2154,8 +2159,8 @@ async function routeMessageCommand(args) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(`intent: ${result.intent}`);
-    console.log(`risk: ${result.risk}`);
-    console.log(`enqueue: ${result.enqueue ? 'yes' : 'no'}`);
+    if (result.risk !== undefined) console.log(`risk: ${result.risk}`);
+    if (result.intent !== 'reply') console.log(`enqueue: ${result.enqueue ? 'yes' : 'no'}`);
     if (result.action) console.log(`action: ${result.action}`);
     if (result.file) console.log(`task: ${result.file}`);
     // One line a person (or the chat agent relaying it) can read, in the
@@ -2168,7 +2173,7 @@ async function routeMessageCommand(args) {
       supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
       active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
       item_decided: zh ? '已记录对条目的决定。' : 'Item decision recorded.',
-      item_decision_refused: zh ? '没有记录这个决定（原因见上）。' : 'The item decision was not recorded (see reason).',
+      item_decision_refused: zh ? '没有记录这个决定（原因见下）。' : 'The item decision was not recorded (reason below).',
       finished_task_amended: zh ? '已补充到上一个已结束的任务，并重新排队执行。' : 'Added to the last finished task as an amendment; it is queued to run again.',
       summarize: zh ? '这是状态查询，没有入队。' : 'A status question: nothing was queued.',
       handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
@@ -2178,6 +2183,8 @@ async function routeMessageCommand(args) {
     };
     const note = result.action ? notes[result.action] : null;
     if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
+    if (result.action === 'item_decided') console.log(`${zh ? '条目' : 'item'}: ${result.project}:${result.item} ${result.state}${result.applied ? (zh ? '，已写入项目文件' : '; applied to the project files') : ''}${result.applied?.manualUpdates?.length ? (zh ? `（需手动更新：${result.applied.manualUpdates.join(', ')}）` : ` (update by hand: ${result.applied.manualUpdates.join(', ')})`) : ''}`);
+    if (result.action === 'item_decision_refused') console.log(`${zh ? '原因' : 'reason'}: ${result.reason}`);
     if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
   }
   return 0;
