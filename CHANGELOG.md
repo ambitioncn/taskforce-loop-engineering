@@ -31,6 +31,9 @@ From a field report of a long project that kept stopping on items already settle
 - An amendment with nothing running or queued reaches the newest task the same conversation and account finished in the last 24 hours, when the message opens with the amendment, and queues it again (`finished_task_amended`); the wrappers start it right away. Approving that task's earlier review is refused while it runs again. Chat amendments of running or queued tasks also need the same conversation and account. Item review tasks are never amended or superseded.
 
 ### Other
+- A chat request supersedes only a task from its own conversation and account; another conversation's task (running, or waiting for its own answer) is left alone and the new request queues behind it (it used to be replaced). The local CLI is unchanged.
+- `queue-scheduler-tick` on a paused queue prints that it is paused instead of failing (`Cannot read properties of null`).
+- Structured blockers read as text in finished-task notifications (`deploy to production: owner approval`), not `[object Object]`.
 - Worker command lines give the CLI's full path and `--root`, carry no item text, and are quoted for the shell.
 - `route-message` prints item decisions and refusal reasons (in Chinese in zh queues); chat agents are told to pass `LOOP ITEM` replies to route unchanged; `queue-terminal-notify` no longer lists already-notified tasks.
 
