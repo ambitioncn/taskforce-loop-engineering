@@ -33,7 +33,7 @@ test('a local-only item is accepted by its independent review and applied with a
   assert.equal(submitted.state, 'pending_review'); assert.equal(submitted.tier, 'auto');
   const reviewTask = await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`);
   assert.deepEqual({ ...reviewTask.itemReview, request: undefined }, { project: 'ops', item: 'OPS-1', sequence: 1, request: undefined });
-  assert.match(reviewTask.body, /bin\/loop-engineering\.mjs" project-item-review --root ".*" --project ops --item "OPS-1" --task-id /);
+  assert.match(reviewTask.body, /bin[\\/]loop-engineering\.mjs" project-item-review --root ".*" --project ops --item "OPS-1" --task-id /);
   assert.ok(reviewTask.body.includes(`--task-id ${submitted.reviewTaskId} `), 'its own id, filled in');
   await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-1', verdict: 'accept', reason: 'ok', taskId: submitted.reviewTaskId }), /is not running/, 'a queued review task records nothing');
   await running(root, submitted.reviewTaskId);
