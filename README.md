@@ -645,7 +645,7 @@ loop-engineering project-reconcile --root /path/to/workspace --project launch-si
 
 `project-status` also reports an item the backlog calls done that the
 terminal contract or acceptance ledger still lists as unmet
-(`completion_record_conflict`). `consistency.drift` keeps its narrow meaning:
+(`completion_record_conflict`); submit such an item for review to settle it. `consistency.drift` keeps its narrow meaning:
 the registry and the backlog file disagree on an item's presence, `status` or
 `required`.
 
@@ -657,8 +657,8 @@ decision, never because a worker says so:
 ```bash
 # The worker (or a person) submits evidence; the item becomes pending_review
 loop-engineering project-item-submit --project launch-site --item OPS-2 --evidence reports/metrics.txt,reports/download.log --summary "live /metrics and a download from the release"
-# A separate review task is queued automatically; it records its verdict
-loop-engineering project-item-review --project launch-site --item OPS-2 --verdict accept --reason "clause 1: reports/metrics.txt ..."
+# A separate review task is queued automatically; from its own run it records its verdict
+loop-engineering project-item-review --request runtime/loops/projects/launch-site/item-reviews/requests/OPS-2.1.json --verdict accept --reason "clause 1: reports/metrics.txt ..."
 # For owner items, the owner decides (or replies LOOP ITEM launch-site:OPS-2 accept|reject <reason>)
 loop-engineering project-item-decide --project launch-site --item OPS-2 --decision accept
 ```
@@ -668,9 +668,11 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   `humanGateRequired: false` is accepted by its review; any other item gets the
   reviewer's recommendation and waits for the owner (`project-status` reports
   `item_decision_required`, and the review task's notice says how to decide).
-- **Independence**: only the review task queued for that submission records
-  the verdict, from its own run (it must be running), never the task that
-  submitted; a worker whose `LOOP_TASK_ID` differs cannot claim to be it. The review task
+- **Independence**: only the run of the review task queued for that
+  submission records the verdict: the runner gives that run a one-time token
+  (`LOOP_ITEM_REVIEW_TOKEN`), never the task that submitted. Owner decisions
+  (`project-item-decide`, `project-reconcile --no-change`) refuse inside a loop
+  worker and need an interactive terminal; from chat, reply `LOOP ITEM`. The review task
   is a read-only single task (L1, no gate of its own); the item's text stays in
   its request file under `runtime/loops/projects/<project>/item-reviews/`.
 - **Chat decisions** come only from the account and conversation that
@@ -690,10 +692,12 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   writes a receipt.
 - Items under review are listed to project workers as not development work.
 
-With nothing running or queued, an amendment from a conversation reaches the
-newest task that conversation finished (in `failed/` or `done/`) and queues it
-again (`finished_task_amended`); a task waiting for an answer, or canceled, is
-not taken over.
+With nothing running or queued, an amendment that opens the message, from the
+same conversation and account, reaches the newest task that conversation
+finished in the last 24 hours (in `failed/` or `done/`) and queues it again
+(`finished_task_amended`); a task waiting for an answer, or canceled, is not
+taken over, and approving that task's earlier review is refused while it runs
+again.
 
 For an existing project that should relay from one accepted scoped task to the
 next local item, opt in with `queues[].autostart: true` and an authoritative
@@ -1032,13 +1036,15 @@ review, final judgement, and revision request status.
 Workers write their checkpoint straight to `LOOP_CHECKPOINTS_DIR`. A worker
 can outlive its run (a dispatcher that timed out while its agent session keeps
 going), so when a run is judged the runner seals its checkpoints in
-`tasks/<id>/checkpoint-fence/`: a sealed checkpoint changed later is restored,
+`tasks/<id>/checkpoint-fence/`: a sealed checkpoint changed between runs is restored,
 and a file written between runs under the id the run was assigned but never
 wrote is moved to `checkpoint-fence/stale/` (that id is not handed out again;
 a worker that names its own ids and reuses one during its own run is kept and
 reported). The next final judgement lists such changes in `fenced_checkpoints`
-and its residual risks. Nothing changes for workers, and checkpoints from before the fence
-existed are kept as they are.
+and its residual risks. A change made while a later run is going is kept and
+reported, not undone. `queue-acceptance-refresh` seals what it judged, so an
+operator's hand edit stays. Nothing changes for workers, and checkpoints from
+before the fence existed are kept as they are.
 
 During intake, the runner searches recent queue runs as a compact local error
 and success library. Similar failed runs are written to `task_contract.json` as

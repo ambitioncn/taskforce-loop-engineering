@@ -359,6 +359,7 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
   };
   Object.assign(messages, {
     nothingPending: text(language, 'Nothing is waiting for you.', '没有需要你处理的任务。'),
+    items: text(language, 'Project items waiting for your decision (reply with route):', '等你决定的项目条目（用 route 回复）：'),
     review: text(language, 'Waiting for your review (approve, or request changes):', '等待你验收（批准或要求修改）：'),
     question: text(language, 'Waiting for your answer (answer --gate-id <gate> --input "<answer>"):', '等待你回答（answer --gate-id <问题编号> --input "<回答>"）：'),
     blocked: text(language, 'Stopped and needs you (read the reason; revise --task-id <id> starts another round):', '已停止，需要你处理（看原因；revise --task-id <id> 再改一轮）：')
@@ -434,15 +435,24 @@ if (command === 'route') {
   const review = stopped.filter((task) => task.status === 'ready_for_human_review');
   const blocked = stopped.filter((task) => task.status !== 'ready_for_human_review');
   const judgement = async (task) => { try { return JSON.parse(await readFile(queueDir + '/tasks/' + task.id + '/final_judgement.json', 'utf8')); } catch { return null; } };
-  const list = { questions: gates.map((gate) => ({ gate_id: gate.gate_id, task_id: gate.task_id, request: gate.request ?? gate.needed ?? null })), review: [], blocked: [] };
+  const list = { questions: gates.map((gate) => ({ gate_id: gate.gate_id, task_id: gate.task_id, request: gate.request ?? gate.needed ?? null })), review: [], blocked: [], items: [] };
+  // Project items the reviewer recommended, waiting for the person's decision.
+  for (const project of await readdir('runtime/loops/projects').catch(() => [])) {
+    for (const state of await readJsonFiles('runtime/loops/projects/' + project + '/item-reviews')) {
+      if (state.state !== 'awaiting_owner_decision') continue;
+      const review = state.submissions?.at(-1)?.reviews?.at(-1) ?? null;
+      list.items.push({ project, item: state.item, recommendation: review?.verdict ?? null, reason: review?.reason ?? null, reply: 'LOOP ITEM ' + project + ':' + state.item + ' accept' });
+    }
+  }
   for (const task of review) list.review.push({ task_id: task.id, title: task.title, reasons: (await judgement(task))?.reasons ?? [] });
   for (const task of blocked) list.blocked.push({ task_id: task.id, title: task.title, status: task.status, reasons: (await judgement(task))?.reasons ?? [] });
   if (rest.includes('--json')) console.log(JSON.stringify(list, null, 2));
-  else if (!list.questions.length && !list.review.length && !list.blocked.length) console.log(messages.nothingPending);
+  else if (!list.questions.length && !list.review.length && !list.blocked.length && !list.items.length) console.log(messages.nothingPending);
   else {
     if (list.questions.length) { console.log(messages.question); for (const item of list.questions) console.log('- gate ' + item.gate_id + ': ' + (typeof item.request === 'string' ? item.request : JSON.stringify(item.request))); }
     if (list.review.length) { console.log(messages.review); for (const item of list.review) console.log('- task ' + item.task_id + ' (' + item.title + '): ' + item.reasons.join(' ')); }
     if (list.blocked.length) { console.log(messages.blocked); for (const item of list.blocked) console.log('- task ' + item.task_id + ' (' + item.title + ', ' + item.status + '): ' + item.reasons.join(' ')); }
+    if (list.items.length) { console.log(messages.items); for (const item of list.items) console.log('- ' + item.project + ':' + item.item + ' (' + (item.recommendation ?? '?') + (item.reason ? ': ' + item.reason : '') + ') -> ' + item.reply + ' | ' + item.reply.replace(/ accept$/, ' reject <reason>')); }
   }
 } else if (command === 'approve' || command === 'request-changes') {
   const taskId = option('--task-id'); const comment = option('--comment');
@@ -516,7 +526,7 @@ Loop Engineering 把任务放进当前工作区的队列；一个系统后台任
 - 用户问进度、问有没有要处理的事，或者某个任务迟迟没有完成时，运行 \`node scripts/loops/workbuddy-loop.mjs pending\`，把结果如实告诉用户。
 - 等待验收：代码类任务完成后会停下等用户验收。把原因和改动摘要告诉用户；用户明确同意后才运行 \`node scripts/loops/workbuddy-loop.mjs approve --task-id <id>\`；用户要修改时运行 \`node scripts/loops/workbuddy-loop.mjs request-changes --task-id <id> --comment "<修改要求>"\`。
 - 等待回答：任务在等用户回答问题或授权。把问题原样告诉用户，用户回答后运行 \`node scripts/loops/workbuddy-loop.mjs answer --gate-id <id> --input "<用户的回答>"\`。
-- 项目条目等你决定：用户回复 \`LOOP ITEM <项目>:<条目> accept\`（或 \`reject <原因>\`）时，原样运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<这条回复>"\`。查看哪些条目在等决定：\`loop-engineering project-status --project <项目>\`。
+- 项目条目等你决定：用户回复 \`LOOP ITEM <项目>:<条目> accept\`（或 \`reject <原因>\`）时，原样运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<这条回复>"\`。\`pending\` 也会列出等你决定的条目和要回复的内容。
 - 已停止：\`pending\` 会列出原因。需要再改一轮（验证或验收没通过）时，用户同意后运行 \`node scripts/loops/workbuddy-loop.mjs revise --task-id <id>\`。
 - 永远不要替用户批准、回答或授权。
 
@@ -551,7 +561,7 @@ Loop Engineering queues tasks in the current workspace; a system background job 
 - When the user asks about progress or whether anything needs them, or a task seems not to finish, run \`node scripts/loops/workbuddy-loop.mjs pending\` and tell the user what it says.
 - Waiting for review: a code task stops for the user to accept it when it is done. Tell the user the reasons and what changed; only after they explicitly agree, run \`node scripts/loops/workbuddy-loop.mjs approve --task-id <id>\`; if they want changes, run \`node scripts/loops/workbuddy-loop.mjs request-changes --task-id <id> --comment "<what to change>"\`.
 - Waiting for an answer: the task needs an answer or an authorization. Give the user the question as it is; after they answer, run \`node scripts/loops/workbuddy-loop.mjs answer --gate-id <id> --input "<their answer>"\`.
-- A project item waiting for the user's decision: when the user replies \`LOOP ITEM <project>:<item> accept\` (or \`reject <reason>\`), run \`node scripts/loops/workbuddy-loop.mjs route --message "<that reply>"\` unchanged. See which items wait: \`loop-engineering project-status --project <project>\`.
+- A project item waiting for the user's decision: when the user replies \`LOOP ITEM <project>:<item> accept\` (or \`reject <reason>\`), run \`node scripts/loops/workbuddy-loop.mjs route --message "<that reply>"\` unchanged. \`pending\` also lists the items waiting for a decision and the reply to send.
 - Stopped: \`pending\` gives the reason. When it needs another round (verification or acceptance failed), run \`node scripts/loops/workbuddy-loop.mjs revise --task-id <id>\` once the user agrees.
 - Never approve, answer or authorize on the user's behalf.
 

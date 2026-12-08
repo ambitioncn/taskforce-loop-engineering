@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { enqueueTask, queueRequeue, runQueueOnce } from '../lib/core.mjs';
+import { enqueueTask, queueHumanDecision, queueRequeue, refreshTaskAcceptance, routeLoopMessage, runQueueOnce } from '../lib/core.mjs';
 import { reserveCheckpointId } from '../lib/checkpoint-fence.mjs';
 
 // The worker writes the assigned checkpoint (status from STATUS, or nothing
@@ -122,4 +122,32 @@ test('a run that ended without a judgement keeps its id reserved; a late write u
   process.env.SKIP = '1';
   try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
   assert.equal(await readFile(path.join(taskDir, 'checkpoints/cp1.json')).catch(() => null), null, 'moved aside');
+});
+
+test("an operator's hand edit judged by queue-acceptance-refresh is not undone by the next run", async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-operator-');
+  await runQueueOnce(root, options);
+  const assigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  const fixed = { ...JSON.parse(await readFile(assigned, 'utf8')), status: 'ready_for_acceptance', blockers: [] };
+  await writeFile(assigned, JSON.stringify(fixed));
+  await refreshTaskAcceptance(root, { queue: 'q', taskId: task.id });
+  // The refresh sealed the edited bytes: a later enforcement keeps them.
+  const { createHash } = await import('node:crypto');
+  const fence = JSON.parse(await readFile(path.join(taskDir, 'checkpoint-fence/fence.json'), 'utf8'));
+  assert.equal(fence.sealed[path.basename(assigned)].sha256, createHash('sha256').update(await readFile(assigned)).digest('hex'));
+  const { enforceCheckpointFence } = await import('../lib/checkpoint-fence.mjs');
+  assert.deepEqual(await enforceCheckpointFence(taskDir, path.dirname(assigned)), []);
+  assert.equal(JSON.parse(await readFile(assigned, 'utf8')).status, 'ready_for_acceptance', 'the edit stays');
+  void options;
+});
+
+test('approving a review is refused once an amendment queued the task again', async () => {
+  const { root, task, options } = await setup('loop-fence-approve-');
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  void source;
+  process.env.STATUS = 'ready_for_acceptance';
+  try { await runQueueOnce(root, options); } finally { delete process.env.STATUS; }
+  const amended = await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q', message: 'continue the current loop: also cover Windows' });
+  assert.equal(amended.action, 'finished_task_amended');
+  await assert.rejects(queueHumanDecision(root, 'q', task.id, { decision: 'approve' }), /queued to run again after its review/);
 });

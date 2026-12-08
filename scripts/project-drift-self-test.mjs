@@ -69,6 +69,16 @@ test('a phase record is not settled when the clocks contradict each other', asyn
   assert.equal((await judge([phase, done])).judgement.outcome, 'needs_revision');
 });
 
+test('boundaries needed later are reported, and a checkpoint blocked only by them is told to mark itself ready', async () => {
+  const later = { action: 'deploy to production', required_authority: 'owner approval', authorization_state: 'missing', needed_when: 'after_acceptance' };
+  const { judgement } = await judge([cp({ blockers: [later] })]);
+  assert.equal(judgement.outcome, 'ready_to_apply');
+  assert.deepEqual(judgement.later_boundaries, ['deploy to production (after_acceptance; needs owner approval)']);
+  assert.match(judgement.residual_risks.join(' '), /Needed later, not authorized by this acceptance: deploy to production/);
+  const { review } = await judge([cp({ status: 'blocked', blockers: [later] })]);
+  assert.match(JSON.stringify((await review('cp1')).failed), /its only blockers are needed later .* mark it ready_for_acceptance/);
+});
+
 test('verification given as an object says it must be an array', async () => {
   const { judgement, review } = await judge([cp({ verification: { tests: 'passed' } })]);
   assert.equal(judgement.outcome, 'needs_revision');
@@ -112,7 +122,7 @@ await writeFile(${JSON.stringify(path.join(root, 'plan-seen.json'))}, JSON.strin
   await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const seen = JSON.parse(await readFile(path.join(root, 'plan-seen.json'), 'utf8'));
   assert.equal(seen.project_reconciliation?.required, true);
-  assert.match(seen.supplemental_instructions.join(' '), /project-reconcile --root ".*" --project ops/);
+  assert.match(seen.supplemental_instructions.join(' '), /project-reconcile --root ["'].*["'] --project ops/);
   // Nothing changed: refused unless told no change was needed.
   await assert.rejects(projectReconcile(root, { project: 'ops' }), /None of the project's authoritative files .* changed/);
   await write('state/terminal.json', { status: 'in_progress', unmet: ['OPS-2', 'OPS-3'], blockers: [], scope: { 'OPS-2': 'fail-closed/manual recovery; monitoring deferred' } });
@@ -141,7 +151,7 @@ test('an item done in the backlog but unmet in the terminal contract is a confli
   const status = await projectStatus(root, { project: 'ops' });
   assert.deepEqual(status.consistency.conflicts.map((item) => item.id), ['OPS-2']);
   assert.ok(status.needsAttention.includes('completion_record_conflict'));
-  assert.match(status.nextActions.join(' '), /independently reviewed/);
+  assert.match(status.nextActions.join(' '), /submit each for review \(project-item-submit/);
 });
 
 test('amending when nothing runs reaches the last finished task from the conversation and runs it again', async () => {
