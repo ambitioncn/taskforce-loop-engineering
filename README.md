@@ -669,11 +669,18 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   reviewer's recommendation and waits for the owner (`project-status` reports
   `item_decision_required`, and the review task's notice says how to decide).
 - **Independence**: only the review task queued for that submission records
-  the verdict (`LOOP_TASK_ID`), never the task that submitted. The review task
+  the verdict, from its own run (it must be running), never the task that
+  submitted; a worker whose `LOOP_TASK_ID` differs cannot claim to be it. The review task
   is a read-only single task (L1, no gate of its own); the item's text stays in
   its request file under `runtime/loops/projects/<project>/item-reviews/`.
-- **Chat decisions** come only from the conversation that submitted the item;
-  an item submitted from the CLI is decided at the CLI.
+- **Chat decisions** come only from the account and conversation that
+  submitted the item (an item submitted from the CLI, or from a conversation
+  without an account, is decided at the CLI). A loop worker cannot decide
+  items. The owner may decide before the review finishes; the queued review
+  task is then canceled.
+- **Review tasks** are system tasks: a chat amendment or a new request never
+  amends or supersedes one. Their instructions give the CLI's full path,
+  `--root` and their own task id.
 - **Rejections** need a reason (the clause and what is missing). The next
   development plan of the project carries it, with how to resubmit.
 - **Accepting** checks that the evidence files and the backlog item are

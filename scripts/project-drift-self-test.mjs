@@ -62,6 +62,13 @@ test('a status-only phase record is settled by a later accepted checkpoint of th
   assert.equal(realFailure.judgement.outcome, 'needs_revision', 'a real failed check is never settled this way');
 });
 
+test('a phase record is not settled when the clocks contradict each other', async () => {
+  const t0 = Date.now();
+  const phase = cp({ checkpoint_id: 'p1', status: 'in_progress', sequence: 5, created_at: new Date(t0).toISOString() });
+  const done = cp({ checkpoint_id: 'p2', sequence: 4, created_at: new Date(t0 + 1000).toISOString() });
+  assert.equal((await judge([phase, done])).judgement.outcome, 'needs_revision');
+});
+
 test('verification given as an object says it must be an array', async () => {
   const { judgement, review } = await judge([cp({ verification: { tests: 'passed' } })]);
   assert.equal(judgement.outcome, 'needs_revision');
@@ -105,7 +112,7 @@ await writeFile(${JSON.stringify(path.join(root, 'plan-seen.json'))}, JSON.strin
   await runQueueOnce(root, { queue: 'opsq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const seen = JSON.parse(await readFile(path.join(root, 'plan-seen.json'), 'utf8'));
   assert.equal(seen.project_reconciliation?.required, true);
-  assert.match(seen.supplemental_instructions.join(' '), /project-reconcile --project ops/);
+  assert.match(seen.supplemental_instructions.join(' '), /project-reconcile --root ".*" --project ops/);
   // Nothing changed: refused unless told no change was needed.
   await assert.rejects(projectReconcile(root, { project: 'ops' }), /None of the project's authoritative files .* changed/);
   await write('state/terminal.json', { status: 'in_progress', unmet: ['OPS-2', 'OPS-3'], blockers: [], scope: { 'OPS-2': 'fail-closed/manual recovery; monitoring deferred' } });

@@ -194,6 +194,8 @@ loop-engineering queue-peek --queue <installed-queue> --root . --json
 
 If the managed wrapper or queue configuration is absent, stop and run the platform installer/doctor workflow above. Product names, personal agent names, and host-specific dispatchers belong in local workspace instructions, never in this distributed skill.
 
+Replies that start with `LOOP ` (`LOOP <task:checkpoint> <answer>` to a question, `LOOP ITEM <project>:<item> accept|reject <reason>` to decide a project item) go to `route-message` unchanged; never answer or rewrite them yourself.
+
 Pass the original request faithfully. Preserve source channel, target, account, message id, and reply-to metadata so progress, human gates, and terminal results return to the originating conversation. Missing delivery routing must fail closed.
 
 ## Context Budget and Durable Handoff
@@ -307,7 +309,7 @@ loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrad
 loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering project-status --root <workspace> --project <project>   # reconciliation_required: update the project files, then project-reconcile
 loop-engineering project-reconcile --root <workspace> --project <project> --note "<what changed>" [--no-change]
-loop-engineering project-item-submit --root <workspace> --project <project> --item <id> --evidence <file,file> --summary "<what it shows>"   # never mark items accepted yourself
+loop-engineering project-item-submit --root <workspace> --project <project> --item <id> --evidence <file,file> --summary "<what it shows>" [--replace]   # never mark items accepted yourself
 loop-engineering project-item-decide --root <workspace> --project <project> --item <id> --decision accept|reject [--reason "<clause and what is missing>"]
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json
 loop-engineering queue-revision-next --root <workspace> --queue <queue> --task-id <id>

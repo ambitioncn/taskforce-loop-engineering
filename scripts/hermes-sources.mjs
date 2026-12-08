@@ -75,7 +75,8 @@ if (command === 'route') {
   const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
   const added = [...inboxTasks()].some((name) => !before.has(name));
-  if (!routeCode && !queueOnly && !amendment && added) await launchWorker();
+  // An amendment adds a task only when it requeues a finished one: run it.
+  if (!routeCode && !queueOnly && added) await launchWorker();
   const runCode = routeCode;
   const humanCode = await run(['queue-human-input-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
   const terminalCode = await run(['queue-terminal-notify', '--queue', ${JSON.stringify(queue)}, '--notify-command', 'node scripts/loops/hermes-loop-notify.mjs']);
