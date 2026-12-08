@@ -36,7 +36,7 @@ test('a local-only item is accepted by its independent review and applied with a
   assert.equal(submitted.state, 'pending_review'); assert.equal(submitted.tier, 'auto');
   const reviewTask = await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`);
   assert.deepEqual({ ...reviewTask.itemReview, request: undefined }, { project: 'ops', item: 'OPS-1', sequence: 1, request: undefined });
-  assert.match(reviewTask.body, /loop-engineering\.mjs'? project-item-review --root .* --request '?runtime\/loops\/projects\/ops\/item-reviews\/requests\/OPS-1\.1\.json/);
+  assert.match(reviewTask.body, /loop-engineering\.mjs["']? project-item-review --root .* --request ["']?runtime\/loops\/projects\/ops\/item-reviews\/requests\/OPS-1\.1\.json/);
   assert.doesNotMatch(reviewTask.body, /--item/, 'no item text on the command line');
   // Nobody without the review run's token records a verdict: not before the
   // review runs, not with the review task's id, not with a guessed token.
@@ -179,7 +179,8 @@ test('end to end: the runner gives the review run its token and the worker recor
   const { runQueueOnce } = await import('../lib/core.mjs');
   const submitted = await projectItemSubmit(root, { project: 'ops', item: 'OPS-20', evidence: 'evidence/metrics.txt' });
   const request = (await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`)).itemReview.request;
-  const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '../bin/loop-engineering.mjs');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
   const worker = path.join(root, 'reviewer.mjs');
   await writeFile(worker, `import { execFileSync } from 'node:child_process';
 execFileSync(process.execPath, [${JSON.stringify(cli)}, 'project-item-review', '--root', ${JSON.stringify(root)}, '--request', ${JSON.stringify(request)}, '--verdict', 'accept', '--reason', 'clause 1: evidence/metrics.txt'], { stdio: 'inherit' });`);
