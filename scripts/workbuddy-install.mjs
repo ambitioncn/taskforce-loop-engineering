@@ -79,7 +79,10 @@ async function main() {
   // WorkBuddy runs on macOS and Windows; the scheduled job is a launchd
   // LaunchAgent or a Task Scheduler task.
   const platform = args.platform ?? process.platform;
-  if (!PLATFORMS.includes(platform)) throw new Error('The WorkBuddy integration supports macOS and Windows: it schedules the queue with launchd or Task Scheduler.');
+  // Windows is no longer supported (0.16.11-0.16.18 installed there); the
+  // manager still uninstalls such an install.
+  if (platform === 'win32') throw new Error('The WorkBuddy integration supports macOS only: Windows is no longer supported (0.16.18 was the last version for it). On Windows, use WSL, or stay on 0.16.18; uninstall an existing integration with loop-engineering-workbuddy-manage --action uninstall --confirm-uninstall.');
+  if (!PLATFORMS.includes(platform)) throw new Error('The WorkBuddy integration supports macOS only: it schedules the queue with launchd.');
   if (platform !== process.platform && args.schedulerBin === null) throw new Error('--platform for another platform needs --scheduler-bin.');
   safeId(args.queue, 'queue');
   args.codebuddyBin = await resolveExecutable(args.codebuddyBin, 'Install the CodeBuddy CLI with `npm install -g @tencent-ai/codebuddy-code`, run `codebuddy` once and type /login, or pass --codebuddy-bin.');

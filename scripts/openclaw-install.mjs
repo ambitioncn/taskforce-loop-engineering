@@ -178,6 +178,8 @@ const prompt = [
   \`${labels.devPlan}: \${process.env.LOOP_DEV_PLAN_FILE || ${JSON.stringify(labels.missing)}}\`,
   \`${labels.acceptancePlan}: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || ${JSON.stringify(labels.missing)}}\`,
   \`${labels.amendments}: \${process.env.LOOP_LATEST_AMENDMENT_FILE || ${JSON.stringify(labels.missing)}}\`,
+  // A project item review run proves itself with this one-time token.
+  ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
   \`${labels.checkpoints}: \${process.env.LOOP_CHECKPOINTS_DIR || ${JSON.stringify(labels.missing)}}\`,
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',

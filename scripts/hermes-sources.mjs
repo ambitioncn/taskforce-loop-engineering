@@ -21,6 +21,8 @@ const prompt = [
   \`Development plan: \${process.env.LOOP_DEV_PLAN_FILE || 'not provided'}\`,
   \`Acceptance plan: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || 'not provided'}\`,
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
+  // A project item review run proves itself with this one-time token.
+  ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [${JSON.stringify(text(language, "Answers a person gave to this task's questions (read them before continuing; they are authoritative)", '人对本任务提问的回答（继续之前先读取，以此为准）'))} + ': ' + process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE] : []),
   // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.

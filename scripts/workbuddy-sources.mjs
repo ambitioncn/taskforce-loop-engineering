@@ -306,6 +306,8 @@ const prompt = [
   \`Development plan: \${process.env.LOOP_DEV_PLAN_FILE || 'not provided'}\`,
   \`Acceptance plan: \${process.env.LOOP_ACCEPTANCE_PLAN_FILE || 'not provided'}\`,
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
+  // A project item review run proves itself with this one-time token.
+  ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [${JSON.stringify(text(language, "Answers a person gave to this task's questions (read them before continuing; they are authoritative)", '人对本任务提问的回答（继续之前先读取，以此为准）'))} + ': ' + process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE] : []),
   // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.
@@ -508,12 +510,12 @@ ${SKILL_MARKER}
 
 # Loop Engineering（WorkBuddy）
 
-Loop Engineering 把任务放进当前工作区的队列；一个系统后台任务（macOS 上是 LaunchAgent，Windows 上是"任务计划程序"中的任务）每分钟检查队列，并用独立的 CodeBuddy CLI 执行任务。WorkBuddy 只负责入队，不需要也不要创建 WorkBuddy 定时任务。下面的命令都在当前工作区根目录运行。
+Loop Engineering 把任务放进当前工作区的队列；一个系统后台任务（macOS 上的 LaunchAgent）每分钟检查队列，并用独立的 CodeBuddy CLI 执行任务。WorkBuddy 只负责入队，不需要也不要创建 WorkBuddy 定时任务。下面的命令都在当前工作区根目录运行。
 
 ## 先看本工作区是否已安装
 - 存在 \`scripts/loops/workbuddy-loop.mjs\` 说明已安装，直接按"路由请求"处理。
 - 否则还没有安装。告诉用户需要先把 Loop Engineering 安装到本工作区，然后只运行安装计划（不写文件）：\`${install}\`（找不到命令时用 \`${npxInstall}\`）。把计划摘要给用户看（会写入工作区文件，并安装一个每分钟运行的系统后台任务），用户明确同意后再加 \`--confirm-install\` 运行。未经同意不要安装。
-- 如果安装因权限被拒绝（WorkBuddy 的沙箱可能不允许创建系统后台任务），请用户在"终端"（Windows 上是 PowerShell）里运行同一条带 \`--confirm-install\` 的命令。
+- 如果安装因权限被拒绝（WorkBuddy 的沙箱可能不允许创建系统后台任务），请用户在"终端"里运行同一条带 \`--confirm-install\` 的命令。
 - 安装需要已登录的 CodeBuddy CLI（\`npm install -g @tencent-ai/codebuddy-code\`，在终端运行一次 \`codebuddy\` 并输入 /login）。安装完成后再路由用户原来的请求。
 
 ## 路由请求
@@ -543,12 +545,12 @@ ${SKILL_MARKER}
 
 # Loop Engineering (WorkBuddy)
 
-Loop Engineering queues tasks in the current workspace; a system background job (a LaunchAgent on macOS, a Task Scheduler task on Windows) checks the queue every minute and runs each task with the standalone CodeBuddy CLI. WorkBuddy only queues requests: no WorkBuddy scheduled task is needed, so do not create one. Run every command below in the workspace root.
+Loop Engineering queues tasks in the current workspace; a system background job (a LaunchAgent on macOS) checks the queue every minute and runs each task with the standalone CodeBuddy CLI. WorkBuddy only queues requests: no WorkBuddy scheduled task is needed, so do not create one. Run every command below in the workspace root.
 
 ## First check that this workspace has it installed
 - If \`scripts/loops/workbuddy-loop.mjs\` exists, it is installed: go to "Routing a request".
 - Otherwise it is not. Tell the user Loop Engineering must be installed in this workspace first, and run only the install plan (it writes nothing): \`${install}\` (if the command is not found, \`${npxInstall}\`). Show the user the plan summary (it writes workspace files and installs a system background job that runs every minute) and rerun with \`--confirm-install\` only after they explicitly agree. Never install without that agreement.
-- If the install is refused for lack of permission (WorkBuddy's sandbox may not allow creating a background job), ask the user to run the same command with \`--confirm-install\` in Terminal (PowerShell on Windows).
+- If the install is refused for lack of permission (WorkBuddy's sandbox may not allow creating a background job), ask the user to run the same command with \`--confirm-install\` in Terminal.
 - The install needs a logged-in CodeBuddy CLI (\`npm install -g @tencent-ai/codebuddy-code\`, then run \`codebuddy\` once in Terminal and type /login). Once installed, route the user's original request.
 
 ## Routing a request

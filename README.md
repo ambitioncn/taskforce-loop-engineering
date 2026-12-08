@@ -3,7 +3,7 @@
 ## Getting work done
 
 To have an agent work tasks, use a queue: install a chat integration
-([OpenClaw](#openclaw-conversation-installer), [Hermes](#hermes-agent-conversation-installer) or [WorkBuddy](#workbuddy-installer-macos-windows)),
+([OpenClaw](#openclaw-conversation-installer), [Hermes](#hermes-agent-conversation-installer) or [WorkBuddy](#workbuddy-installer-macos)),
 or set up a queue yourself with `queue-init`, `enqueue` and `run-queue` (see
 [Queue Runner](#queue-runner)).
 
@@ -377,16 +377,20 @@ installer with `--confirm-install --force` (the doctor prints the command with
 the recorded `--dashboard-listen` and `--allowed-host` values); to change
 `--queue`, uninstall first.
 
-## WorkBuddy installer (macOS, Windows)
+## WorkBuddy installer (macOS)
 
 In [WorkBuddy](https://www.workbuddy.cn/) you ask for Loop Engineering in a
-conversation; WorkBuddy queues the request, and a system job (a LaunchAgent on
-macOS, a Task Scheduler task on Windows) runs the queue outside WorkBuddy,
-working each task with the standalone CodeBuddy CLI. This is the same split as
-the OpenClaw and Hermes integrations (the chat app queues, a system timer
-runs), with launchd or Task Scheduler in place of a systemd user timer.
-Windows support is experimental: it is tested in CI, not yet on a real
-WorkBuddy install.
+conversation; WorkBuddy queues the request, and a system job (a LaunchAgent)
+runs the queue outside WorkBuddy, working each task with the standalone
+CodeBuddy CLI. This is the same split as the OpenClaw and Hermes integrations
+(the chat app queues, a system timer runs), with launchd in place of a systemd
+user timer.
+
+Windows is not supported. Versions 0.16.11 to 0.16.18 could install the
+WorkBuddy integration on Windows; the installer now refuses there. On Windows,
+use WSL (Linux), or stay on 0.16.18. An existing Windows integration can still
+be removed with `loop-engineering-workbuddy-manage --action uninstall
+--confirm-uninstall`.
 Install and log in the standalone CLI once:
 
 ```bash
@@ -394,8 +398,7 @@ npm install -g @tencent-ai/codebuddy-code
 codebuddy   # type /login, finish signing in, then /exit
 ```
 
-Then plan, install, check and smoke-test the integration, in Terminal
-(PowerShell on Windows):
+Then plan, install, check and smoke-test the integration, in Terminal:
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
@@ -409,19 +412,10 @@ The confirmed install writes, in the workspace, the queue config,
 `scripts/loops/workbuddy-loop.mjs` (`route`, `run-once`, `scheduler-tick` and
 `kick`) and an install manifest. Outside it, it writes:
 
-- on macOS, a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
+- a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
   (one per workspace and queue), which runs `scheduler-tick` every minute and
-  is loaded with `launchctl bootstrap`.
-- on Windows, a Task Scheduler task `\TaskforceLoopEngineering\WorkBuddy-<id>`
-  (one per workspace and queue, registered with `schtasks /Create /XML` from
-  `runtime/loops/<queue>/scheduler/workbuddy-task.xml`), which runs every
-  minute while you are logged on and starts `scripts/loops/workbuddy-tick.vbs`
-  so that no console window appears. The CodeBuddy CLI runs through node and
-  its package entry point, not npm's `codebuddy.cmd` shim. Commands run through
-  the `sh.exe` of Git for Windows (set `LOOP_ENGINEERING_SH` to use another
-  POSIX shell), so install Git for Windows first. The code queue (worktree export
-  and finish) is not supported on Windows yet.
-- Either way the scheduler's log is `runtime/loops/<queue>/scheduler/scheduler.log`.
+  is loaded with `launchctl bootstrap`. The scheduler's log is
+  `runtime/loops/<queue>/scheduler/scheduler.log`.
 - the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`,
   which WorkBuddy shows in its Skills panel and loads in every workspace. In a
   workspace with the integration it routes Loop Engineering requests; in one
@@ -437,7 +431,7 @@ WorkBuddy scheduled tasks also run at most once an hour. No WorkBuddy
 scheduled task is needed.
 
 - `route` queues an explicit request and asks the scheduler to run the job at
-  once (`launchctl kickstart`, `schtasks /Run`); the tick it starts runs the
+  once (`launchctl kickstart`); the tick it starts runs the
   queue even after idle backoff. If the scheduler does not answer, the next
   minute's tick does. `route`
   reports whether the request was queued, amended the active task, or was not
@@ -463,8 +457,7 @@ scheduled task is needed.
   minutes. The installers refuse, even with `--force`, a queue that the
   OpenClaw or Hermes integration of the workspace manages.
 - If the install is started from WorkBuddy and the scheduler refuses to load
-  the job, rerun it with `--confirm-install --force` in Terminal (PowerShell on
-  Windows).
+  the job, rerun it with `--confirm-install --force` in Terminal.
 
 Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
 --action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
@@ -651,15 +644,18 @@ the registry and the backlog file disagree on an item's presence, `status` or
 
 ### Accepting project items: submit, independent review, decision
 
-An item of the authoritative backlog is accepted only through a recorded
-decision, never because a worker says so:
+An item of the authoritative backlog is meant to be accepted only through a
+recorded review and decision, not because the worker that did the work says
+so:
 
 ```bash
 # The worker (or a person) submits evidence; the item becomes pending_review
 loop-engineering project-item-submit --project launch-site --item OPS-2 --evidence reports/metrics.txt,reports/download.log --summary "live /metrics and a download from the release"
-# A separate review task is queued automatically; from its own run it records its verdict
-loop-engineering project-item-review --request runtime/loops/projects/launch-site/item-reviews/requests/OPS-2.1.json --verdict accept --reason "clause 1: reports/metrics.txt ..."
-# For owner items, the owner decides (or replies LOOP ITEM launch-site:OPS-2 accept|reject <reason>)
+# A separate review task is queued automatically; its run records the verdict
+# (its instructions give the exact command, request file and token)
+loop-engineering project-item-review --request <request file> --verdict accept --reason "clause 1: reports/metrics.txt ..."
+# For owner items, the owner replies in chat: LOOP ITEM launch-site:OPS-2 accept (or reject <reason>; approve also works)
+# or decides at a terminal:
 loop-engineering project-item-decide --project launch-site --item OPS-2 --decision accept
 ```
 
@@ -668,21 +664,29 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   `humanGateRequired: false` is accepted by its review; any other item gets the
   reviewer's recommendation and waits for the owner (`project-status` reports
   `item_decision_required`, and the review task's notice says how to decide).
-- **Independence**: only the run of the review task queued for that
-  submission records the verdict: the runner gives that run a one-time token
-  (`LOOP_ITEM_REVIEW_TOKEN`), never the task that submitted. Owner decisions
-  (`project-item-decide`, `project-reconcile --no-change`) refuse inside a loop
-  worker and need an interactive terminal; from chat, reply `LOOP ITEM`. The review task
-  is a read-only single task (L1, no gate of its own); the item's text stays in
-  its request file under `runtime/loops/projects/<project>/item-reviews/`.
+- **Independence**: the verdict is recorded by the run of the review task
+  queued for that submission, with a one-time token the runner gives that run
+  (`LOOP_ITEM_REVIEW_TOKEN`, also put in the dispatcher's prompt;
+  `--review-token`). Owner decisions (`project-item-decide`,
+  `project-reconcile --no-change`) refuse inside a loop worker and need an
+  interactive terminal; from chat, reply `LOOP ITEM`. The review task is a
+  read-only single task (L1, no gate of its own); the item's text stays in its
+  request file under `runtime/loops/projects/<project>/item-reviews/`.
 - **Chat decisions** come only from the account and conversation that
   submitted the item (an item submitted from the CLI, or from a conversation
-  without an account, is decided at the CLI). A loop worker cannot decide
-  items. The owner may decide before the review finishes; the queued review
-  task is then canceled.
+  without an account, is decided at the CLI). The owner may decide before the
+  review finishes; the queued review task is then canceled.
+- **Limits, and the run check**: workers run as the same OS user as the
+  runner and can read and write the workspace, so none of these checks can
+  prove who is calling (a worker could impersonate the owner's chat reply,
+  fake a terminal, or edit the records directly). What each run does is
+  compared before and after it: an item accepted or decided, a review token
+  changed, a backlog item set to accepted without a review receipt, or a
+  reconciliation cleared without a file change, outside that run's own review
+  path, stops the task for a person (`integrity_issues` in the final
+  judgement). A process outside any run is not checked this way.
 - **Review tasks** are system tasks: a chat amendment or a new request never
-  amends or supersedes one. Their instructions give the CLI's full path,
-  `--root` and their own task id.
+  amends or supersedes one.
 - **Rejections** need a reason (the clause and what is missing). The next
   development plan of the project carries it, with how to resubmit.
 - **Accepting** checks that the evidence files and the backlog item are
@@ -1032,6 +1036,14 @@ generated acceptance reviews, final judgement outcome, and revision request
 summary. It also records a `lineage` summary so later rounds can see the root
 task, current path, revision edges, and each known attempt's checkpoint,
 review, final judgement, and revision request status.
+
+A blocker in a checkpoint can say when it is needed: an object with
+`action`, `required_authority`, `authorization_state` and `needed_when`.
+`needed_when: "now"` (or a plain-text blocker) stops the task; `after_acceptance`,
+`after_completion`, `after_release`, `future` or `later` does not block the
+version being accepted and is listed in the judgement as `later_boundaries`
+(needed later, not authorized); `materialize: true` forces a later boundary to
+block now, `materialize: false` records one that never should.
 
 Workers write their checkpoint straight to `LOOP_CHECKPOINTS_DIR`. A worker
 can outlive its run (a dispatcher that timed out while its agent session keeps

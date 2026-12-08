@@ -22,17 +22,3 @@ jobs:
       - run: npm run pack:dry
       - name: Install and upgrade the packed release
         run: npm run check:release-install
-  windows:
-    # The self-tests that cover Windows: the runner, queue, gates, scheduler
-    # and the WorkBuddy integration with the real Task Scheduler. The
-    # OpenClaw/Hermes installers (systemd) and the code queue are not covered.
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --ignore-scripts
-      - run: npm run check:windows
-        env:
-          LOOP_SKIP_ISOLATION_TESTS: '1'

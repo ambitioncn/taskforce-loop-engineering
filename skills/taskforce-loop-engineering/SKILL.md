@@ -149,9 +149,9 @@ an LLM call. Preserve source metadata and pass `--source-target` in Hermes
 `platform:chat_id[:thread_id]` format. The managed systemd scheduler owns wakeups
 so durable queue continuity does not depend on resuming a Hermes Cron session. After a package upgrade, rerun the Hermes doctor: it warns when a generated dispatcher, wrapper or notifier is out of date or was edited, and names the installer command that regenerates it (`--force` also rewrites the queue config, scheduler units and managed `AGENTS.md` block). Workers receive the dispatch timeout as `LOOP_TURN_TIMEOUT_MS` and should checkpoint and finish or hand off by about 80% of it.
 
-### WorkBuddy Integration (macOS, Windows experimental)
+### WorkBuddy Integration (macOS)
 
-In WorkBuddy, conversations only queue requests; a system job (a LaunchAgent on macOS, a Task Scheduler task on Windows) runs the queue scheduler every minute outside WorkBuddy, and the standalone CodeBuddy CLI works each task (WorkBuddy's sandbox hides the CodeBuddy login from commands it runs, so tasks cannot run inside WorkBuddy). The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers. It writes workspace files, the scheduled job (`~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`, or the task `\TaskforceLoopEngineering\WorkBuddy-<id>`; Windows also needs Git for Windows, whose `sh.exe` runs the commands), and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace and which offers the install in workspaces that do not have it yet:
+In WorkBuddy, conversations only queue requests; a system job (a LaunchAgent on macOS; Windows is not supported) runs the queue scheduler every minute outside WorkBuddy, and the standalone CodeBuddy CLI works each task (WorkBuddy's sandbox hides the CodeBuddy login from commands it runs, so tasks cannot run inside WorkBuddy). The CLI must be installed (`npm install -g @tencent-ai/codebuddy-code`) and logged in once by the user (`codebuddy`, then `/login`); WorkBuddy's bundled CLI cannot be the worker. Plan first, and run `--confirm-install` only after the user approves, as for the other installers. It writes workspace files, the scheduled job (`~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`, or the task `\TaskforceLoopEngineering\WorkBuddy-<id>`; Windows also needs Git for Windows, whose `sh.exe` runs the commands), and the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/`, which WorkBuddy loads in every workspace and which offers the install in workspaces that do not have it yet:
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
@@ -310,7 +310,7 @@ loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering project-status --root <workspace> --project <project>   # reconciliation_required: update the project files, then project-reconcile
 loop-engineering project-reconcile --root <workspace> --project <project> --note "<what changed>" [--no-change]
 loop-engineering project-item-submit --root <workspace> --project <project> --item <id> --evidence <file,file> --summary "<what it shows>" [--replace]   # never mark items accepted yourself
-loop-engineering project-item-decide --root <workspace> --project <project> --item <id> --decision accept|reject [--reason "<clause and what is missing>"]
+# Item decisions are the owner's: they reply LOOP ITEM <project>:<item> accept|reject <reason> (route it unchanged); project-item-decide is for the owner at a terminal and refuses inside a loop worker.
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json
 loop-engineering queue-revision-next --root <workspace> --queue <queue> --task-id <id>
 loop-engineering queue-lineage --root <workspace> --queue <queue> --task-id <id>
