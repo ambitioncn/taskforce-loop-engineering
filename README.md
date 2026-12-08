@@ -3,7 +3,7 @@
 ## Getting work done
 
 To have an agent work tasks, use a queue: install a chat integration
-([OpenClaw](#openclaw-conversation-installer), [Hermes](#hermes-agent-conversation-installer) or [WorkBuddy](#workbuddy-installer-macos-windows)),
+([OpenClaw](#openclaw-conversation-installer), [Hermes](#hermes-agent-conversation-installer) or [WorkBuddy](#workbuddy-installer-macos)),
 or set up a queue yourself with `queue-init`, `enqueue` and `run-queue` (see
 [Queue Runner](#queue-runner)).
 
@@ -377,16 +377,20 @@ installer with `--confirm-install --force` (the doctor prints the command with
 the recorded `--dashboard-listen` and `--allowed-host` values); to change
 `--queue`, uninstall first.
 
-## WorkBuddy installer (macOS, Windows)
+## WorkBuddy installer (macOS)
 
 In [WorkBuddy](https://www.workbuddy.cn/) you ask for Loop Engineering in a
-conversation; WorkBuddy queues the request, and a system job (a LaunchAgent on
-macOS, a Task Scheduler task on Windows) runs the queue outside WorkBuddy,
-working each task with the standalone CodeBuddy CLI. This is the same split as
-the OpenClaw and Hermes integrations (the chat app queues, a system timer
-runs), with launchd or Task Scheduler in place of a systemd user timer.
-Windows support is experimental: it is tested in CI, not yet on a real
-WorkBuddy install.
+conversation; WorkBuddy queues the request, and a system job (a LaunchAgent)
+runs the queue outside WorkBuddy, working each task with the standalone
+CodeBuddy CLI. This is the same split as the OpenClaw and Hermes integrations
+(the chat app queues, a system timer runs), with launchd in place of a systemd
+user timer.
+
+Windows is not supported. Versions 0.16.11 to 0.16.18 could install the
+WorkBuddy integration on Windows; the installer now refuses there. On Windows,
+use WSL (Linux), or stay on 0.16.18. An existing Windows integration can still
+be removed with `loop-engineering-workbuddy-manage --action uninstall
+--confirm-uninstall`.
 Install and log in the standalone CLI once:
 
 ```bash
@@ -394,8 +398,7 @@ npm install -g @tencent-ai/codebuddy-code
 codebuddy   # type /login, finish signing in, then /exit
 ```
 
-Then plan, install, check and smoke-test the integration, in Terminal
-(PowerShell on Windows):
+Then plan, install, check and smoke-test the integration, in Terminal:
 
 ```bash
 loop-engineering-workbuddy-install --root /path/to/workspace
@@ -409,19 +412,10 @@ The confirmed install writes, in the workspace, the queue config,
 `scripts/loops/workbuddy-loop.mjs` (`route`, `run-once`, `scheduler-tick` and
 `kick`) and an install manifest. Outside it, it writes:
 
-- on macOS, a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
+- a LaunchAgent, `~/Library/LaunchAgents/com.taskforce-loop-engineering.workbuddy.<id>.plist`
   (one per workspace and queue), which runs `scheduler-tick` every minute and
-  is loaded with `launchctl bootstrap`.
-- on Windows, a Task Scheduler task `\TaskforceLoopEngineering\WorkBuddy-<id>`
-  (one per workspace and queue, registered with `schtasks /Create /XML` from
-  `runtime/loops/<queue>/scheduler/workbuddy-task.xml`), which runs every
-  minute while you are logged on and starts `scripts/loops/workbuddy-tick.vbs`
-  so that no console window appears. The CodeBuddy CLI runs through node and
-  its package entry point, not npm's `codebuddy.cmd` shim. Commands run through
-  the `sh.exe` of Git for Windows (set `LOOP_ENGINEERING_SH` to use another
-  POSIX shell), so install Git for Windows first. The code queue (worktree export
-  and finish) is not supported on Windows yet.
-- Either way the scheduler's log is `runtime/loops/<queue>/scheduler/scheduler.log`.
+  is loaded with `launchctl bootstrap`. The scheduler's log is
+  `runtime/loops/<queue>/scheduler/scheduler.log`.
 - the user-level skill `~/.workbuddy/skills/taskforce-loop-workbuddy/SKILL.md`,
   which WorkBuddy shows in its Skills panel and loads in every workspace. In a
   workspace with the integration it routes Loop Engineering requests; in one
@@ -437,7 +431,7 @@ WorkBuddy scheduled tasks also run at most once an hour. No WorkBuddy
 scheduled task is needed.
 
 - `route` queues an explicit request and asks the scheduler to run the job at
-  once (`launchctl kickstart`, `schtasks /Run`); the tick it starts runs the
+  once (`launchctl kickstart`); the tick it starts runs the
   queue even after idle backoff. If the scheduler does not answer, the next
   minute's tick does. `route`
   reports whether the request was queued, amended the active task, or was not
@@ -463,8 +457,7 @@ scheduled task is needed.
   minutes. The installers refuse, even with `--force`, a queue that the
   OpenClaw or Hermes integration of the workspace manages.
 - If the install is started from WorkBuddy and the scheduler refuses to load
-  the job, rerun it with `--confirm-install --force` in Terminal (PowerShell on
-  Windows).
+  the job, rerun it with `--confirm-install --force` in Terminal.
 
 Remove it with `loop-engineering-workbuddy-manage --root /path/to/workspace
 --action uninstall-plan`, then `--action uninstall --confirm-uninstall`. It
@@ -676,8 +669,7 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   (`LOOP_ITEM_REVIEW_TOKEN`, also put in the dispatcher's prompt;
   `--review-token`). Owner decisions (`project-item-decide`,
   `project-reconcile --no-change`) refuse inside a loop worker and need an
-  interactive terminal (in Git Bash on Windows, run them with `winpty` or from
-  PowerShell/cmd); from chat, reply `LOOP ITEM`. The review task is a
+  interactive terminal; from chat, reply `LOOP ITEM`. The review task is a
   read-only single task (L1, no gate of its own); the item's text stays in its
   request file under `runtime/loops/projects/<project>/item-reviews/`.
 - **Chat decisions** come only from the account and conversation that
