@@ -178,3 +178,23 @@ test('the fence never deletes evidence it cannot restore, and reports deletions 
   assert.equal(reset[0]?.action, 'fence_reset');
   void options;
 });
+
+test('a lost or corrupt fence record is reported by the next real run, and its ids are not handed out again', async () => {
+  for (const damage of ['corrupt', 'deleted']) {
+    const { root, task, taskDir, options } = await setup(`loop-fence-reset-${damage}-`);
+    process.env.SKIP = '1';
+    try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+    const first = path.basename((await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim());
+    await runQueueOnce(root, { ...options });
+    const { writeFile: write, rm } = await import('node:fs/promises');
+    if (damage === 'corrupt') await write(path.join(taskDir, 'checkpoint-fence/fence.json'), '{ broken');
+    else await rm(path.join(taskDir, 'checkpoint-fence/fence.json'));
+    await queueRequeue(root, 'q', task.id).catch(() => {});
+    process.env.SKIP = '1';
+    try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+    const assigned = path.basename((await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim());
+    assert.notEqual(assigned, first, `${damage}: an earlier id is not reused`);
+    const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+    assert.ok(judgement.fenced_checkpoints?.some((entry) => entry.action === 'fence_reset'), `${damage}: ${JSON.stringify(judgement.fenced_checkpoints)}`);
+  }
+});

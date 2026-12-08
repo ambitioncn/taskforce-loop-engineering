@@ -116,22 +116,24 @@ async function main() {
   // A dispatcher written before the completion rules does not tell the
   // worker how to finish a task (0.16.12); the installer rewrites it.
   const warnings = [];
+  const quoteArg = (value) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${String(value).replaceAll("'", "'\\''")}'`;
+  const upgradeCommand = `loop-engineering-openclaw-manage --root ${quoteArg(args.root)} --action upgrade --confirm-upgrade`;
   const dispatcherText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
   if (dispatcherText !== null && (!dispatcherText.includes('completion_rules') || !dispatcherText.includes('LOOP_HUMAN_INPUT_CONTEXT_FILE'))) {
-    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task or where a person's answers are. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task or where a person's answers are. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // A wrapper from before 0.16.16 starts a worker even for a status question.
   const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);
   if (wrapperText !== null && !wrapperText.includes('inboxTasks')) {
-    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: it starts a worker even when nothing was queued. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: it starts a worker even when nothing was queued. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   } else if (wrapperText !== null && !wrapperText.includes('requeues a finished one')) {
     // 0.16.19: an amendment that requeues a finished task starts a worker.
-    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: an amendment to a finished task waits for the scheduler instead of starting. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: an amendment to a finished task waits for the scheduler instead of starting. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // 0.16.19: the chat agent passes LOOP ITEM decisions to route.
   const agentsBlock = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => null);
   if (agentsBlock !== null && agentsBlock.includes('loop-engineering:openclaw') && !agentsBlock.includes('LOOP ITEM')) {
-    warnings.push({ id: 'generated_file_outdated:AGENTS.md', detail: `The Loop Engineering block in AGENTS.md is from an older version: the agent is not told to pass project item decisions (LOOP ITEM …) to route. Rerun loop-engineering-openclaw-install --root ${args.root} --confirm-install --force.` });
+    warnings.push({ id: 'generated_file_outdated:AGENTS.md', detail: `The Loop Engineering block in AGENTS.md is from an older version: the agent is not told to pass project item decisions (LOOP ITEM …) to route. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
   const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `openclaw-loop-${args.queue}-scheduler.timer`, language: queueLanguage });

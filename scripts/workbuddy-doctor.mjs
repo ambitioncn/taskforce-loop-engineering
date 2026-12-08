@@ -115,6 +115,9 @@ async function main() {
   } else if (!args.probe) {
     warnings.push({ id: 'codebuddy_login_unchecked', detail: 'CodeBuddy login not checked; run with --probe to make one tiny real call.' });
   }
+  // Windows is no longer supported: say how to remove such an install rather
+  // than to reinstall (the installer refuses there).
+  if (os === 'win32') warnings.push({ id: 'platform_unsupported', detail: `Windows is no longer supported (0.16.18 was the last version for it). Remove this integration with loop-engineering-workbuddy-manage --root ${args.root} --action uninstall --confirm-uninstall, or use WSL.` });
   if (process.platform === 'darwin' && !await present('/Applications/WorkBuddy.app')) {
     warnings.push({ id: 'workbuddy_app_missing', detail: 'WorkBuddy.app is not in /Applications; requests are queued from WorkBuddy conversations.' });
   }
