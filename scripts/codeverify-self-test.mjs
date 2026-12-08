@@ -58,7 +58,7 @@ async function exportAndReview({ root, taskId }, { closeout = true } = {}) {
   return exported;
 }
 
-const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, ...extra });
+const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */, ...extra });
 const stepNames = (finish) => finish.steps.map((step) => `${step.name}:${step.status}`);
 
 test('a conflicting checkout edit next to an identical block is not taken as "already applied"', async (t) => {

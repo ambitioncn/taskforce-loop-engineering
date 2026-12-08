@@ -71,6 +71,12 @@ try {
     assert.equal(response.status, 200);
     const receipt = await response.json();
     assert.equal(receipt.outcome, 'approved'); assert.equal(receipt.actor_id, 'owner');
+    const post = (payload) => fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${owner.token}` }, body: payload });
+    assert.equal((await post('{not json')).status, 400, 'malformed JSON is the caller\'s error');
+    assert.equal((await post(body('http-1', { decision: 'reject' }))).status, 409, 'a reused idempotency key conflicts');
+    response = await post(body('http-2', { gate_id: undefined }));
+    assert.equal(response.status, 400); assert.equal((await response.json()).error, 'missing_gate_id');
+    assert.equal((await post(body('http-3', { gate_id: 'gate_nope' }))).status, 404);
     const gatesResponse = await fetch(`http://127.0.0.1:${address.port}/api/v1/gates`); assert.equal(gatesResponse.status, 200);
     const gatesText = await gatesResponse.text();
     assert.ok(JSON.parse(gatesText).some((g) => g.gate_id === 'gate_http'));

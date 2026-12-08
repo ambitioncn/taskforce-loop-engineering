@@ -48,7 +48,7 @@ when publication is separately approved.
 
 ## Operator dashboard (P3)
 
-Version 0.12 adds a dependency-free operator projection over projects, queues, P0 gates, P1 action reservations and P2 typed todo ownership. Use `dashboard-inspect`, `dashboard-health`, `dashboard-export`, or `dashboard-serve`. Gateway autostart installation supports local-only and Tailnet-only listening without binding all interfaces. Human Gate decisions from the dashboard require an operator token from `dashboard-operator-add`. See [docs/operator-dashboard.md](docs/operator-dashboard.md) for API, security and schema details.
+Version 0.12 adds a dependency-free operator projection over projects, queues, P0 gates, P1 action reservations and P2 typed todo ownership. Use `dashboard-inspect`, `dashboard-health`, `dashboard-export`, or `dashboard-serve`. Gateway autostart installation supports local-only and Tailnet-only listening without binding all interfaces. Human Gate decisions from the dashboard require an operator token from `dashboard-operator-add`; they decide P0 gates, not queue tasks waiting for an answer or a review (use `queue-human-input-resolve` and `queue-human-decision` for those). See [docs/operator-dashboard.md](docs/operator-dashboard.md) for API, security and schema details.
 
 The consolidated P0-P3 local release contract and evidence ledger are recorded in [docs/release-0.12-acceptance.md](docs/release-0.12-acceptance.md). Publishing, tagging, pushing, and production installation remain separate release actions.
 
@@ -1517,8 +1517,12 @@ loop-engineering code-task-finish --queue code-tasks --run-id <runId> --confirm-
 ```
 
 Finish requires default patch export/manifest, review bundle Markdown/JSON,
-closeout Markdown/JSON, a ready `code-patch-apply-plan`, and a passing cleanup
-gate. It then applies the patch to the main workspace and removes that one
+closeout Markdown/JSON, a ready `code-patch-apply-plan`, a passing cleanup
+gate, and a completed task: a task waiting for a revision, a review or an
+answer is refused unless you pass `--allow-unaccepted`. When a finished task is
+requeued, its next run starts from the checkout on a fresh branch (the landed
+one is kept as `<branch>-landed-<runId>`) and the earlier finish record is kept
+as `finishes/<taskId>.<runId>.md`. It then applies the patch to the main workspace and removes that one
 reviewed worktree, writing `runtime/loops/<queue>/finishes/<taskId>.md` plus a
 JSON sidecar. It is intentionally single-task only, requires both confirmation
 flags, and still does not stage, commit, push, merge, delete branches, or

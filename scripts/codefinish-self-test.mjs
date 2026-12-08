@@ -56,7 +56,7 @@ async function exportAndReview({ root, taskId }, { closeout = true } = {}) {
   return exported;
 }
 
-const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, ...extra });
+const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */, ...extra });
 
 async function assertLanded(task, finish, expected) {
   assert.equal(finish.status, 'finished', JSON.stringify(finish.errors));
@@ -67,6 +67,35 @@ async function assertLanded(task, finish, expected) {
     else assert.ok(now?.equals(Buffer.from(bytes)), `${name} in the checkout: ${JSON.stringify(now?.toString())}`);
   }
 }
+
+test('finish refuses a task the final judge did not accept, unless asked to land it anyway', async (t) => {
+  const task = await runWorkerTask(t, {}, W(`await writeFile('new.txt', 'n\\n');`));
+  await exportAndReview(task);
+  const refused = await finishTask(task, { allowUnaccepted: false });
+  assert.notEqual(refused.status, 'finished');
+  assert.match(JSON.stringify(refused.errors), /not completed; nothing was applied/);
+  assert.equal(await readFile(path.join(task.root, 'new.txt')).catch(() => null), null, 'nothing landed');
+  await assertLanded(task, await finishTask(task, { force: true }), { 'new.txt': 'n\n' });
+});
+
+test('a requeued task that already landed starts from the checkout, not its landed branch', async (t) => {
+  const task = await runWorkerTask(t, {}, W(`await writeFile('first.txt', 'f\\n'); execFileSync('git', ['add', 'first.txt']); execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'first']);`));
+  await exportAndReview(task);
+  await assertLanded(task, await finishTask(task), { 'first.txt': 'f\n' });
+  task.git('add', '-A'); task.git('commit', '-qm', 'landed');
+  const { queueRequeue } = await import('../lib/core.mjs');
+  await queueRequeue(task.root, QUEUE, task.taskId);
+  await writeFile(path.join(task.root, 'worker.mjs'), W(`await writeFile('second.txt', 's\\n');`));
+  const again = await runQueueOnce(task.root, { ...task.options, dispatcher: `"${process.execPath}" "${path.join(task.root, 'worker.mjs')}"`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const exported = await codeWorktreeExport(task.root, QUEUE, { taskId: task.taskId, force: true });
+  const patch = await readFile(path.join(task.root, exported.patchFile), 'utf8');
+  assert.match(patch, /second\.txt/);
+  assert.doesNotMatch(patch, /first\.txt/, 'the landed change is not exported again');
+  await codeReviewBundle(task.root, QUEUE, { taskId: task.taskId, force: true });
+  await codeTaskCloseout(task.root, QUEUE, { taskId: task.taskId, force: true }).catch(() => {});
+  const finish = await finishTask({ ...task, worktree: path.resolve(task.root, again.run.worktree.path) });
+  await assertLanded({ ...task, worktree: path.resolve(task.root, again.run.worktree.path) }, finish, { 'second.txt': 's\n', 'first.txt': 'f\n' });
+});
 
 test('finish lands a change after another commit touched the same file in the checkout', async (t) => {
   const task = await runWorkerTask(t, {}, W(`const t = await readFile('a.txt', 'utf8'); await writeFile('a.txt', t.replace('line 25\\n', 'line 25 AGENT\\n'));`));

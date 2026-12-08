@@ -211,6 +211,19 @@ test('node flags before the dispatcher script are skipped; a missing script is s
   await assert.rejects(runQueueOnce(root, { ...options, dispatcher: "node '--no-warnings' missing.mjs" }), /missing\.mjs/);
 });
 
+test('a question is answered only from its own account, and a reply id never leaves the gates folder', async () => {
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-gate-reply-'));
+  const gates = path.join(root, 'runtime/loops/q/human-input/gates');
+  await mkdir(gates, { recursive: true });
+  await writeFile(path.join(gates, 't1.cp1.json'), JSON.stringify({ gate_id: 't1:cp1', source_binding: { channel: 'feishu', target: 'chat:a', account: 'acct-a' } }));
+  const reply = (message, sourceAccount) => routeLoopMessage(root, { queue: 'q', route: true, message, sourceChannel: 'feishu', sourceTarget: 'chat:a', sourceAccount });
+  assert.equal((await reply('LOOP t1:cp1 approved', 'other')).action, 'gate_reply_refused');
+  await writeFile(path.join(root, 'outside.json'), '{}');
+  const escaped = await reply('LOOP t1:x/../../../../../../outside approved', 'acct-a');
+  assert.notEqual(escaped.intent, 'reply', 'not read as an answer');
+});
+
 test('a revision carries the amendments of the round it revises', async () => {
   const { queueRevisionNext } = await import('../lib/core.mjs');
   const root = await mkdtemp(path.join(tmpdir(), 'loop-rev-amend-'));

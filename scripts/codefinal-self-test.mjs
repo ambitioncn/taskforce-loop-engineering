@@ -56,7 +56,7 @@ async function exportAndReview({ root, taskId }) {
   return exported;
 }
 
-const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, ...extra });
+const finishTask = ({ root, options, taskId }, extra = {}) => codeTaskFinish(root, QUEUE, { taskId, config: options, confirmApply: true, confirmCleanup: true, allowUnaccepted: true /* the fake worker writes no checkpoint */, ...extra });
 const stepNames = (finish) => JSON.stringify(finish.steps.map((step) => `${step.name}:${step.status}`));
 const sha = async (file) => createHash('sha256').update(await readFile(file)).digest('hex');
 
