@@ -183,6 +183,6 @@ test('a human decision racing a requeue never leaves a decision on a task queued
     const current = await readFile(decisionFile, 'utf8').catch(() => null);
     assert.equal(current, null, `round ${i}: a decision ${decided.status} is not left on the requeued task`);
     // Refused when the requeue came first (or moved it mid-lookup).
-    if (decided.status === 'rejected') assert.match(String(decided.reason?.message), /queued to run again|not found/);
+    if (decided.status === 'rejected') assert.match(String(decided.reason?.message), /queued to run again|not found|moved while/);
   }
 });
