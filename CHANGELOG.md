@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.19 - 2026-12-09
 
 From a field report of a long project that kept stopping on items already settled (plan, backlog and acceptance drifting apart), and the reviews before release.
 
