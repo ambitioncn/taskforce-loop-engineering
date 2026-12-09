@@ -3,7 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
+import { dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
@@ -38,6 +38,9 @@ function run(command, args, options = {}) {
   });
 }
 
+// The markers openclaw-install.mjs writes around its AGENTS.md block.
+const blockMarkers = { start: '<!-- loop-engineering:openclaw:start -->', end: '<!-- loop-engineering:openclaw:end -->' };
+
 async function present(file) { try { await access(file); return true; } catch { return false; } }
 
 async function main() {
@@ -68,8 +71,11 @@ async function main() {
   for (const relative of required) checks.push({ id: `file:${relative}`, ok: await present(path.join(args.root, relative)) });
   checks.push(...await dashboardDoctorChecks({ root: args.root, manifest, gateway: 'openclaw', systemdDir: systemdUserDir }));
   const agentsText = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => '');
-  const blockStart = agentsText.indexOf('<!-- loop-engineering:openclaw:start -->');
-  checks.push({ id: 'managed_instructions', ok: blockStart !== -1 && agentsText.indexOf('<!-- loop-engineering:openclaw:end -->', blockStart) !== -1, detail: 'AGENTS.md managed Loop Engineering block' });
+  // The block the installer manages, between its markers (null when absent).
+  const blockStart = agentsText.indexOf(blockMarkers.start);
+  const blockEnd = blockStart === -1 ? -1 : agentsText.indexOf(blockMarkers.end, blockStart);
+  const managedBlock = blockEnd === -1 ? null : agentsText.slice(blockStart, blockEnd + blockMarkers.end.length);
+  checks.push({ id: 'managed_instructions', ok: managedBlock !== null, detail: 'AGENTS.md managed Loop Engineering block' });
   let runtimeVerified = false;
   try {
     const executable = await verifyDiagnosticRuntime(args);
@@ -116,11 +122,16 @@ async function main() {
   // A dispatcher written before the completion rules does not tell the
   // worker how to finish a task (0.16.12); the installer rewrites it.
   const warnings = [];
-  const quoteArg = (value) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${String(value).replaceAll("'", "'\\''")}'`;
-  const upgradeCommand = `loop-engineering-openclaw-manage --root ${quoteArg(args.root)} --action upgrade --confirm-upgrade`;
+  // The manager names the programs the install recorded (--openclaw-bin,
+  // --systemctl-bin, --tailscale-bin) when they are not the defaults on PATH,
+  // since it refuses a recorded program it is not told about.
+  const upgradeCommand = await manageCommand({ root: args.root, platform: 'openclaw', manifest, action: 'upgrade' });
   const dispatcherText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
   if (dispatcherText !== null && (!dispatcherText.includes('completion_rules') || !dispatcherText.includes('LOOP_HUMAN_INPUT_CONTEXT_FILE'))) {
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not tell the worker how to finish a task or where a person's answers are. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
+  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_ITEM_REVIEW_TOKEN')) {
+    // 0.16.19: an item review run gets a one-time token to record its verdict.
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not pass the review token to the worker, so project item review runs cannot record a verdict. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // A wrapper from before 0.16.16 starts a worker even for a status question.
   const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);
@@ -130,9 +141,9 @@ async function main() {
     // 0.16.19: an amendment that requeues a finished task starts a worker.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop.mjs', detail: `Written by an older Loop Engineering version: an amendment to a finished task waits for the scheduler instead of starting. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
-  // 0.16.19: the chat agent passes LOOP ITEM decisions to route.
-  const agentsBlock = await readFile(path.join(args.root, 'AGENTS.md'), 'utf8').catch(() => null);
-  if (agentsBlock !== null && agentsBlock.includes('loop-engineering:openclaw') && !agentsBlock.includes('LOOP ITEM')) {
+  // 0.16.19: the chat agent passes LOOP ITEM decisions to route. Only the
+  // managed block counts: the rest of AGENTS.md is the user's.
+  if (managedBlock !== null && !managedBlock.includes('LOOP ITEM')) {
     warnings.push({ id: 'generated_file_outdated:AGENTS.md', detail: `The Loop Engineering block in AGENTS.md is from an older version: the agent is not told to pass project item decisions (LOOP ITEM …) to route. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);

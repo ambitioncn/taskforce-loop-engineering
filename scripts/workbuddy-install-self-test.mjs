@@ -305,6 +305,49 @@ test('the doctor reports a healthy install, a missing CLI and a logged-out CLI w
   assert.ok((await box.doctor()).report.failed.includes('scheduled_job_loaded'));
 });
 
+test('the doctor prints a reinstall command that keeps the recorded queue, options and CLI', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install', '--queue', 'wb-tasks', '--permission-mode', 'acceptEdits', '--model', 'glm-5.1')).code, 0);
+  // The test CLI is not `codebuddy` on PATH, so the command must name it.
+  const expected = `loop-engineering-workbuddy-install --root ${box.root} --queue wb-tasks --permission-mode acceptEdits --model glm-5.1 --language en --codebuddy-bin ${box.codebuddy} --confirm-install --force`;
+  const dispatcher = path.join(box.root, 'scripts/loops/workbuddy-loop-dispatch.mjs');
+  await writeFile(dispatcher, `${await readFile(dispatcher, 'utf8')}\n// local edit\n`);
+  await rm(box.skillFile);
+  const report = (await box.doctor()).report;
+  const edited = report.warnings.find((warning) => warning.id === 'generated_file_edited:scripts/loops/workbuddy-loop-dispatch.mjs');
+  assert.ok(edited?.detail.includes(`rerun ${expected} in Terminal`), JSON.stringify(report.warnings));
+  assert.ok(report.checks.find((check) => check.id === 'user_skill').detail.includes(expected));
+  // Following the advice (with this sandbox's platform and scheduler) repairs both.
+  const printed = expected.split(' ').slice(1);
+  const rerun = await run(process.execPath, [path.join(scripts, 'workbuddy-install.mjs'), ...printed, '--platform', box.os, '--scheduler-bin', box.scheduler], { cwd: box.root, env: box.env });
+  assert.equal(rerun.code, 0, rerun.stderr);
+  const after = (await box.doctor()).report;
+  assert.equal(after.status, 'ok', JSON.stringify(after.failed));
+  assert.ok(!after.warnings.some((warning) => warning.id.startsWith('generated_file_')), JSON.stringify(after.warnings));
+});
+
+test('the doctor points a Windows install at the uninstall command, never at the installer', async () => {
+  const box = await sandbox();
+  assert.equal((await box.install('--confirm-install')).code, 0);
+  // An install from 0.16.18 or earlier on Windows (the installer refuses there now).
+  const manifestFile = path.join(box.root, 'runtime/loop-engineering-workbuddy-install.json');
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  await writeFile(manifestFile, JSON.stringify({ ...manifest, os: 'win32' }));
+  await rm(box.skillFile);
+  const report = (await box.doctor()).report;
+  const advice = [...report.checks, ...report.warnings].map((entry) => entry.detail ?? '').filter(Boolean);
+  for (const detail of advice) {
+    assert.doesNotMatch(detail, /loop-engineering-workbuddy-install |PowerShell|use WSL/, detail);
+  }
+  const uninstall = `loop-engineering-workbuddy-manage --root ${box.root} --action uninstall --confirm-uninstall`;
+  assert.ok(report.warnings.find((warning) => warning.id === 'platform_unsupported').detail.includes(uninstall));
+  assert.ok(report.checks.find((check) => check.id === 'user_skill').detail.includes(uninstall));
+  assert.ok(report.checks.find((check) => check.id === 'scheduled_job').detail.includes(uninstall));
+  const regenerate = report.warnings.filter((warning) => warning.id.startsWith('generated_file_'));
+  assert.ok(regenerate.length > 0, JSON.stringify(report.warnings));
+  for (const warning of regenerate) assert.ok(warning.detail.includes(uninstall), warning.detail);
+});
+
 for (const os of ['darwin']) test(`the manager (${os}) unloads the scheduled job and removes only unchanged managed files, keeping queue runtime`, async () => {
   const box = await sandbox(os);
   assert.equal((await box.install('--confirm-install')).code, 0);

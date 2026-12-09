@@ -389,6 +389,19 @@ export async function hermesInstallCommand({ root, manifest, queue, language }) 
   return ['loop-engineering-hermes-install', '--root', shellQuote(root), ...quotedFlags([['--queue', queue], ['--language', language]]), '--confirm-install', '--force', ...quotedFlags(flags)].join(' ');
 }
 
+// The WorkBuddy installer rerun that regenerates this workspace's integration
+// as recorded: its queue, permission mode, model, language and the CodeBuddy
+// CLI when it is not the one on PATH. Every value is shell-quoted.
+export async function workbuddyInstallCommand({ root, manifest, queue }) {
+  const language = manifest?.language === 'zh' ? 'zh' : 'en';
+  const options = [['--queue', queue]];
+  if (typeof manifest?.permissionMode === 'string' && manifest.permissionMode) options.push(['--permission-mode', manifest.permissionMode]);
+  if (typeof manifest?.model === 'string' && manifest.model) options.push(['--model', manifest.model]);
+  options.push(['--language', language]);
+  const programs = await recordedBinaryFlags([['--codebuddy-bin', manifest?.codebuddyBin, 'codebuddy']]);
+  return ['loop-engineering-workbuddy-install', '--root', shellQuote(root), ...quotedFlags([...options, ...programs]), '--confirm-install', '--force'].join(' ');
+}
+
 // Both manifests record one queue: workspaces installed before
 // integrationQueueConflict existed. The queue config dispatches to whichever
 // was installed last; its own files are still as recorded, so it is
