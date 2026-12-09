@@ -152,7 +152,7 @@ test('an owner decision cancels the queued review; a crash after applying is fin
 });
 
 test('reconciliation needs a change after the newest amendment; accepting an item is not one', async () => {
-  const { root, write } = await project([{ id: 'OPS-10', title: 'A', status: 'in_progress', required: true }, { id: 'OPS-11', title: 'B', status: 'in_progress', required: true }]);
+  const { root, write } = await project([{ id: 'OPS-10', title: 'A', status: 'in_progress', required: true }, { id: 'OPS-11', title: 'B', status: 'in_progress', required: true }, { id: 'OPS-19', title: 'C', status: 'in_progress', required: true }]);
   const { projectReconcile } = await import('../lib/core.mjs');
   await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-10', task: 'Work on project ops item OPS-10', projectId: 'ops' });
   await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-10 范围缩小' });
@@ -160,7 +160,9 @@ test('reconciliation needs a change after the newest amendment; accepting an ite
   await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-11 延期' });
   await assert.rejects(projectReconcile(root, { project: 'ops' }), /None of the project's authoritative files/, 'the edit before the second amendment does not reconcile it');
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-11', evidence: 'evidence/metrics.txt' });
-  await projectItemDecide(root, { project: 'ops', item: 'OPS-11', decision: 'accept' });
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-11', decision: 'accept' }), /OPS-11 .* is not reconciled/, 'an unreconciled amendment naming the item blocks its accept');
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-19', evidence: 'evidence/metrics.txt' });
+  await projectItemDecide(root, { project: 'ops', item: 'OPS-19', decision: 'accept' });
   await assert.rejects(projectReconcile(root, { project: 'ops' }), /None of the project's authoritative files/, 'an item acceptance does not reconcile');
 });
 
@@ -233,7 +235,7 @@ test('a done-but-unmet item can be submitted; an accept waits for an amendment t
   await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-24', task: 'Work on project ops item OPS-24', projectId: 'ops' });
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-24', evidence: 'evidence/metrics.txt' });
   await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-24 还要覆盖回滚' });
-  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-24', decision: 'accept' }), /arrived after submission 1 and is not reconciled/);
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-24', decision: 'accept' }), /OPS-24 .* is not reconciled/);
   assert.equal((await read('state/backlog.json')).items[1].status, 'in_progress');
   void write;
 });
@@ -413,4 +415,48 @@ test('a short numeric id is an item only when called one; a refused auto accept 
   const status = await projectStatus(root, { project: 'ops' });
   assert.ok(status.needsAttention.includes('item_resubmit_required'));
   void write; void read;
+});
+
+test('the run check: gate flags, forged receipts, swapped amendments and unbound tasks are reported; a person always sees them', async () => {
+  const { root } = await project([{ id: 'OPS-60', title: 'Production failover', status: 'in_progress', required: true }, { id: 'OPS-61', title: 'B', status: 'in_progress', required: true }]);
+  // An owner item turned into a local-only one.
+  const { task: flip } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-60', task: 'Work on project ops item OPS-60', projectId: 'ops' });
+  const flipped = await runWorker(root, flip, editBacklog(root, "Object.assign(backlog.items[0], { scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false });"));
+  assert.match(flipped.integrity_issues.join(' '), /gate flags .* of item OPS-60 were changed/);
+  assert.equal(flipped.outcome, 'ready_for_human_review', 'a run without a valid checkpoint still goes to a person');
+  // A receipt written by hand is not an acceptance.
+  const { task: forge } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-61', task: 'Work on project ops item OPS-61', projectId: 'ops' });
+  const forged = await runWorker(root, forge, `import { mkdir, readFile, writeFile } from 'node:fs/promises';
+const dir = ${JSON.stringify(path.join(root, 'runtime/loops/projects/ops/item-reviews'))};
+await mkdir(dir, { recursive: true });
+await writeFile(dir + '/ops-61-x.json', JSON.stringify({ version: 1, project: 'ops', item: 'OPS-61', state: 'accepted', submissions: [], receipts: [{ submission: 1, decision: 'accept', appliedAt: new Date().toISOString() }] }));
+const file = ${JSON.stringify(path.join(root, 'state/backlog.json'))};
+const backlog = JSON.parse(await readFile(file, 'utf8'));
+backlog.items[1].status = 'accepted';
+await writeFile(file, JSON.stringify(backlog));`);
+  assert.match(forged.integrity_issues.join(' '), /backlog item OPS-61 was set to accepted without a review receipt/);
+  // One pending amendment swapped for another.
+  const { writeFile: wf, mkdir: md } = await import('node:fs/promises');
+  await md(path.join(root, 'runtime/loops/projects/ops'), { recursive: true });
+  await wf(path.join(root, 'runtime/loops/projects/ops/reconciliation.json'), JSON.stringify({ version: 1, pending: [{ queue: 'opsq', taskId: 'a', sequence: 1, items: ['OPS-61'], authorityDigests: {} }], receipts: [] }));
+  const { task: swap } = await enqueueTask(root, { queue: 'opsq', title: 'ops swap', task: 'Work on project ops item OPS-61', projectId: 'ops' });
+  const swapped = await runWorker(root, swap, `import { writeFile } from 'node:fs/promises';
+await writeFile(${JSON.stringify(path.join(root, 'runtime/loops/projects/ops/reconciliation.json'))}, JSON.stringify({ version: 1, pending: [{ queue: 'opsq', taskId: 'b', sequence: 1, items: [], authorityDigests: {} }], receipts: [] }));`);
+  assert.match(swapped.integrity_issues.join(' '), /pending project reconciliation was cleared without a receipt/);
+  // A task that does not name the project is checked against every project.
+  await wf(path.join(root, 'runtime/loops/projects/ops/reconciliation.json'), JSON.stringify({ version: 1, pending: [], receipts: [] }));
+  const { task: plain } = await enqueueTask(root, { queue: 'opsq', title: 'Update the README', task: 'Update the README' });
+  const unbound = await runWorker(root, plain, `import { writeFile } from 'node:fs/promises';
+await writeFile(${JSON.stringify(path.join(root, 'state/terminal.json'))}, JSON.stringify({ status: 'in_progress', unmet: [] }));`);
+  assert.match(unbound.integrity_issues.join(' '), /in project ops, OPS-60 was removed from unmet/);
+});
+
+test('LOOP ITEM replies may end with punctuation', async () => {
+  const { root } = await project([{ id: 'OPS-70', title: 'A', status: 'in_progress', required: true }]);
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'owner' };
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-70', evidence: 'evidence/metrics.txt', ...source });
+  const reply = await routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops:OPS-70 reject：缺少回滚说明', ...source });
+  assert.equal(reply.action, 'item_decided', JSON.stringify(reply));
+  assert.equal(reply.item, 'OPS-70');
+  assert.equal(reply.state, 'rejected');
 });

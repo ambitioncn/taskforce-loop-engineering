@@ -2192,7 +2192,12 @@ async function routeMessageCommand(args) {
       handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
       gate_answered: zh ? '已记录回答，任务会继续。' : 'Answer recorded; the task resumes.',
       gate_not_found: zh ? '没有等待这个回答的问题。' : 'No such question is waiting.',
-      gate_reply_refused: zh ? '这个问题是在另一个会话里提出的，请在那里回答。' : 'This question was asked in another conversation; answer it there.'
+      gate_reply_refused: zh ? '这个问题是在另一个会话里提出的，请在那里回答。' : 'This question was asked in another conversation; answer it there.',
+      amendment_refused: result.code === 'newest_task_waiting_for_answer'
+        ? (zh ? '没有补充：这个会话最新的任务正在等待回答，请先回答它的问题，或者发一个新的请求。' : 'Not amended: the newest task from this conversation is waiting for an answer; answer its question, or send a new request.')
+        : result.code === 'task_moved'
+          ? (zh ? '补充已记录，但任务在重新排队前状态变了，不会带着这条补充执行。如果它在等待回答，请先回答；否则请发一个新的请求。' : 'The amendment was recorded, but the task moved before it could be queued again and will not run with it. Answer its question if it is waiting, or send a new request.')
+          : (zh ? '没有补充：这个会话最新的任务已被取消或替换，请发一个新的请求。' : 'Not amended: the newest task from this conversation was canceled or replaced; send a new request.')
     };
     const note = result.action ? notes[result.action] : null;
     if (note) console.log(`${zh ? '说明' : 'note'}: ${note}`);
@@ -2467,6 +2472,7 @@ async function queuePauseCommand(args) {
     ? `${result.queue}：${result.alreadyPaused ? '已经是暂停状态' : '已暂停'}（${result.pausedAt}）。新请求照常入队，不会执行；用 queue-resume 恢复。`
     : `${result.queue}: ${result.alreadyPaused ? 'already paused' : 'paused'} (${result.pausedAt}). New requests still queue but do not run; queue-resume continues.`);
   if (result.timedOut) console.log(zh ? `等待超时：还有 ${result.active} 个任务在运行。` : `Timed out waiting: ${result.active} task(s) still running.`);
+  else if (result.orphaned > 0) console.log(zh ? `没有正在运行的任务，可以升级了；有 ${result.orphaned} 个任务的执行器已经退出，恢复队列后会重新接手。` : `Nothing is running: safe to upgrade. ${result.orphaned} task(s) were left by a runner that stopped; they are picked up again when the queue resumes.`);
   else if (result.active > 0) console.log(zh ? `还有 ${result.active} 个任务在运行，会继续跑完；加 --wait 等它结束。` : `${result.active} task(s) still running; they finish on their own. Add --wait to wait for them.`);
   else console.log(zh ? '没有正在运行的任务，可以升级了。' : 'Nothing is running: safe to upgrade.');
   return result.timedOut ? 1 : 0;

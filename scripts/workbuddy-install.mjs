@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Installs the WorkBuddy integration into a workspace: a queue whose worker is
 // the standalone CodeBuddy CLI, a wrapper that WorkBuddy calls to queue
-// requests, a scheduled job (a launchd LaunchAgent on macOS, a Task Scheduler
-// task on Windows) that runs the queue scheduler every minute outside
-// WorkBuddy's sandbox, and the user-level skill (~/.workbuddy/skills)
+// requests, a launchd LaunchAgent that runs the queue scheduler every minute
+// outside WorkBuddy's sandbox, and the user-level skill (~/.workbuddy/skills)
 // that tells WorkBuddy, in every workspace, how to route Loop Engineering
 // requests or install the integration. Plan-only unless --confirm-install.
+// macOS only: Windows is no longer supported (the schtasks code paths remain
+// so the manager can still remove an install from 0.16.18 or earlier).
 // See workbuddy-sources.mjs.
 import { fileURLToPath } from 'node:url';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -75,13 +76,13 @@ function formatSummary(summary, language) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
-  if (args.help) { console.log(`Usage: loop-engineering-workbuddy-install [--root workspace] [--queue agent-tasks] [--codebuddy-bin codebuddy] [--scheduler-bin launchctl|schtasks] [--permission-mode ${PERMISSION_MODES.join('|')}] [--model id] [--language auto|en|zh] [--confirm-install] [--force] [--json]`); return; }
-  // WorkBuddy runs on macOS and Windows; the scheduled job is a launchd
-  // LaunchAgent or a Task Scheduler task.
+  if (args.help) { console.log(`Usage: loop-engineering-workbuddy-install [--root workspace] [--queue agent-tasks] [--codebuddy-bin codebuddy] [--scheduler-bin launchctl] [--permission-mode ${PERMISSION_MODES.join('|')}] [--model id] [--language auto|en|zh] [--confirm-install] [--force] [--json]`); return; }
+  // The integration supports macOS only; the scheduled job is a launchd
+  // LaunchAgent.
   const platform = args.platform ?? process.platform;
   // Windows is no longer supported (0.16.11-0.16.18 installed there); the
   // manager still uninstalls such an install.
-  if (platform === 'win32') throw new Error('The WorkBuddy integration supports macOS only: Windows is no longer supported (0.16.18 was the last version for it). On Windows, use WSL, or stay on 0.16.18; uninstall an existing integration with loop-engineering-workbuddy-manage --action uninstall --confirm-uninstall.');
+  if (platform === 'win32') throw new Error('The WorkBuddy integration supports macOS only: Windows is no longer supported (0.16.18 was the last version for it). On Windows, stay on 0.16.18, or uninstall an existing integration with loop-engineering-workbuddy-manage --action uninstall --confirm-uninstall. (WSL works for the OpenClaw and Hermes integrations only: WorkBuddy is a desktop app.)');
   if (!PLATFORMS.includes(platform)) throw new Error('The WorkBuddy integration supports macOS only: it schedules the queue with launchd.');
   if (platform !== process.platform && args.schedulerBin === null) throw new Error('--platform for another platform needs --scheduler-bin.');
   safeId(args.queue, 'queue');
@@ -190,8 +191,8 @@ async function main() {
     if (loaded.code !== 0) {
       const name = job.kind === 'schtasks' ? 'Task Scheduler' : 'launchd';
       throw new Error(text(args.language,
-        `The files are written, but ${name} refused to load ${job.id}: ${(loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`}. WorkBuddy's sandbox can block this: run the same install command with --confirm-install --force in Terminal (PowerShell on Windows).`,
-        `文件已写入，但 ${name} 拒绝加载 ${job.id}：${(loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`}。WorkBuddy 的沙箱可能会阻止这一步：请在"终端"（Windows 上是 PowerShell）里用 --confirm-install --force 重新运行同一条安装命令。`));
+        `The files are written, but ${name} refused to load ${job.id}: ${(loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`}. WorkBuddy's sandbox can block this: run the same install command with --confirm-install --force in Terminal.`,
+        `文件已写入，但 ${name} 拒绝加载 ${job.id}：${(loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`}。WorkBuddy 的沙箱可能会阻止这一步：请在"终端"里用 --confirm-install --force 重新运行同一条安装命令。`));
     }
     manifest.status = 'installed';
     await writeManifest();

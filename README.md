@@ -387,10 +387,14 @@ CodeBuddy CLI. This is the same split as the OpenClaw and Hermes integrations
 user timer.
 
 Windows is not supported. Versions 0.16.11 to 0.16.18 could install the
-WorkBuddy integration on Windows; the installer now refuses there. On Windows,
-use WSL (Linux), or stay on 0.16.18. An existing Windows integration can still
-be removed with `loop-engineering-workbuddy-manage --action uninstall
---confirm-uninstall`.
+WorkBuddy integration on Windows; the installer now refuses there. WSL does
+not help here: WorkBuddy is a desktop app, and WSL (Linux) works for the
+OpenClaw and Hermes integrations only. With WorkBuddy on Windows, stay on
+0.16.18, or remove an existing integration with
+`loop-engineering-workbuddy-manage --action uninstall --confirm-uninstall`
+(the doctor prints this command for a Windows install instead of reinstall
+advice).
+
 Install and log in the standalone CLI once:
 
 ```bash
@@ -454,8 +458,10 @@ scheduled task is needed.
 - The doctor checks the files, queue wiring, the user skill, that the
   scheduled job exists and is loaded, the CodeBuddy CLI and (with `--probe`, one
   tiny real call) its login, and warns when the scheduler has not ticked in five
-  minutes. The installers refuse, even with `--force`, a queue that the
-  OpenClaw or Hermes integration of the workspace manages.
+  minutes. For a missing or outdated file it prints the exact install command
+  to rerun, with the queue, permission mode, model, language and CodeBuddy CLI
+  the install recorded. The installers refuse, even with `--force`, a queue
+  that the OpenClaw or Hermes integration of the workspace manages.
 - If the install is started from WorkBuddy and the scheduler refuses to load
   the job, rerun it with `--confirm-install --force` in Terminal.
 

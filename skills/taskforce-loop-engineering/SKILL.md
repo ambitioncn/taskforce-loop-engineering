@@ -308,7 +308,8 @@ loop-engineering queue-peek --root <workspace> --queue <queue>
 loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrade] [--wait]   # before upgrading; requests still queue
 loop-engineering queue-resume --root <workspace> --queue <queue>
 loop-engineering project-status --root <workspace> --project <project>   # reconciliation_required: update the project files, then project-reconcile
-loop-engineering project-reconcile --root <workspace> --project <project> --note "<what changed>" [--no-change]
+loop-engineering project-reconcile --root <workspace> --project <project> --note "<what changed>"   # after the files changed
+# project-reconcile --no-change (the amendment needs no project change) is the owner's: it needs an interactive terminal and refuses inside a loop worker.
 loop-engineering project-item-submit --root <workspace> --project <project> --item <id> --evidence <file,file> --summary "<what it shows>" [--replace]   # never mark items accepted yourself
 # Item decisions are the owner's: they reply LOOP ITEM <project>:<item> accept|reject <reason> (route it unchanged); project-item-decide is for the owner at a terminal and refuses inside a loop worker.
 loop-engineering run-queue --root <workspace> --config configs/loops/queues/<queue>.json

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { shellQuote } from './install-shared.mjs';
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop openclaw 安装-'));
 const deliveryCapture = path.join(root, 'delivery.json');
@@ -270,6 +271,46 @@ if (doctorResult.code !== 0) throw new Error(`doctor failed: ${doctorResult.stde
 const doctorReport = JSON.parse(doctorResult.stdout);
 if (doctorReport.status !== 'ok' || doctorReport.externalWrite !== false || !doctorReport.checks.some((check) => check.id === 'notification_dry_run' && check.ok) || !doctorReport.checks.some((check) => check.id === 'human_gate_bridge_self_test' && check.ok)) throw new Error('doctor did not complete safe notification and Human Gate self-tests');
 if (JSON.parse(await readFile(deliveryCapture, 'utf8')).includes('doctor')) throw new Error('doctor notification forwarded a synthetic account');
+assert.ok(!doctorReport.warnings.some((warning) => warning.id.startsWith('generated_file_outdated')), JSON.stringify(doctorReport.warnings));
+{
+  // Staleness checks: the printed upgrade command names the recorded
+  // (non-default) programs, quoted for the shell, so following it works.
+  const expectedUpgrade = `loop-engineering-openclaw-manage --root ${shellQuote(root)} --action upgrade --confirm-upgrade --systemctl-bin ${shellQuote(mockSystemctl)} --openclaw-bin ${shellQuote(mockOpenClaw)}`;
+  const outdated = async () => JSON.parse((await new Promise((resolve) => {
+    const child = spawn(process.execPath, [doctor, '--root', root, '--queue', 'test-tasks', '--worker-agent', 'builder', '--openclaw-bin', mockOpenClaw, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = ''; child.stdout.on('data', (chunk) => { stdout += chunk; }); child.on('close', () => resolve(stdout));
+  }))).warnings.filter((warning) => warning.id.startsWith('generated_file_outdated'));
+  // The current generated dispatcher passes the item review token; one that
+  // does not is outdated (review runs could not record a verdict).
+  const dispatcherFile = path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs');
+  const dispatcherCurrent = await readFile(dispatcherFile, 'utf8');
+  assert.ok(dispatcherCurrent.includes('LOOP_ITEM_REVIEW_TOKEN'));
+  try {
+    await writeFile(dispatcherFile, dispatcherCurrent.replaceAll('LOOP_ITEM_REVIEW_TOKEN', 'OLD_TOKEN_NAME'));
+    const [warning] = await outdated();
+    assert.equal(warning?.id, 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs');
+    assert.match(warning.detail, /cannot record a verdict/);
+    assert.ok(warning.detail.includes(`Upgrade it with ${expectedUpgrade} (`), warning.detail);
+  } finally { await writeFile(dispatcherFile, dispatcherCurrent); }
+  // Only the managed AGENTS.md block counts: LOOP ITEM elsewhere in the file
+  // does not make an old block current.
+  const agentsFile = path.join(root, 'AGENTS.md');
+  const agentsCurrent = await readFile(agentsFile, 'utf8');
+  const start = agentsCurrent.indexOf('<!-- loop-engineering:openclaw:start -->');
+  const end = agentsCurrent.indexOf('<!-- loop-engineering:openclaw:end -->');
+  assert.ok(start !== -1 && end > start);
+  try {
+    const oldBlock = agentsCurrent.slice(start, end).replaceAll('LOOP ITEM', 'LOOP');
+    await writeFile(agentsFile, `${agentsCurrent.slice(0, start)}${oldBlock}${agentsCurrent.slice(end)}\n## My notes\nI reply LOOP ITEM decisions myself.\n`);
+    const warnings = await outdated();
+    const agentsWarning = warnings.find((warning) => warning.id === 'generated_file_outdated:AGENTS.md');
+    assert.ok(agentsWarning, JSON.stringify(warnings));
+    assert.ok(agentsWarning.detail.includes(expectedUpgrade), agentsWarning.detail);
+    // A current block with an unrelated mention outside it is not outdated.
+    await writeFile(agentsFile, `${agentsCurrent}\nloop-engineering:openclaw notes\n`);
+    assert.ok(!(await outdated()).some((warning) => warning.id === 'generated_file_outdated:AGENTS.md'));
+  } finally { await writeFile(agentsFile, agentsCurrent); }
+}
 const smoke = new URL('./openclaw-smoke.mjs', import.meta.url).pathname;
 
 // Different executable, same reported version/inventory: never probe installed A
