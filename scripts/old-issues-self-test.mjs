@@ -86,3 +86,16 @@ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.
   const files = await readdir(path.join(root, 'runtime/loops/q/tasks', task.id));
   assert.ok(files.some((file) => /^human_review_decision\..+\.json$/.test(file)), 'the earlier decision is kept');
 });
+
+test('a relay task for a local item the owner marked gate-free is not gated by keywords in its text', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-relay-gate-'));
+  const { writeTaskContract } = await import('../lib/core.mjs');
+  const write = async (file, value) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), JSON.stringify(value)); };
+  await write('configs/loops/projects/site.json', { schemaVersion: 1, project: 'site', type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard' }], backlogSource: 'state/backlog.json', terminalContract: 'state/terminal.json' });
+  await write('state/backlog.json', { items: [{ id: 'P-2', title: 'Fix the code and add tests', status: 'ready', autoRun: true, scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false, task: 'Fix the failing code path and add tests.' }, { id: 'P-3', title: 'Gated', status: 'ready', scope: 'local_only', externalActionsAllowed: false, humanGateRequired: true, task: 'Fix the code.' }] });
+  const relay = (id) => ({ id: `t-${id}`, title: 'x', body: `[project-relay:site/${id}]\nFix the failing code path and add tests.\nLocal-only project continuation: it authorizes no writes outside this workspace and does not satisfy project terminal acceptance.`, projectId: 'site', backlogItemId: id, queue: 'q' });
+  assert.equal((await writeTaskContract(root, 'q', relay('P-2'))).contract.requires_human_gate, false);
+  assert.equal((await writeTaskContract(root, 'q', relay('P-3'))).contract.requires_human_gate, true, 'an item that asks for a gate keeps it');
+  const plain = { id: 't-plain', title: 'x', body: 'Fix the failing code path and add tests.', projectId: 'site', backlogItemId: 'P-2', queue: 'q' };
+  assert.equal((await writeTaskContract(root, 'q', plain)).contract.requires_human_gate, true, 'only relay tasks');
+});
