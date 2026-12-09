@@ -369,10 +369,48 @@ test("a task's own request that names an item under review tells it to resubmit,
   const { root } = await project([{ id: 'OPS-53', title: 'A', status: 'in_progress', required: true }, { id: 'OPS-54', title: 'B', status: 'in_progress', required: true }]);
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-53', evidence: 'evidence/metrics.txt' });
   await projectItemSubmit(root, { project: 'ops', item: 'OPS-54', evidence: 'evidence/metrics.txt' });
-  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-53 rework', task: 'Rework project ops item OPS-53 as the owner asked', projectId: 'ops' });
-  const contract = await writeTaskContract(root, 'opsq', task);
+  const { task } = await enqueueTask(root, { queue: 'opsq', title: 'ops OPS-53 rework', task: 'Rework project ops item OPS-53', projectId: 'ops' });
+  // Its own text is what was submitted against; an amendment made after the
+  // submission is what changes the item.
+  let contract = await writeTaskContract(root, 'opsq', task);
+  let plan0 = (await writeDevPlan(root, 'opsq', task, contract, await writeAcceptancePlan(root, 'opsq', task, contract))).plan;
+  assert.doesNotMatch(plan0.supplemental_instructions.join(' '), /OPS-53 is under review .* submit it again/);
+  await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops OPS-53 还要加上导出' });
+  contract = await writeTaskContract(root, 'opsq', task);
   const plan = (await writeDevPlan(root, 'opsq', task, contract, await writeAcceptancePlan(root, 'opsq', task, contract))).plan;
   const text = plan.supplemental_instructions.join(' ');
   assert.match(text, /Item OPS-53 is under review .* submit it again with --replace/);
   assert.match(text, /Items under review, not development work: OPS-54/);
+});
+
+test('changed criteria or a cancelled item block the accept; progress does not', async () => {
+  const { root, write, read } = await project([{ id: 'OPS-60', title: 'A', status: 'in_progress', required: true, acceptance: ['one clause'] }, { id: 'OPS-61', title: 'B', status: 'in_progress', required: true }]);
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-60', evidence: 'evidence/metrics.txt' });
+  await projectItemSubmit(root, { project: 'ops', item: 'OPS-61', evidence: 'evidence/metrics.txt' });
+  const backlog = await read('state/backlog.json');
+  backlog.items[0].acceptance = ['one clause', 'two', 'three'];
+  backlog.items[1].status = 'cancelled';
+  await write('state/backlog.json', backlog);
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-60', decision: 'accept' }), /changed in state\/backlog\.json since submission 1/);
+  await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-61', decision: 'accept' }), /changed in state\/backlog\.json since submission 1/);
+  assert.equal((await read('state/backlog.json')).items[1].status, 'cancelled');
+});
+
+test('a short numeric id is an item only when called one; a refused auto accept asks for a resubmission', async () => {
+  const { root, write, read } = await project([{ id: '2', title: 'Two', status: 'in_progress', required: true, ...LOCAL }]);
+  await enqueueTask(root, { queue: 'opsq', title: 'ops', task: 'Work on project ops', projectId: 'ops' });
+  const loose = await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops fix the 2 failing tests in v1.2' });
+  assert.deepEqual(loose.amendment.project.items, [], 'a number in prose is not an item');
+  const named = await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops item 2 also needs a chart' });
+  assert.deepEqual(named.amendment.project.items, ['2']);
+  // The pending amendment names item 2 after it was submitted: the review's
+  // accept cannot be applied, and the item asks for a new submission.
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: '2', evidence: 'evidence/metrics.txt' });
+  await routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'opsq', title: 'ops', message: '继续当前 loop，补充要求：ops item 2 needs a legend too' });
+  const token = await running(root, submitted.reviewTaskId);
+  const reviewed = await projectItemReview(root, { project: 'ops', item: '2', verdict: 'accept', reason: 'clause 1', reviewToken: token });
+  assert.equal(reviewed.state, 'resubmit_required');
+  const status = await projectStatus(root, { project: 'ops' });
+  assert.ok(status.needsAttention.includes('item_resubmit_required'));
+  void write; void read;
 });

@@ -690,8 +690,8 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
 - **Rejections** need a reason (the clause and what is missing). The next
   development plan of the project carries it, with how to resubmit.
 - **Accepting** checks that the evidence files and the backlog item are
-  unchanged since the submission, then sets the item `accepted` (with an
-  `acceptance` record) and removes it from `unmet` in the acceptance ledger and
+  unchanged since the submission, then sets the item `accepted` (with a
+  `loopAcceptance` record) and removes it from `unmet` in the acceptance ledger and
   terminal contract (JSON files; others are reported as manual updates), and
   writes a receipt.
 - Items under review are listed to project workers as not development work.
