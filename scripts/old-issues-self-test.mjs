@@ -99,3 +99,90 @@ test('a relay task for a local item the owner marked gate-free is not gated by k
   const plain = { id: 't-plain', title: 'x', body: 'Fix the failing code path and add tests.', projectId: 'site', backlogItemId: 'P-2', queue: 'q' };
   assert.equal((await writeTaskContract(root, 'q', plain)).contract.requires_human_gate, true, 'only relay tasks');
 });
+
+// Put a chat task straight into a queue directory with the given fields.
+const chat = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+async function placeTask(root, title, subdir, fields = {}) {
+  const { rename } = await import('node:fs/promises');
+  const { task, file } = await enqueueTask(root, { queue: 'q', title, task: `Do ${title}, then verify.`, ...chat });
+  const target = path.join(root, 'runtime/loops/q', subdir, `${task.id}.json`);
+  await mkdir(path.dirname(target), { recursive: true });
+  await rename(path.join(root, file), target);
+  await writeFile(target, JSON.stringify({ ...task, ...fields }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  return task;
+}
+const amend = (root, message = '继续，用loop修复：改用 PostgreSQL') => routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q', message, ...chat });
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+
+test("an amendment does not reopen an older finished task behind the conversation's waiting, gated or canceled newest task", async () => {
+  for (const [subdir, fields, code] of [
+    ['waiting', { status: 'waiting_for_human' }, 'newest_task_waiting_for_answer'],
+    ['failed', { status: 'needs_human_input', finishedAt: ago(60_000) }, 'newest_task_waiting_for_answer'],
+    ['canceled', { status: 'superseded', canceledAt: ago(60_000) }, 'newest_task_superseded'],
+    ['canceled', { status: 'canceled', canceledAt: ago(60_000) }, 'newest_task_canceled']
+  ]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-newest-'));
+    const older = await placeTask(root, 'A', 'done', { status: 'completed', finishedAt: ago(3600_000) });
+    const newest = await placeTask(root, 'B', subdir, fields);
+    const result = await amend(root);
+    assert.equal(result.action, 'amendment_refused', `${subdir}/${fields.status}: ${result.action}`);
+    assert.equal(result.code, code);
+    assert.equal(result.taskId, newest.id);
+    assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/inbox')), [], 'nothing was requeued');
+    assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/done')), [`${older.id}.json`]);
+  }
+  // The CLI says what to do, in the queue's language.
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-newest-cli-'));
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q', language: 'zh' }));
+  await placeTask(root, 'A', 'done', { status: 'completed', finishedAt: ago(3600_000) });
+  await placeTask(root, 'B', 'waiting', { status: 'waiting_for_human' });
+  const cli = await run(['route-message', '--root', root, '--queue', 'q', '--route', '--confirm-execute', '--amend-active', '--source-channel', 'feishu', '--source-target', 'chat:1', '--source-account', 'main', '--message', '继续，用loop修复：改用 PostgreSQL'], root);
+  assert.equal(cli.code, 0, cli.stderr);
+  assert.match(cli.stdout, /action: amendment_refused/);
+  assert.match(cli.stdout, /最新的任务正在等待回答/);
+});
+
+test('a failed task with an open question is not the finished task an amendment reopens', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-gated-'));
+  // Finished more recently, but waits for an answer (and is not the newest).
+  const gated = await placeTask(root, 'C', 'failed', { status: 'needs_human_input', finishedAt: ago(60_000) });
+  const done = await placeTask(root, 'A', 'done', { status: 'completed', finishedAt: ago(3600_000) });
+  const result = await amend(root);
+  assert.equal(result.action, 'finished_task_amended');
+  assert.equal(result.taskId, done.id);
+  assert.notEqual(result.taskId, gated.id);
+});
+
+test('two amendments at once to the same finished task keep both and requeue it once', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-amend-concurrent-'));
+  const done = await placeTask(root, 'A', 'done', { status: 'completed', finishedAt: ago(60_000) });
+  const results = await Promise.all([amend(root, 'continue the loop: also cover Windows'), amend(root, 'continue the loop: also cover macOS')]);
+  const amendments = (await readdir(path.join(root, 'runtime/loops/q/tasks', done.id, 'amendments'))).filter((file) => /^\d{4}\.json$/.test(file)).sort();
+  assert.deepEqual(amendments, ['0001.json', '0002.json'], 'neither amendment overwrote the other');
+  const instructions = await Promise.all(amendments.map(async (file) => JSON.parse(await readFile(path.join(root, 'runtime/loops/q/tasks', done.id, 'amendments', file), 'utf8')).instruction));
+  assert.deepEqual(instructions.map((text) => /Windows/.test(text) ? 'w' : 'm').sort(), ['m', 'w']);
+  assert.deepEqual(results.map((result) => result.action).sort(), ['active_task_amended', 'finished_task_amended'], JSON.stringify(results.map((result) => result.action)));
+  // The second lands on the requeued task (found queued, or after losing the requeue).
+  assert.ok([undefined, 'inbox'].includes(results.find((result) => result.action === 'active_task_amended').taskSubdir));
+  assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/inbox')), [`${done.id}.json`]);
+});
+
+test('a human decision racing a requeue never leaves a decision on a task queued to run again', async () => {
+  const { queueHumanDecision, queueRequeue } = await import('../lib/core.mjs');
+  for (let i = 0; i < 8; i += 1) {
+    const root = await mkdtemp(path.join(tmpdir(), 'loop-decision-race-'));
+    const task = await placeTask(root, 'A', 'failed', { status: 'ready_for_human_review', finishedAt: ago(60_000) });
+    const [decided, requeued] = await Promise.allSettled([
+      queueHumanDecision(root, 'q', task.id, { decision: 'reject', comment: 'no' }),
+      queueRequeue(root, 'q', task.id)
+    ]);
+    assert.equal(requeued.status, 'fulfilled');
+    const decisionFile = path.join(root, 'runtime/loops/q/tasks', task.id, 'human_review_decision.json');
+    const current = await readFile(decisionFile, 'utf8').catch(() => null);
+    assert.equal(current, null, `round ${i}: a decision ${decided.status} is not left on the requeued task`);
+    // Refused when the requeue came first (or moved it mid-lookup).
+    if (decided.status === 'rejected') assert.match(String(decided.reason?.message), /queued to run again|not found/);
+  }
+});

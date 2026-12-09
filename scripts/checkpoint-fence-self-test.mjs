@@ -198,3 +198,119 @@ test('a lost or corrupt fence record is reported by the next real run, and its i
     assert.ok(judgement.fenced_checkpoints?.some((entry) => entry.action === 'fence_reset'), `${damage}: ${JSON.stringify(judgement.fenced_checkpoints)}`);
   }
 });
+
+// Fence-level cases: the late writer's timing is set by hand.
+const sha = async (text) => (await import('node:crypto')).createHash('sha256').update(text).digest('hex');
+async function fenceDir(prefix) {
+  const { mkdir } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(tmpdir(), prefix));
+  await mkdir(path.join(dir, 'checkpoints'));
+  return { dir, cps: path.join(dir, 'checkpoints') };
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('a checkpoint rewritten between its review and the seal stays fenced', async () => {
+  const fence = await import('../lib/checkpoint-fence.mjs');
+  for (const withBytes of [true, false]) {
+    const { dir, cps } = await fenceDir(`loop-fence-review-seal-${withBytes}-`);
+    await reserveCheckpointId(dir, 'cp1.json', { runId: 'r1' });
+    await writeFile(path.join(cps, 'cp1.json'), '{"v":1}');
+    const reviewed = new Map([['cp1.json', await sha('{"v":1}')]]);
+    // The dispatcher timed out; its agent rewrites the file after the review.
+    await writeFile(path.join(cps, 'cp1.json'), '{"v":2}');
+    await fence.sealCheckpoints(dir, cps, { assignedFile: 'cp1.json', runId: 'r1', reviewed, reviewedBytes: withBytes ? new Map([['cp1.json', Buffer.from('{"v":1}')]]) : null });
+    const record = JSON.parse(await readFile(path.join(dir, 'checkpoint-fence/fence.json'), 'utf8'));
+    assert.ok(record.sealed['cp1.json'], `${withBytes}: the name is sealed`);
+    assert.equal(record.reserved['cp1.json'], undefined);
+    assert.equal(record.events.at(-1)?.action, 'rewritten_after_review');
+    // And again after the run ended.
+    await writeFile(path.join(cps, 'cp1.json'), '{"v":3,"status":"ready_for_acceptance"}');
+    await pause(20);
+    const changes = await fence.enforceCheckpointFence(dir, cps, { runStartedAt: new Date().toISOString(), runId: 'r2', beforeDispatch: true });
+    if (withBytes) {
+      assert.equal(changes[0]?.action, 'restored');
+      assert.equal(await readFile(path.join(cps, 'cp1.json'), 'utf8'), '{"v":1}', 'the judged bytes are back');
+    } else {
+      assert.equal(changes[0]?.action, 'quarantined');
+      assert.equal(await readFile(path.join(cps, 'cp1.json'), 'utf8').catch(() => null), null, 'the late rewrite is moved aside');
+    }
+    assert.equal((await readdir(path.join(dir, 'checkpoint-fence/stale'))).length, 1, 'the late bytes are kept');
+  }
+});
+
+test('a checkpoint under a name the fence never knew, written between runs, is moved aside before dispatch', async () => {
+  const fence = await import('../lib/checkpoint-fence.mjs');
+  const { dir, cps } = await fenceDir('loop-fence-unknown-');
+  await reserveCheckpointId(dir, 'cp1.json', { runId: 'r1' });
+  await writeFile(path.join(cps, 'cp1.json'), '{"v":1}');
+  await fence.sealCheckpoints(dir, cps, { assignedFile: 'cp1.json', runId: 'r1', reviewed: new Map([['cp1.json', await sha('{"v":1}')]]) });
+  // From before the last seal (an operator's file the fence never sealed): kept.
+  await writeFile(path.join(cps, 'before.json'), '{"before":true}');
+  const { utimes } = await import('node:fs/promises');
+  const old = new Date(Date.now() - 3600_000);
+  await utimes(path.join(cps, 'before.json'), old, old);
+  await pause(20);
+  await writeFile(path.join(cps, 'cp1-final.json'), '{"late":true}');
+  await pause(20);
+  // A caller with no run moves nothing of this kind.
+  assert.deepEqual(await fence.enforceCheckpointFence(dir, cps), []);
+  assert.ok(await readFile(path.join(cps, 'cp1-final.json'), 'utf8'));
+  const changes = await fence.enforceCheckpointFence(dir, cps, { runStartedAt: new Date().toISOString(), runId: 'r2', beforeDispatch: true });
+  assert.deepEqual(changes.map((change) => [change.file, change.action]), [['cp1-final.json', 'quarantined']]);
+  assert.equal(await readFile(path.join(cps, 'cp1-final.json'), 'utf8').catch(() => null), null);
+  assert.ok(await readFile(path.join(cps, 'before.json'), 'utf8'), 'a file from before the seal stays');
+  assert.ok((await fence.sealedCheckpointNames(dir)).includes('cp1-final.json'), 'the name is not handed out again');
+  // A file this run's worker writes after the run started is its own.
+  await reserveCheckpointId(dir, 'cp2.json', { runId: 'r2' });
+  const startedAt = new Date().toISOString();
+  await pause(20);
+  await writeFile(path.join(cps, 'own-name.json'), '{"own":true}');
+  assert.deepEqual(await fence.enforceCheckpointFence(dir, cps, { runStartedAt: startedAt, runId: 'r2' }), []);
+  assert.ok(await readFile(path.join(cps, 'own-name.json'), 'utf8'));
+});
+
+test("before dispatch, a change made after the run was claimed is late, not the run's own", async () => {
+  const fence = await import('../lib/checkpoint-fence.mjs');
+  const { dir, cps } = await fenceDir('loop-fence-claim-');
+  await reserveCheckpointId(dir, 'cp1.json', { runId: 'r1' });
+  await writeFile(path.join(cps, 'cp1.json'), '{"v":1}');
+  await fence.sealCheckpoints(dir, cps, { assignedFile: 'cp1.json', runId: 'r1', reviewed: new Map([['cp1.json', await sha('{"v":1}')]]) });
+  const claimedAt = new Date().toISOString();
+  await pause(20);
+  await writeFile(path.join(cps, 'cp1.json'), '{"v":2}');
+  // The pre-dispatch pass has no worker of this run yet.
+  const changes = await fence.enforceCheckpointFence(dir, cps, { runStartedAt: claimedAt, runId: 'r2', beforeDispatch: true });
+  assert.equal(changes[0]?.action, 'restored');
+  assert.equal(await readFile(path.join(cps, 'cp1.json'), 'utf8'), '{"v":1}');
+});
+
+test('a restore that cannot keep the late bytes does not overwrite them', async () => {
+  const fence = await import('../lib/checkpoint-fence.mjs');
+  const { dir, cps } = await fenceDir('loop-fence-stale-fail-');
+  await reserveCheckpointId(dir, 'cp1.json', { runId: 'r1' });
+  await writeFile(path.join(cps, 'cp1.json'), '{"v":1}');
+  await fence.sealCheckpoints(dir, cps, { assignedFile: 'cp1.json', runId: 'r1', reviewed: new Map([['cp1.json', await sha('{"v":1}')]]) });
+  await writeFile(path.join(cps, 'cp1.json'), '{"v":2}');
+  // stale/ cannot be created (a file is in the way).
+  await writeFile(path.join(dir, 'checkpoint-fence/stale'), 'not a directory');
+  const changes = await fence.enforceCheckpointFence(dir, cps, { runStartedAt: new Date(Date.now() + 1000).toISOString(), runId: 'r2', beforeDispatch: true });
+  assert.equal(changes[0]?.action, 'fence_failed');
+  assert.equal(await readFile(path.join(cps, 'cp1.json'), 'utf8'), '{"v":2}', 'the late bytes are not lost');
+  assert.deepEqual(changes.unfenced, ['cp1.json']);
+});
+
+test('a queue run moves aside a checkpoint a late writer created under its own name between runs', async () => {
+  const { root, task, taskDir, options } = await setup('loop-fence-unknown-run-');
+  assert.notEqual((await runQueueOnce(root, options)).status, 'completed', 'run 1 blocked');
+  const assigned = (await readFile(path.join(taskDir, 'last-assigned.txt'), 'utf8')).trim();
+  await pause(20);
+  const late = path.join(path.dirname(assigned), 'late-final.json');
+  await lateCheckpoint(late, { task_id: task.id });
+  await queueRequeue(root, 'q', task.id);
+  process.env.SKIP = '1';
+  try { await runQueueOnce(root, options); } finally { delete process.env.SKIP; }
+  assert.equal(await readFile(late, 'utf8').catch(() => null), null, 'moved aside');
+  const judgement = JSON.parse(await readFile(path.join(taskDir, 'final_judgement.json'), 'utf8'));
+  assert.notEqual(judgement.outcome, 'ready_to_apply', 'the late write did not finish the task');
+  assert.ok(judgement.fenced_checkpoints?.some((entry) => entry.file === 'late-final.json' && entry.action === 'quarantined'), JSON.stringify(judgement.fenced_checkpoints));
+});
