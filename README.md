@@ -1436,17 +1436,31 @@ session informed while the worker runs. By default the conversation gets the
 task's start (not again for its continuation runs), a question that needs a
 person, a supersede, and every 30 minutes a progress summary: the runs and
 checkpoint updates of that period, the latest checkpoint summaries, the current
-milestone and the number of open items. The period carries over between
-continuation runs (`tasks/<task-id>/progress_summary.json`); set
-`progressSummaryIntervalMs` in the queue config to change it, or 0 to turn
-summaries off. Finished and waiting tasks are reported by
-`queue-terminal-notify`. Set `"progressDetail": true` in the queue config for
+goal and the open review findings. The period carries over between
+continuation runs (`tasks/<task-id>/progress_summary.json`) and restarts when
+a task starts again; set `progressSummaryIntervalMs` to change it, or 0 to
+turn summaries off. Finished and waiting tasks are reported by
+`queue-terminal-notify`. Set `"progressDetail": true` for
 the earlier step-by-step messages (planning, preflight, worker start/result and
 a heartbeat every five minutes, verification, acceptance, each checkpoint a run
 writes, final judgement). Source channel/target/account/reply metadata is
 reused; missing scoped source metadata fails closed. Notification ledgers live
 under `tasks/<task-id>/progress_notifications/` so retries do not resend the
 same milestone.
+
+Put these settings, and `retry.maxBatchContinuations`, in
+`configs/loops/queues/<queue>.local.json` (for example
+`{"progressDetail": true, "retry": {"maxBatchContinuations": 20}}`). The
+installers own `<queue>.json` and rewrite it on upgrade; they never touch the
+`.local.json` file, and only these keys (plus `progressHeartbeatMs`) are read
+from it.
+
+An unfinished batch continues by itself: when a run ends with its own
+assigned checkpoint `in_progress` (with the verification done so far, nothing
+failed or blocked), the task is queued again for the same milestone, up to
+`retry.maxBatchContinuations` runs (12 by default, 0 for no limit) before a
+person is asked. Runs that change nothing stop sooner
+(`retry.maxIdleContinuations`).
 
 Dispatcher command timeouts terminate the whole spawned process group, not just
 the shell wrapper, so child processes such as `frida`, `tcpdump`, or `adb`

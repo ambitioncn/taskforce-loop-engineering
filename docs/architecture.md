@@ -106,7 +106,10 @@ inferred risk level, human-gate flag, acceptance plan path, check counts, dev
 plan path, planned checkpoint count, produced checkpoint files, and acceptance
 review files, final judgement outcome, and revision request summary in the run
 artifact. A completed dispatch whose acceptance review still needs changes is
-marked `needs_revision` instead of completed.
+marked `needs_revision` instead of completed, except an unfinished batch: when
+the only open review is the run's own assigned checkpoint marked
+`in_progress` (verification recorded, nothing failed or blocked), the task is
+queued again for the same milestone, up to `retry.maxBatchContinuations` runs.
 
 `queue-revision-next` turns a failed `needs_revision` task into a fresh queued
 revision task using `revision_request.json`. It preserves the failed source

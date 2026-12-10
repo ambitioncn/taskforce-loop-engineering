@@ -147,3 +147,32 @@ test('a second human gate in a row backs off; a refreshed queued batch stays que
   await refreshTaskAcceptance(batch.root, { queue: 'q', taskId: task.id });
   assert.equal((await queueStatus(batch.root, 'q')).queued, 1, 'still queued to continue');
 });
+
+test('<queue>.local.json holds the operator\'s own settings, which installers never rewrite', async () => {
+  const { loadQueueConfig } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-local-config-'));
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q', dispatcher: 'node w.mjs', retry: { maxAttempts: 2 } }));
+  await writeFile(path.join(root, 'configs/loops/queues/q.local.json'), JSON.stringify({ progressDetail: true, progressSummaryIntervalMs: 600000, retry: { maxBatchContinuations: 4 }, dispatcher: 'rm -rf /' }));
+  const config = await loadQueueConfig(root, 'configs/loops/queues/q.json');
+  assert.equal(config.progressDetail, true);
+  assert.equal(config.progressSummaryIntervalMs, 600000);
+  assert.deepEqual(config.retry, { maxAttempts: 2, maxBatchContinuations: 4 });
+  assert.equal(config.dispatcher, 'node w.mjs', 'only the documented keys are read from the local file');
+  await writeFile(path.join(root, 'configs/loops/queues/q.local.json'), JSON.stringify({ retry: { maxBatchContinuations: -1 } }));
+  await assert.rejects(loadQueueConfig(root, 'configs/loops/queues/q.json'), /maxBatchContinuations/);
+});
+
+test('a queue whose tasks have no chat source keeps its routine scheduler reports', async () => {
+  const ok = await workspace('loop-sched-nosource-', `import { readFile, writeFile } from 'node:fs/promises';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8'));
+const id = plan.checkpoint_schema.checkpoint_id;
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({ checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'done', verification: ['ok'], blockers: [], risks: [] }));`);
+  const log = path.join(ok.root, 'report.log');
+  const notifier = path.join(ok.root, 'notify.mjs');
+  await writeFile(notifier, `import { appendFile } from 'node:fs/promises';\nawait appendFile(${JSON.stringify(log)}, 'report\\n');\n`);
+  await enqueueTask(ok.root, { queue: 'q', title: 'one', task: 'Inspect a local file, then verify.' });
+  await queueSchedulerTick(ok.root, { ...ok.options, forceDue: true, progressNotifyCommand: `node '${notifier}'` });
+  assert.match(await readFile(log, 'utf8'), /report/);
+});
