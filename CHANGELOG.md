@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Diagnostics
+- `loop-engineering diagnostic-snapshot` writes one read-only JSON file (`runtime/diagnostics/snapshot-<time>.json`, or `--output`; a malformed run record is skipped and counted) for diagnosing loop speed. It covers each run's time before, during and after the worker (and recorded `timings`); idle gaps between runs by previous outcome; runs and checkpoints per task; the share of worker time, runner overhead and idle time; project backlog granularity, item reviews and reconciliation; notifications sent; and redacted queue configs and scheduler state. It has no code, checkpoint bodies or conversation text, and secrets are masked. Options: `--queue`, `--runs` (default 300) and `--no-text` (no task titles).
+- Redaction also masks Feishu/Lark and Discord webhook URLs and Telegram bot tokens.
+
 ### Progress messages
 - Checkpoints are no longer sent to the conversation. While a task runs, the conversation gets its start (not again for each continuation run), a question that needs a person, a supersede, and every 30 minutes a progress summary: runs and checkpoint updates in that period, the latest checkpoint summaries, the current milestone and the number of open items. The period carries over between continuation runs. `progressSummaryIntervalMs` in the queue config changes it (0 turns summaries off); `"progressDetail": true` restores the step-by-step messages (planning, preflight, worker start/result, heartbeats, verification, acceptance, each checkpoint, final judgement). Finished and waiting tasks are still reported by `queue-terminal-notify`.
-- With summaries on, the scheduler's queue progress report (`progress/latest.json`) is written but no longer sent.
+- With summaries on, the scheduler's routine queue progress report (interval elapsed, status change) is written to `progress/latest.json` but not sent; failures, human gates and a drained queue are still sent. A summary is sent while the task goes on, never while the queue lock is held, and at most one at a time.
 
 ### Performance
 
@@ -17,7 +21,7 @@
 - Comparing review recency parses each review's clocks once, so the frontier over hundreds of reviews of one milestone takes milliseconds.
 
 ### Scheduling
-- An unfinished batch continues by itself. A run whose only open review is its own checkpoint marked `in_progress` (verification recorded, nothing failed or blocked, the worker exited normally) is requeued as a continuation, like a project milestone, instead of ending `needs_revision` in `failed/` until a person revised it. The continuation guards still stop a run that changed nothing for a person, and a failed check or blocker is still a revision.
+- An unfinished batch continues by itself. A run whose only open review is its own checkpoint marked `in_progress` (verification recorded, nothing failed or blocked, the worker exited normally) is requeued as a continuation, like a project milestone, instead of ending `needs_revision` in `failed/` until a person revised it. The continuation guards still stop a run that changed nothing for a person, and a failed check or blocker is still a revision. Only the run's own assigned checkpoint file counts (the id from the plan it was dispatched with), a checkpoint that asks for a person is not continued, a batch continuation keeps its milestone, an operator's acceptance refresh never continues a task, and after `retry.maxBatchContinuations` runs (12 by default) without `ready_for_acceptance` the task stops for a person. An `in_progress` checkpoint still needs its verification so far.
 - Queued work no longer waits out another task's interval: after a success, a first failure or a human gate, the next queued task runs `minInterval` after the run ends (successes used to halve the interval, failures double it and human gates triple it, from 10 minutes up to 4 hours). A second failure in a row still backs off.
 
 ### Judging

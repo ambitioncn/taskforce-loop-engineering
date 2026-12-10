@@ -275,11 +275,14 @@ versioned amendment artifact, updates all three planning artifacts, and exposes
 the live amendment file to the existing dispatcher session. Checkpoints record
 the applied amendment version so acceptance can prove the supplement was used.
 
-The conversation adapter also supplies a live progress notifier. Queue progress
-events are filtered into ordered milestones and returned to the task's recorded
-source. A five-minute dispatch heartbeat prevents silent long runs, while a
-checkpoint watcher immediately surfaces new worker checkpoints. Per-task
-notification ledgers make milestone delivery idempotent and auditable.
+The conversation adapter also supplies a live progress notifier, returned to
+the task's recorded source. By default it sends the task's start, a question
+that needs a person, a supersede, and every 30 minutes (`progressSummaryIntervalMs`)
+a summary of the period's runs and checkpoint updates; the period carries over
+between continuation runs. `progressDetail: true` restores the step-by-step
+milestones (including a five-minute dispatch heartbeat and each checkpoint a
+run writes). Per-task notification ledgers make delivery idempotent and
+auditable.
 
 The dispatcher is deliberately external to the package. It receives task data
 through environment variables such as `LOOP_TASK_BODY`, `LOOP_TASK_FILE`, and

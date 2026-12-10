@@ -317,7 +317,9 @@ const prompt = [
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
   ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
   checkpointClockInstructions(),
-  ${JSON.stringify(text(language, CHECKPOINT_BATCH_INSTRUCTION.en, CHECKPOINT_BATCH_INSTRUCTION.zh))},
+  // Only with a current state file to read (the runner drops it if it
+  // could not be written).
+  ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(text(language, CHECKPOINT_BATCH_INSTRUCTION.en, CHECKPOINT_BATCH_INSTRUCTION.zh))}] : []),
   ${JSON.stringify(finish)}
 ].join('\\n');
 // A run started from a WorkBuddy shell inherits many CODEBUDDY_*

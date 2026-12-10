@@ -74,3 +74,54 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   const afterSecond = JSON.parse(await readFile(path.join(fail.root, 'runtime/loops/q/scheduler/state.json'), 'utf8'));
   assert.ok(afterSecond.currentIntervalMs > 60_000, 'a second failure in a row backs off');
 });
+
+test('only the run\'s own checkpoint file continues a batch, a bounded number of times', async () => {
+  // Rewriting an older checkpoint with the new id does not count.
+  const old = await workspace('loop-batch-old-', '');
+  await writeFile(old.options.dispatcher.match(/'(.*)'/)[1], `import { readFile, writeFile, appendFile } from 'node:fs/promises';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8'));
+await appendFile('work.txt', 'x\\n');
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/cp1.json', JSON.stringify({ checkpoint_id: plan.checkpoint_schema.checkpoint_id, task_id: process.env.LOOP_TASK_ID, status: 'in_progress', summary: 's', verification: ['ok'], blockers: [], risks: [], files_changed: ['work.txt'] }));`);
+  await enqueueTask(old.root, { queue: 'q', title: 'Old file', task: 'Add a small local feature' });
+  assert.equal((await runQueueOnce(old.root, old.options)).status, 'project_in_progress', 'cp1 is the first run\'s own file');
+  assert.equal((await runQueueOnce(old.root, old.options)).status, 'needs_revision', 'cp1 rewritten as cp2 is not the second run\'s file');
+  // A worker that keeps changing files but never finishes stops at the cap.
+  const busy = await workspace('loop-batch-cap-', '');
+  await writeFile(busy.options.dispatcher.match(/'(.*)'/)[1], batchWorker(busy.root));
+  await enqueueTask(busy.root, { queue: 'q', title: 'Busy', task: 'Add a small local feature' });
+  const statuses = [];
+  for (let i = 0; i < 5; i += 1) statuses.push((await runQueueOnce(busy.root, { ...busy.options, retry: { maxBatchContinuations: 2 } })).status);
+  assert.deepEqual(statuses.slice(0, 3), ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], statuses.join(','));
+  // A checkpoint asking for a person is not continued.
+  const ask = await workspace('loop-batch-ask-', `import { readFile, writeFile } from 'node:fs/promises';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8'));
+const id = plan.checkpoint_schema.checkpoint_id;
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({ checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'in_progress', summary: 's', verification: ['ok'], blockers: [], risks: [], next_action: 'Await human review of the design' }));`);
+  await enqueueTask(ask.root, { queue: 'q', title: 'Ask', task: 'Add a small local feature' });
+  assert.notEqual((await runQueueOnce(ask.root, ask.options)).status, 'project_in_progress');
+});
+
+test('a finished batch completes even when its earlier checkpoints have no clocks', async () => {
+  const { root, options } = await workspace('loop-batch-noclock-', '');
+  await writeFile(options.dispatcher.match(/'(.*)'/)[1], `import { readFile, writeFile, appendFile } from 'node:fs/promises';
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8'));
+const schema = plan.checkpoint_schema;
+const status = (await readFile(${JSON.stringify(path.join('STATUS'))}, 'utf8').catch(() => 'in_progress')).trim();
+await appendFile('work.txt', 'x\\n');
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + schema.checkpoint_id + '.json', JSON.stringify({ checkpoint_id: schema.checkpoint_id, milestone_id: schema.milestone_id, revises_checkpoint_id: schema.revises_checkpoint_id, task_id: process.env.LOOP_TASK_ID, status, summary: 's', verification: ['ok'], blockers: [], risks: [], files_changed: ['work.txt'] }));`);
+  await enqueueTask(root, { queue: 'q', title: 'No clocks', task: 'Add a small local feature' });
+  assert.equal((await runQueueOnce(root, options)).status, 'project_in_progress');
+  await writeFile(path.join(root, 'STATUS'), 'ready_for_acceptance');
+  const second = await runQueueOnce(root, options);
+  assert.equal(second.status, 'completed', JSON.stringify(second.run?.finalJudgement?.reasons));
+});
+
+test('with progress summaries on, the scheduler still reports a failure (routine reports are only written)', async () => {
+  const fail = await workspace('loop-sched-report-', 'process.exit(3);');
+  const log = path.join(fail.root, 'report.log');
+  const notifier = path.join(fail.root, 'notify.mjs');
+  await writeFile(notifier, `import { appendFile } from 'node:fs/promises';\nawait appendFile(${JSON.stringify(log)}, process.argv[2] + '\\n---\\n');\n`);
+  await enqueueTask(fail.root, { queue: 'q', title: 'one', task: 'Inspect a local file, then verify.' });
+  await queueSchedulerTick(fail.root, { ...fail.options, forceDue: true, retry: { maxAttempts: 1 }, progressNotifyCommand: `node '${notifier}'` });
+  assert.match(await readFile(log, 'utf8'), /Loop progress|Loop 进度/);
+});
