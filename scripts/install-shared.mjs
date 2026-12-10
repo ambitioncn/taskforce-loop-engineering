@@ -486,17 +486,21 @@ function currentUser() {
 export async function userLinger({ loginctlBin = 'loginctl', user = currentUser() } = {}) {
   if (process.platform !== 'linux' && loginctlBin === 'loginctl') return null;
   if (!user) return null;
-  const result = await runQuiet(loginctlBin, ['show-user', user, '--property=Linger', '--value']);
-  if (!result || result.code !== 0) return null;
-  return result.out === 'yes' ? 'yes' : result.out === 'no' ? 'no' : null;
+  // Without --value (systemd before 230) the answer is "Linger=yes".
+  const result = await runQuiet(loginctlBin, ['show-user', user, '--property=Linger']);
+  if (!result) return null;
+  // logind does not know a user who is neither logged in nor lingering.
+  if (result.code !== 0) return /not logged in or lingering|no such user/i.test(result.out) ? 'no' : null;
+  const value = result.out.replace(/^Linger=/, '').trim();
+  return value === 'yes' ? 'yes' : value === 'no' ? 'no' : null;
 }
 
 const lingerCommand = (user) => `loginctl enable-linger ${shellQuote(user)}`;
 
 export function lingerAdvice(user, language = 'en') {
   return language === 'zh'
-    ? `用户 ${user} 未开启 linger：机器重启或注销后，运行调度器的 systemd 用户定时器会停止，loop 不再自动推进，直到再次登录。开启：${lingerCommand(user)}（如果提示权限不足，用 sudo ${lingerCommand(user)}），或重新安装时加上 --enable-linger。`
-    : `Lingering is off for user ${user}: after a reboot or logout the systemd user timer that runs the scheduler stops, and the loop does not move until the user logs in again. Turn it on with ${lingerCommand(user)} (with sudo if that is refused), or reinstall with --enable-linger.`;
+    ? `用户 ${user} 未开启 linger：机器重启或注销后，运行调度器的 systemd 用户定时器会停止，loop 不再自动推进，直到再次登录。开启：${lingerCommand(user)}（如果提示权限不足，用 sudo ${lingerCommand(user)}），或在安装／升级命令后加上 --enable-linger。`
+    : `Lingering is off for user ${user}: after a reboot or logout the systemd user timer that runs the scheduler stops, and the loop does not move until the user logs in again. Turn it on with ${lingerCommand(user)} (with sudo if that is refused), or add --enable-linger to the install or upgrade command.`;
 }
 
 // At install: report lingering, and turn it on only when asked
@@ -505,9 +509,11 @@ export function lingerAdvice(user, language = 'en') {
 // command to run.
 export async function ensureLinger({ loginctlBin = 'loginctl', enable = false, language = 'en', user = currentUser() } = {}) {
   const before = await userLinger({ loginctlBin, user });
-  if (before === null) return { status: 'unknown' };
   if (before === 'yes') return { status: 'enabled', user };
+  // Unknown and not asked: nothing to say (no systemd, a container).
+  if (before === null && !enable) return { status: 'unknown' };
   if (!enable) return { status: 'disabled', user, hint: lingerAdvice(user, language) };
+  if (!user) return { status: 'unknown' };
   const result = await runQuiet(loginctlBin, ['enable-linger', user]);
   if (result?.code === 0 && await userLinger({ loginctlBin, user }) === 'yes') return { status: 'turned_on', user };
   return { status: 'enable_failed', user, error: result?.out ?? 'no answer', hint: language === 'zh'

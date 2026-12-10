@@ -66,7 +66,7 @@ async function present(file) { try { await access(file); return true; } catch { 
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue <installed queue>] [--hermes-bin hermes] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue <installed queue>] [--hermes-bin hermes] [--loginctl-bin loginctl] [--json]'); return; }
   const manifest = await readFile(path.join(args.root, integrationManifests.hermes), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
   const systemdUserDir = userSystemdDir();

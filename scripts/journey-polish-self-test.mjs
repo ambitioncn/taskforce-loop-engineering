@@ -138,6 +138,23 @@ test('lingering: the installer turns it on only when asked, and says how otherwi
   assert.equal((await ensureLinger({ loginctlBin: fake, user: 'dev' })).status, 'enabled');
   assert.equal(await lingerWarning({ loginctlBin: fake }), null);
   assert.equal((await ensureLinger({ loginctlBin: path.join(dir, 'missing'), user: 'dev' })).status, 'unknown', 'no loginctl: nothing to say');
+  // Older systemd prints Linger=no; logind does not know a user who is neither
+  // logged in nor lingering (lingering is then off).
+  const old = path.join(dir, 'loginctl-old');
+  await writeFile(old, '#!/bin/sh\nif [ "$1" = show-user ]; then echo "Linger=no"; exit 0; fi\nexit 1\n');
+  await chmod(old, 0o755);
+  assert.equal((await ensureLinger({ loginctlBin: old, user: 'dev' })).status, 'disabled');
+  const unknownUser = path.join(dir, 'loginctl-nouser');
+  await writeFile(unknownUser, '#!/bin/sh\nif [ "$1" = show-user ]; then echo "Failed to get user: User dev is not logged in or lingering" >&2; exit 1; fi\nexit 1\n');
+  await chmod(unknownUser, 0o755);
+  assert.equal((await ensureLinger({ loginctlBin: unknownUser, user: 'dev' })).status, 'disabled');
+  // --enable-linger tries even when the state cannot be read, and says so.
+  const odd = path.join(dir, 'loginctl-odd');
+  await writeFile(odd, '#!/bin/sh\nif [ "$1" = show-user ]; then echo "weird" >&2; exit 1; fi\necho "Access denied" >&2; exit 1\n');
+  await chmod(odd, 0o755);
+  const tried = await ensureLinger({ loginctlBin: odd, enable: true, user: 'dev' });
+  assert.equal(tried.status, 'enable_failed');
+  assert.match(tried.hint, /sudo loginctl enable-linger dev/);
 });
 
 test('a missing queue config or dispatcher script is reported clearly, and no task is taken', async () => {

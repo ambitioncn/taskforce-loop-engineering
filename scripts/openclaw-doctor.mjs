@@ -47,7 +47,7 @@ async function present(file) { try { await access(file); return true; } catch { 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--loginctl-bin loginctl] [--json]');
     return;
   }
   const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);

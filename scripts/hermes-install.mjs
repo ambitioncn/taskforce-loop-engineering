@@ -109,7 +109,7 @@ function instructionsBlock({ queue, language }) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
-  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--enable-linger] [--confirm-install] [--force] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--enable-linger] [--loginctl-bin loginctl] [--confirm-install] [--force] [--json]'); return; }
   safeId(args.queue, 'queue');
   args.hermesBin = await resolveExecutable(args.hermesBin);
   const hermes = await run(args.hermesBin, ['--version'], { cwd: args.root });
@@ -179,6 +179,13 @@ async function main() {
     if (dashboard.hint && !args.json) console.log(`hint: ${dashboard.hint}`);
     manifest.status = 'installed';
     await writeManifest();
+  }
+  // The plan says what the confirmed install will find and do about
+  // lingering (read only here).
+  if (!args.confirmInstall) {
+    report.linger = { ...await ensureLinger({ loginctlBin: args.loginctlBin, enable: false, language: args.language }), ...(args.enableLinger ? { willEnable: true } : {}) };
+    if (!args.json && args.enableLinger && report.linger.status === 'disabled') console.log(text(args.language, 'linger: the confirmed install will run loginctl enable-linger (keeps all of this user\'s services running after logout)', 'linger：确认安装时会执行 loginctl enable-linger（注销后这个用户的所有服务都会继续运行）'));
+    else if (!args.json && report.linger.hint) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
   }
   console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `Hermes Loop installer: ${report.status}\nnext: ${args.confirmInstall ? 'Run loop-engineering-hermes-doctor, then route a harmless smoke task.' : 'Review this summary, then rerun with --confirm-install.'}`, `Hermes Loop 安装器：${report.status}\n下一步：${args.confirmInstall ? '运行 loop-engineering-hermes-doctor，然后路由一个无害的冒烟任务。' : '检查此摘要，然后使用 --confirm-install 重新运行。'}`));
 }

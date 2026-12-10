@@ -426,7 +426,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--enable-linger] [--confirm-install] [--force] [--json]');
+    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--enable-linger] [--loginctl-bin loginctl] [--confirm-install] [--force] [--json]');
     return;
   }
   safeId(args.queue, 'queue');
@@ -566,6 +566,13 @@ async function main() {
     if (dashboard.hint && !args.json) console.log(`hint: ${dashboard.hint}`);
     manifest.status = 'installed';
     await writeManifest();
+  }
+  // The plan says what the confirmed install will find and do about
+  // lingering (read only here).
+  if (!args.confirmInstall) {
+    report.linger = { ...await ensureLinger({ loginctlBin: args.loginctlBin, enable: false, language: args.language }), ...(args.enableLinger ? { willEnable: true } : {}) };
+    if (!args.json && args.enableLinger && report.linger.status === 'disabled') console.log(text(args.language, 'linger: the confirmed install will run loginctl enable-linger (keeps all of this user\'s services running after logout)', 'linger：确认安装时会执行 loginctl enable-linger（注销后这个用户的所有服务都会继续运行）'));
+    else if (!args.json && report.linger.hint) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
   }
   console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\n${args.force ? 'replaced' : 'conflicts'}: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n${args.force ? '已覆盖' : '冲突'}：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
 }

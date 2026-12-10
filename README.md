@@ -1463,7 +1463,7 @@ under `tasks/<task-id>/progress_notifications/` so retries do not resend the
 same milestone.
 
 Put these settings, `timeoutMs` (the worker's time per run; the lease follows
-it) and `retry.maxBatchContinuations`, in
+it), `retry.maxBatchContinuations` and `retry.runtimeBlockedRetryDelaysMs`, in
 `configs/loops/queues/<queue>.local.json` (for example
 `{"progressDetail": true, "retry": {"maxBatchContinuations": 20}}`). The
 installers own `<queue>.json` and rewrite it on upgrade; they never touch the
