@@ -36,8 +36,9 @@ try {
     const { task } = await enqueueTask(root, { queue: 'regress', title: 'fix bug', task: 'Fix the login redirect bug in the auth module.' });
     const options = await templateWorker(root, `await write({ status: tick === 0 ? 'in_progress' : 'ready_for_acceptance' });`);
     const first = await runQueueOnce(root, options);
-    assert.equal(first.run.finalJudgement.outcome, 'needs_revision');
-    await queueRequeue(root, 'regress', task.id);
+    // An unfinished batch (in_progress, nothing failed) continues by itself.
+    assert.equal(first.run.finalJudgement.outcome, 'project_in_progress');
+    void task;
     const second = await runQueueOnce(root, options);
     assert.notEqual(second.run.finalJudgement.outcome, 'needs_revision', JSON.stringify(second.run.finalJudgement.reasons));
   }
