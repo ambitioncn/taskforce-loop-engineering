@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- Live progress no longer announces a task's earlier checkpoints at the start of every run: only checkpoints written during the run are announced, again when their status changes. A task with hundreds of checkpoints sent all of them again on each continuation, and the run waited for every notification command before it ended.
+- Each run file records `timings`: milliseconds spent in planning, the pre-dispatch review, the worker (`dispatch`), reviews between retries, verification, the acceptance review and the final judgement, plus the checkpoint count and the number and time of progress notifications.
+
 ## 0.16.19 - 2026-12-09
 
 From a field report of a long project that kept stopping on items already settled (plan, backlog and acceptance drifting apart), and the reviews before release.
