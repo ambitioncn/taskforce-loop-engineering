@@ -118,6 +118,7 @@ import {
   removeDashboardOperator
 } from '../lib/operator-dashboard.mjs';
 import { doctorGoal, initGoal, reviewGoal, runGoal, statusGoal } from '../lib/goal-api.mjs';
+import { diagnosticSnapshot } from '../lib/diagnostic-snapshot.mjs';
 
 function parseArgs(argv) {
   const args = { _: [], root: process.cwd(), json: false, force: false };
@@ -315,6 +316,8 @@ function parseArgs(argv) {
     else if (a === '--allowed-host') (args.allowedHosts ??= []).push(value());
     else if (a === '--actor-id') args.actorId = value();
     else if (a === '--json') args.json = true;
+    else if (a === '--runs') args.runs = positive();
+    else if (a === '--no-text') args.noText = true;
     else if (a === '--wait') args.wait = true;
     else if (a === '--force') args.force = true;
     else if (a === '--help' || a === '-h') args.help = true;
@@ -1772,6 +1775,7 @@ Advanced compatibility commands:
   loop-engineering queue-lineage-bundle --queue name --task-id id [--output review.md] [--force] [--root <workspace>] [--json]
   loop-engineering queue-human-decision --queue name --task-id id --decision approve|request_changes|reject [--comment "..."] [--enqueue-revision] [--strategy "Changed strategy" | --strategy-file file.md] [--force] [--root <workspace>] [--json]
   loop-engineering workflow-metrics --queue name [--limit 100] [--root <workspace>] [--json]
+  loop-engineering diagnostic-snapshot [--queue name] [--runs 300] [--no-text] [--output file.json] [--root <workspace>] [--json]
   loop-engineering workflow-tune-plan --queue name [--limit 100] [--root <workspace>] [--json]
   loop-engineering code-worktree-list --queue name [--limit 20] [--root <workspace>] [--json]
   loop-engineering code-worktree-inspect --queue name [--task-id id | --run-id id] [--root <workspace>] [--json]
@@ -5347,6 +5351,28 @@ async function queueHumanDecisionCommand(args) {
   return 0;
 }
 
+// A read-only snapshot of how this workspace's loops run (run phases, idle
+// gaps, runs per task, backlog granularity, notifications) in one JSON file
+// to share for diagnosis.
+async function diagnosticSnapshotCommand(args) {
+  const snapshot = await diagnosticSnapshot(args.root, { queue: args.queue, runs: args.runs, text: !args.noText });
+  const output = path.resolve(args.root, args.output ?? path.join('runtime/loops/diagnostics', `snapshot-${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
+  await mkdir(path.dirname(output), { recursive: true });
+  await writeFile(output, `${JSON.stringify(snapshot, null, 2)}\n`);
+  if (args.json) { console.log(JSON.stringify({ file: output, queues: snapshot.queues.map((queue) => ({ queue: queue.queue, ...queue.summary })) }, null, 2)); return; }
+  const zh = (process.env.LANG ?? '').toLowerCase().startsWith('zh');
+  console.log(zh ? `诊断快照已写入：${output}` : `Diagnostic snapshot written to: ${output}`);
+  for (const queue of snapshot.queues) {
+    const s = queue.summary;
+    if (!s.runs) continue;
+    const share = s.share ? (zh ? `worker ${s.share.worker}% / 运行器开销 ${s.share.runnerOverhead}% / 两轮之间空闲 ${s.share.idleBetweenRuns}%` : `worker ${s.share.worker}% / runner overhead ${s.share.runnerOverhead}% / idle between runs ${s.share.idleBetweenRuns}%`) : 'n/a';
+    console.log(zh
+      ? `  ${queue.queue}：${s.runs} 轮，${s.tasks} 个任务；每轮平均 ${s.phasesSec.total?.avg ?? 'n/a'} 秒（worker ${s.phasesSec.worker?.avg ?? 'n/a'} 秒）；时间占比：${share}`
+      : `  ${queue.queue}: ${s.runs} runs, ${s.tasks} tasks; avg run ${s.phasesSec.total?.avg ?? 'n/a'}s (worker ${s.phasesSec.worker?.avg ?? 'n/a'}s); time share: ${share}`);
+  }
+  console.log(zh ? '文件里没有代码、checkpoint 正文和对话内容，密钥已打码；任务标题已截短（--no-text 可去掉）。' : 'The file has no code, checkpoint bodies or conversation text; secrets are masked; task titles are clipped (--no-text drops them).');
+}
+
 async function workflowMetricsCommand(args) {
   const config = await loadQueueConfig(args.root, args.config);
   const options = mergeQueueOptions(config, args);
@@ -6001,6 +6027,7 @@ async function main() {
   if (command === 'queue-lineage-bundle') return queueLineageBundleCommand(args);
   if (command === 'queue-human-decision') return queueHumanDecisionCommand(args);
   if (command === 'workflow-metrics') return workflowMetricsCommand(args);
+  if (command === 'diagnostic-snapshot') return diagnosticSnapshotCommand(args);
   if (command === 'workflow-tune-plan') return workflowTunePlanCommand(args);
   if (command === 'code-worktree-list') return codeWorktreeListCommand(args);
   if (command === 'code-worktree-inspect') return codeWorktreeInspectCommand(args);

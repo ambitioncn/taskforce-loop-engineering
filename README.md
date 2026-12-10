@@ -794,6 +794,30 @@ command is read-only and does not rewrite queue state or configuration.
 operator-reviewable tuning plan with action items and a config overlay preview
 for things such as `revisionPolicy` and human-action blocker patterns.
 
+To share how a workspace's loops actually run (for example when asking for
+help with speed), write a diagnostic snapshot:
+
+```bash
+loop-engineering diagnostic-snapshot --root /path/to/workspace
+```
+
+It writes one JSON file under `runtime/loops/diagnostics/` (or `--output`)
+covering the latest runs of every queue (`--queue`, `--runs 300`):
+
+- where each run's time went (before the worker, the worker, after it, and
+  the recorded per-phase `timings`);
+- idle gaps between runs, grouped by the previous run's outcome;
+- runs and checkpoints per task;
+- each project's backlog size and status counts, item reviews and pending
+  reconciliation;
+- progress notifications sent;
+- redacted queue configs and scheduler state.
+
+The command prints a one-line summary per queue: average run time and the
+share of worker time, runner overhead and idle time between runs. It only
+reads. The file has no code, checkpoint bodies or conversation text, secrets
+are masked, and task titles are clipped (`--no-text` leaves them out).
+
 ## Cron Wrapper
 
 Use the bundled wrapper after installing the package:

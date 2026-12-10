@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Diagnostics
+- `loop-engineering diagnostic-snapshot` writes one read-only JSON file (`runtime/loops/diagnostics/snapshot-<time>.json`, or `--output`) for diagnosing loop speed. It covers each run's time before, during and after the worker (and recorded `timings`); idle gaps between runs by previous outcome; runs and checkpoints per task; the share of worker time, runner overhead and idle time; project backlog granularity, item reviews and reconciliation; notifications sent; and redacted queue configs and scheduler state. It has no code, checkpoint bodies or conversation text, and secrets are masked. Options: `--queue`, `--runs` (default 300) and `--no-text` (no task titles).
+
 ### Progress messages
 - Checkpoints are no longer sent to the conversation. While a task runs, the conversation gets its start (not again for each continuation run), a question that needs a person, a supersede, and every 30 minutes a progress summary: runs and checkpoint updates in that period, the latest checkpoint summaries, the current milestone and the number of open items. The period carries over between continuation runs. `progressSummaryIntervalMs` in the queue config changes it (0 turns summaries off); `"progressDetail": true` restores the step-by-step messages (planning, preflight, worker start/result, heartbeats, verification, acceptance, each checkpoint, final judgement). Finished and waiting tasks are still reported by `queue-terminal-notify`.
 - With summaries on, the scheduler's queue progress report (`progress/latest.json`) is written but no longer sent.
