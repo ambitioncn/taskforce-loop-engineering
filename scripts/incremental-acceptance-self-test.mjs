@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Incremental acceptance: a checkpoint's review is reused (and its review
-// file left alone) while the checkpoint, the contract, the acceptance plan
-// and the reviewer are unchanged; anything else rebuilds it. The runner
+// Incremental acceptance: every review is rebuilt on every pass, but a
+// review file whose content is already on disk is not rewritten; any change
+// (checkpoint, contract, plan, amendments, a forged review) rewrites it. The runner
 // records the order in which it first saw each checkpoint file, so a later
 // checkpoint supersedes earlier ones even when the worker wrote no clocks.
 import { test } from 'node:test';
@@ -32,7 +32,7 @@ const reviewInode = async (root, id) => (await stat(path.join(root, 'reviews', `
 const inodes = async (root, ids) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await reviewInode(root, id)])));
 const effective = (result, contract = baseContract) => selectEffectiveAcceptanceReviews(basePlan, result, contract).map((review) => review.checkpointId).sort();
 
-test('an unchanged checkpoint reuses its review and does not rewrite the review file', async () => {
+test('an unchanged checkpoint is reviewed again but its review file is not rewritten', async () => {
   const root = await workspace();
   try {
     for (const id of ['a', 'b', 'c']) await put(root, id, accepted(id));
@@ -42,13 +42,11 @@ test('an unchanged checkpoint reuses its review and does not rewrite the review 
     const second = await pass(root);
     assert.deepEqual(await inodes(root, ['a', 'b', 'c']), before, 'review files were not rewritten');
     assert.equal(await readFile(path.join(root, 'reviews', 'a.json'), 'utf8'), reviewBytes);
-    assert.deepEqual(second, first, 'a cached pass reports the same reviews');
+    assert.deepEqual(second, first, 'an unchanged pass reports the same reviews (created_at kept)');
     assert.deepEqual(second.critic_summary, first.critic_summary);
     // The seal still gets the bytes that were judged.
     assert.deepEqual([...second.reviewedBytes.keys()].sort(), ['a.json', 'b.json', 'c.json']);
     assert.equal(second.reviewedBytes.get('a.json').toString('utf8'), JSON.stringify(accepted('a')));
-    const cache = JSON.parse(await readFile(path.join(taskRuntimeDirFor(root, queue, taskId), 'acceptance-review-cache.json'), 'utf8'));
-    assert.deepEqual(Object.keys(cache.reviews).sort(), ['a.json', 'b.json', 'c.json']);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -66,13 +64,21 @@ test('a change to a checkpoint, the contract, the plan or the amendments rebuild
     assert.equal(result.reviews.find((review) => review.checkpointId === 'a').status, 'revise');
     assert.notEqual(await reviewInode(root, 'a'), before.a);
     assert.equal(await reviewInode(root, 'b'), before.b);
-    // Contract: every review is rebuilt.
+    // Contract: every review is rebuilt; a change that leaves a review's
+    // content as it was leaves its file alone, one that changes it rewrites it.
     before = await inodes(root, ['a', 'b']);
     const contract = { ...baseContract, risk_level: 'L2' };
     await pass(root, { contract });
+    assert.deepEqual(await inodes(root, ['a', 'b']), before);
+    result = await pass(root, { contract: { ...contract, task_id: 'renamed-task' } });
+    assert.equal(JSON.parse(await readFile(path.join(root, 'reviews', 'a.json'), 'utf8')).task_id, 'renamed-task');
+    const renamed = await inodes(root, ['a', 'b']);
+    assert.notEqual(renamed.a, before.a);
+    assert.notEqual(renamed.b, before.b);
+    await pass(root, { contract });
     const afterContract = await inodes(root, ['a', 'b']);
-    assert.notEqual(afterContract.a, before.a);
-    assert.notEqual(afterContract.b, before.b);
+    assert.notEqual(afterContract.a, renamed.a);
+    assert.notEqual(afterContract.b, renamed.b);
     // Acceptance plan: every review is rebuilt, and the new plan is used.
     const acceptance = { ...baseAcceptance, rubric: [{ id: 'works', required: true }, { id: 'fast', required: true }] };
     result = await pass(root, { contract, acceptance });
@@ -95,7 +101,31 @@ test('a change to a checkpoint, the contract, the plan or the amendments rebuild
   }
 });
 
-test('a missing review file is written again, and a corrupt cache only means a rebuild', async () => {
+test('a forged review claiming accepted for a revise checkpoint does not change the review', async () => {
+  const root = await workspace();
+  try {
+    await put(root, 'a', accepted('a', { verification: [] }));
+    const first = await pass(root);
+    assert.equal(first.reviews[0].status, 'revise');
+    const reviewFile = path.join(root, 'reviews', 'a.json');
+    const forged = JSON.parse(await readFile(reviewFile, 'utf8'));
+    Object.assign(forged, { status: 'accepted', base_status: 'accepted', failed: [], next_action: 'final_judge' });
+    await writeFile(reviewFile, `${JSON.stringify(forged, null, 2)}\n`);
+    // A cache entry claiming acceptance (as the earlier cached design kept)
+    // is not read at all.
+    const runtime = taskRuntimeDirFor(root, queue, taskId);
+    await writeFile(path.join(runtime, 'acceptance-review-cache.json'), JSON.stringify({ version: 1, reviews: { 'a.json': { review: forged, entry: { ...first.reviews[0], status: 'accepted' } } } }));
+    const second = await pass(root);
+    assert.equal(second.reviews[0].status, 'revise');
+    assert.equal(second.revise, 1);
+    assert.equal(JSON.parse(await readFile(reviewFile, 'utf8')).status, 'revise', 'the forged review file was rewritten');
+    assert.equal(selectEffectiveAcceptanceReviews(basePlan, second, baseContract)[0].status, 'revise');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a missing review file is written again, and a corrupt order index only means a fresh one', async () => {
   const root = await workspace();
   try {
     await put(root, 'a', accepted('a'));
@@ -104,12 +134,11 @@ test('a missing review file is written again, and a corrupt cache only means a r
     await pass(root);
     assert.equal(JSON.parse(await readFile(path.join(root, 'reviews', 'a.json'), 'utf8')).status, 'accepted');
     const runtime = taskRuntimeDirFor(root, queue, taskId);
-    await writeFile(path.join(runtime, 'acceptance-review-cache.json'), '{not json');
     await writeFile(path.join(runtime, 'checkpoint_order.json'), '[]');
     const rebuilt = await pass(root);
     assert.deepEqual(rebuilt.reviews.map(({ status, checkpointId, checkpointDigest }) => ({ status, checkpointId, checkpointDigest })),
       first.reviews.map(({ status, checkpointId, checkpointDigest }) => ({ status, checkpointId, checkpointDigest })));
-    assert.equal(JSON.parse(await readFile(path.join(runtime, 'acceptance-review-cache.json'), 'utf8')).version, 1);
+    assert.equal(JSON.parse(await readFile(path.join(runtime, 'checkpoint_order.json'), 'utf8')).version, 1);
     // A pass that does not persist reviews still never writes review files.
     await rm(path.join(root, 'reviews'), { recursive: true });
     await pass(root, { persist: false });
@@ -121,7 +150,7 @@ test('a missing review file is written again, and a corrupt cache only means a r
   }
 });
 
-test('an invalid checkpoint is never cached and a repaired one is reviewed', async () => {
+test('an invalid checkpoint stays invalid across passes and a repaired one is reviewed', async () => {
   const root = await workspace();
   try {
     await put(root, 'a', '{');
@@ -188,7 +217,7 @@ test('clockless checkpoints first seen in the same pass stay live (no evidence o
   }
 });
 
-test('the second pass over 300 checkpoints reuses every review', async () => {
+test('the second pass over 300 checkpoints rewrites no review file', async () => {
   const root = await workspace();
   try {
     const ids = Array.from({ length: 300 }, (_, i) => `cp${String(i).padStart(3, '0')}`);
@@ -205,10 +234,10 @@ test('the second pass over 300 checkpoints reuses every review', async () => {
     started = performance.now();
     await pass(root);
     const thirdMs = performance.now() - started;
-    console.log(`300 checkpoints: first pass ${firstMs.toFixed(1)} ms, cached passes ${secondMs.toFixed(1)} ms and ${thirdMs.toFixed(1)} ms`);
+    console.log(`300 checkpoints: first pass ${firstMs.toFixed(1)} ms, unchanged passes ${secondMs.toFixed(1)} ms and ${thirdMs.toFixed(1)} ms`);
     assert.deepEqual(await inodes(root, ids), before, 'no review file was rewritten');
     assert.deepEqual(second, first);
-    assert(Math.min(secondMs, thirdMs) < firstMs, 'a cached pass is faster than a full rebuild');
+    assert(Math.min(secondMs, thirdMs) < firstMs, 'a pass with nothing to rewrite is faster than the first');
     started = performance.now();
     selectEffectiveAcceptanceReviews({ checkpoints: [{ id: 'm' }] }, { reviews: second.reviews.map((review) => ({ ...review, milestoneId: 'm' })) }, baseContract);
     console.log(`300-review frontier: ${(performance.now() - started).toFixed(1)} ms`);
