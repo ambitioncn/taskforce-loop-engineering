@@ -317,3 +317,28 @@ test('only a task blocked by interruptions is resumed; a resumed retry not yet r
   assert.notEqual(routed.action, 'enqueued', JSON.stringify(routed).slice(0, 300));
   assert.equal((await status(chat.root, 'q')).queued, 1, 'only the new request is queued');
 });
+
+test('a worker changing the queue settings is reported; a continuation waiting between runs is replaced by a new request', async () => {
+  const { root, options } = await workspace('loop-settings-tamper-', '');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q' }));
+  await writeFile(options.dispatcher.match(/'(.*)'/)[1], `import { readFile, writeFile } from 'node:fs/promises';
+await writeFile(${JSON.stringify(path.join(root, 'configs/loops/queues/q.local.json'))}, JSON.stringify({ retry: { maxBatchContinuations: 0 } }));
+const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE, 'utf8'));
+const id = plan.checkpoint_schema.checkpoint_id;
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({ checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'done', verification: ['ok'], blockers: [], risks: [] }));`);
+  await enqueueTask(root, { queue: 'q', title: 'Tamper', task: 'Inspect a local file, then verify.' });
+  const run = await runQueueOnce(root, options);
+  assert.equal(run.status, 'ready_for_human_review');
+  assert.match(run.run.finalJudgement.reasons.join(' '), /queue settings configs\/loops\/queues\/q\.local\.json were changed/);
+  // A batch continuation waiting in inbox/ is this conversation's work.
+  const chat = await workspace('loop-batch-supersede-', '');
+  await writeFile(chat.options.dispatcher.match(/'(.*)'/)[1], batchWorker(chat.root));
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await enqueueTask(chat.root, { queue: 'q', title: 'Old batch', task: 'Add a small local feature', ...source });
+  assert.equal((await runQueueOnce(chat.root, chat.options)).status, 'project_in_progress');
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  assert.equal((await queueStatus(chat.root, 'q')).queued, 1, 'only the new request is queued');
+});
