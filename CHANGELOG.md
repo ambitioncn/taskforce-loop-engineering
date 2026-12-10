@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+From the first diagnostic snapshot of a long task: 51% of 13 days went to re-sending every earlier checkpoint as a progress message after each run (fixed in 0.16.20), and one stall waited 44 hours for a person after quick runtime recoveries ran out.
+
+### Runtime recovery
+- A run stopped as `runtime_blocked` because its quick recoveries (`retry.runtimeRecoveryMaxAttempts`) ran out is tried again by the scheduler after a cooldown: 30 minutes, then 2 hours (`retry.runtimeBlockedRetryDelaysMs`). Its notification says when; only when the retries also fail does it wait for a person. Progress (a continuation or completion) resets the schedule.
+
+### Settings
+- `timeoutMs` (the worker's time per run) can be set in `configs/loops/queues/<queue>.local.json`; the lease is raised to outlast it. The OpenClaw dispatcher now gives the agent the queue's `timeoutMs` instead of a fixed 30 minutes, and the OpenClaw doctor reports a dispatcher with the fixed limit as outdated (regenerate it with the upgrade command it prints).
+
+### Diagnostics
+- `diagnostic-snapshot` separates likely progress-notification time from idle time for runs recorded before 0.16.20 (a gap after a run with many progress events, at 1-60 seconds per event): `share.likelyProgressNotifications`, `gapsAfterProgressBacklogSec`, `secondsPerProgressEventInThoseGaps`.
+- `current_state.json` is kept under its 48 KiB limit as written (it was measured without the file's indentation).
+
 ## 0.16.20 - 2026-12-10
 
 From a field report of a long task with 300+ checkpoints that slowed down: every run re-announced, re-read and re-judged its whole history, and work was cut into many small checkpoints. Checkpoints no longer go to the conversation (a progress summary every 30 minutes instead), workers read a compact current state, unfinished batches continue on their own, queued work runs sooner, and `diagnostic-snapshot` shows where the time goes. See **Upgrading** under Performance.

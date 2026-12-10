@@ -176,3 +176,38 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   await queueSchedulerTick(ok.root, { ...ok.options, forceDue: true, progressNotifyCommand: `node '${notifier}'` });
   assert.match(await readFile(log, 'utf8'), /report/);
 });
+
+test('a run blocked after its quick recoveries retries after a cooldown, then waits for a person', async () => {
+  const { root, options } = await workspace('loop-runtime-retry-', 'console.log(JSON.stringify({ "kind": "incomplete_turn" })); process.exit(1);');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Flaky', task: 'Add a small local feature' });
+  const retry = { maxAttempts: 1, runtimeRecoveryMaxAttempts: 0, runtimeBlockedRetryDelaysMs: [60_000] };
+  const first = await runQueueOnce(root, { ...options, retry });
+  assert.equal(first.status, 'runtime_blocked');
+  const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
+  const parked = JSON.parse(await readFile(failedFile, 'utf8'));
+  assert.equal(parked.runtimeBlockedRetries, 1);
+  assert.ok(parked.runtimeBlockedRetryAt);
+  // Not yet due: nothing moves.
+  await queueSchedulerTick(root, { ...options, retry, planOnly: true });
+  assert.equal((await queueStatus(root, 'q')).failed, 1);
+  // Due: the tick puts it back and runs it; the second block has no retry left.
+  const tick = await queueSchedulerTick(root, { ...options, retry, nowMs: Date.parse(parked.runtimeBlockedRetryAt) + 1000 });
+  assert.equal(tick.executed, true);
+  assert.equal(tick.run?.status, 'runtime_blocked');
+  const again = JSON.parse(await readFile(failedFile, 'utf8'));
+  assert.equal(again.runtimeBlockedRetries, 1);
+  assert.equal(again.runtimeBlockedRetryAt, undefined, 'no more cooldown retries: a person is asked');
+  assert.ok(again.runtimeBlockedRetriedAt);
+});
+
+test('timeoutMs can be set in <queue>.local.json; the lease follows it', async () => {
+  const { loadQueueConfig } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-local-timeout-'));
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q', dispatcher: 'node w.mjs', timeoutMs: 1800000, leaseMs: 1860000 }));
+  await writeFile(path.join(root, 'configs/loops/queues/q.local.json'), JSON.stringify({ timeoutMs: 3600000 }));
+  const config = await loadQueueConfig(root, 'configs/loops/queues/q.json');
+  assert.equal(config.timeoutMs, 3600000);
+  assert.equal(config.leaseMs, 3660000);
+});

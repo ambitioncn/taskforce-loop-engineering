@@ -195,7 +195,8 @@ const prompt = [
 const child = spawn(${JSON.stringify(openclawBin)}, [
   'agent', '--agent', ${JSON.stringify(workerAgent)},
   '--session-key', \`agent:\${${JSON.stringify(workerAgent)}}:loop-task-\${task.id}-g\${sessionGeneration}\`,
-  '--message', prompt, '--json', '--timeout', '1800'
+  // The agent's own limit follows the queue's timeoutMs (LOOP_TURN_TIMEOUT_MS).
+  '--message', prompt, '--json', '--timeout', String(Math.max(60, Math.floor((Number(process.env.LOOP_TURN_TIMEOUT_MS) || 1800000) / 1000)))
 ], { cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 process.exitCode = await observeOpenClawWorker(child);
 `;

@@ -1448,12 +1448,18 @@ reused; missing scoped source metadata fails closed. Notification ledgers live
 under `tasks/<task-id>/progress_notifications/` so retries do not resend the
 same milestone.
 
-Put these settings, and `retry.maxBatchContinuations`, in
+Put these settings, `timeoutMs` (the worker's time per run; the lease follows
+it) and `retry.maxBatchContinuations`, in
 `configs/loops/queues/<queue>.local.json` (for example
 `{"progressDetail": true, "retry": {"maxBatchContinuations": 20}}`). The
 installers own `<queue>.json` and rewrite it on upgrade; they never touch the
 `.local.json` file, and only these keys (plus `progressHeartbeatMs`) are read
 from it.
+
+A run stopped as `runtime_blocked` because its quick recoveries ran out
+(`retry.runtimeRecoveryMaxAttempts`, an outage or a rate limit) is tried again
+by the scheduler after 30 minutes, then after 2 hours
+(`retry.runtimeBlockedRetryDelaysMs`), before it waits for a person.
 
 An unfinished batch continues by itself: when a run ends with its own
 assigned checkpoint `in_progress` (with the verification done so far, nothing

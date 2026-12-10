@@ -136,6 +136,9 @@ async function main() {
     // Unreleased: the worker reads current_state.json instead of the whole
     // checkpoint history and keeps one checkpoint per deliverable batch.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not point the worker at the current state file, so the worker rereads the whole checkpoint history and writes a checkpoint per small fix. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
+  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_TURN_TIMEOUT_MS')) {
+    // Unreleased: the agent's own time limit follows the queue's timeoutMs.
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: the worker's time limit is fixed at 30 minutes, whatever the queue's timeoutMs. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // A wrapper from before 0.16.16 starts a worker even for a status question.
   const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);
