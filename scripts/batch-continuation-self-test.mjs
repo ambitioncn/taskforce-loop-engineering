@@ -125,3 +125,25 @@ test('with progress summaries on, the scheduler still reports a failure (routine
   await queueSchedulerTick(fail.root, { ...fail.options, forceDue: true, retry: { maxAttempts: 1 }, progressNotifyCommand: `node '${notifier}'` });
   assert.match(await readFile(log, 'utf8'), /Loop progress|Loop 进度/);
 });
+
+test('a second human gate in a row backs off; a refreshed queued batch stays queued', async () => {
+  const gate = await workspace('loop-sched-gate-', 'console.error("401 Unauthorized"); process.exit(1);');
+  for (const title of ['one', 'two', 'three']) await enqueueTask(gate.root, { queue: 'q', title, task: `Inspect a local file (${title}), then verify.` });
+  const intervals = [];
+  for (let i = 0; i < 2; i += 1) {
+    const tick = await queueSchedulerTick(gate.root, { ...gate.options, forceDue: true, retry: { maxAttempts: 1 } });
+    const state = JSON.parse(await readFile(path.join(gate.root, 'runtime/loops/q/scheduler/state.json'), 'utf8'));
+    intervals.push(`${tick.run?.status}:${state.currentIntervalMs}`);
+  }
+  if (intervals[0].startsWith('needs_human_input')) assert.ok(Number(intervals[1].split(':')[1]) > 60_000, intervals.join(','));
+  // queue-acceptance-refresh of a task queued to continue its batch.
+  const { refreshTaskAcceptance } = await import('../lib/core.mjs');
+  const batch = await workspace('loop-batch-refresh-', '');
+  await writeFile(batch.options.dispatcher.match(/'(.*)'/)[1], batchWorker(batch.root));
+  const { task } = await enqueueTask(batch.root, { queue: 'q', title: 'Refresh', task: 'Add a small local feature' });
+  assert.equal((await runQueueOnce(batch.root, batch.options)).status, 'project_in_progress');
+  const devPlan = path.join(batch.root, 'runtime/loops/q/tasks', task.id, 'dev_plan.json');
+  await writeFile(devPlan, await readFile(devPlan, 'utf8'));
+  await refreshTaskAcceptance(batch.root, { queue: 'q', taskId: task.id });
+  assert.equal((await queueStatus(batch.root, 'q')).queued, 1, 'still queued to continue');
+});
