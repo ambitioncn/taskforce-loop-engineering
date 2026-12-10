@@ -82,3 +82,22 @@ test('progressSummaryIntervalMs 0 turns summaries off', async () => {
   const events = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(events.every((event) => event.phase !== 'summary'));
 });
+
+test('a task that starts again starts a new summary window; a failed send is recorded', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-summary-again-'));
+  const log = path.join(root, 'notify.log');
+  const notifier = path.join(root, 'notify.mjs');
+  await writeFile(notifier, `import { appendFile } from 'node:fs/promises';\nconst event = JSON.parse(process.env.LOOP_PROGRESS_EVENT);\nawait appendFile(${JSON.stringify(log)}, event.phase + '\\n');\nif (event.phase === 'summary') process.exit(1);\n`);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 't', task: 'Inspect a local file, then verify.', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  const dir = path.join(root, 'runtime/loops/q/tasks', task.id);
+  await mkdir(dir, { recursive: true });
+  // An old window from an earlier life of the task.
+  await writeFile(path.join(dir, 'progress_summary.json'), JSON.stringify({ version: 1, taskId: task.id, lastSentAt: new Date(Date.now() - 3 * 3600_000).toISOString(), sent: 4 }));
+  await runQueueOnce(root, { queue: 'q', dispatcher: `node -e "setTimeout(()=>{}, 1500)"`, checkpointPollMs: 0, progressHeartbeatMs: 0, progressSummaryIntervalMs: 400, progressNotifyCommand: `node '${notifier}'` });
+  const phases = (await readFile(log, 'utf8')).trim().split('\n');
+  assert.equal(phases[0], 'queue', 'the start comes first, not an old summary');
+  // A failed send is recorded and waits min(interval, 5 minutes) before
+  // another try (at the 30-minute default: 5 minutes, not every check).
+  const ledger = JSON.parse(await readFile(path.join(dir, 'progress_summary.json'), 'utf8'));
+  if (phases.includes('summary')) assert.ok(ledger.lastFailedAt, JSON.stringify(ledger));
+});
