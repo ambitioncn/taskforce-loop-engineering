@@ -7,6 +7,9 @@ From the first diagnostic snapshot of a long task: 51% of 13 days went to re-sen
 ### Runtime recovery
 - A run stopped as `runtime_blocked` because its quick recoveries (`retry.runtimeRecoveryMaxAttempts`) ran out is tried again by the scheduler after a cooldown: 30 minutes, then 2 hours (`retry.runtimeBlockedRetryDelaysMs`). Its notification says when; only when the retries also fail does it wait for a person. Progress (a continuation or completion) resets the schedule.
 
+### Progress summaries
+- A project task's 30-minute summary now gives the project's stage: how many modules (backlog items) there are, how many are done, partly done, in progress, blocked or not started, and each module with its status and completion: the item's own `progress`/`percent`/`completion` number, else the share of its sub-items done (`subtasks`, `steps`, `checklist`, `acceptanceCriteria`), plus what changed since the last summary (`部分完成→已完成`). An overall percentage is given only when every module has a number; otherwise the share of modules done. Project workers are asked to keep each item's `progress` (0-100) current; that field, like a progress status, does not count as a change to a submitted item.
+
 ### Scheduler timer
 - The OpenClaw and Hermes installers check that the user lingers (their systemd user manager outlives a logout); without it the scheduler timer stops after a reboot or logout. They report it with the command to run, and turn it on only with `--enable-linger` (`loginctl enable-linger <user>`, no sudo; a refusal prints the `sudo` command). The doctors warn (`linger_disabled`), and `diagnostic-snapshot` records `linger` and each queue's `schedulerHeartbeatAgeSec`.
 

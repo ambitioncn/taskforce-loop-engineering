@@ -1447,7 +1447,10 @@ session informed while the worker runs. By default the conversation gets the
 task's start (not again for its continuation runs), a question that needs a
 person, a supersede, and every 30 minutes a progress summary: the runs and
 checkpoint updates of that period, the latest checkpoint summaries, the current
-goal and the open review findings. The period carries over between
+goal and the open review findings. For a project task it also gives the
+project's stage: each backlog item (module) with its status and completion
+(its `progress` 0-100, or the share of its sub-items done), the counts of done,
+partly done and in-progress modules, and what changed since the last summary. The period carries over between
 continuation runs (`tasks/<task-id>/progress_summary.json`) and restarts when
 a task starts again; set `progressSummaryIntervalMs` to change it, or 0 to
 turn summaries off. Finished and waiting tasks are reported by

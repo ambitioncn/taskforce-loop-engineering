@@ -101,3 +101,37 @@ test('a task that starts again starts a new summary window; a failed send is rec
   const ledger = JSON.parse(await readFile(path.join(dir, 'progress_summary.json'), 'utf8'));
   if (phases.includes('summary')) assert.ok(ledger.lastFailedAt, JSON.stringify(ledger));
 });
+
+test('a project task\'s summary lists every module with its completion and what changed', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-summary-project-'));
+  const log = path.join(root, 'notify.log');
+  const notifier = path.join(root, 'notify.mjs');
+  await writeFile(notifier, `import { appendFile } from 'node:fs/promises';\nif (JSON.parse(process.env.LOOP_PROGRESS_EVENT).phase === 'summary') await appendFile(${JSON.stringify(log)}, process.argv[2] + '\\n---\\n');\n`);
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await mkdir(path.join(root, 'state'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/projects/shop.json'), JSON.stringify({ schemaVersion: 1, project: 'shop', type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard' }], backlogSource: 'state/backlog.json' }));
+  const backlog = { items: [
+    { id: 'M1', title: '工程骨架', status: 'local_done' },
+    { id: 'M2', title: '小程序页面', status: 'partial', subtasks: [{ name: 'a', done: true }, { name: 'b', done: true }, { name: 'c', done: false }, { name: 'd', done: false }] },
+    { id: 'M3', title: '运营后台', status: 'in_progress', progress: 0.3 },
+    { id: 'M4', title: '发布准备', status: 'ready' }
+  ] };
+  await writeFile(path.join(root, 'state/backlog.json'), JSON.stringify(backlog));
+  await enqueueTask(root, { queue: 'q', title: 'shop 一期', task: 'Work on project shop', projectId: 'shop', taskScope: 'project', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' });
+  const worker = path.join(root, 'worker.mjs');
+  await writeFile(worker, `import { readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+await delay(300);
+const file = ${JSON.stringify(path.join(root, 'state/backlog.json'))};
+const backlog = JSON.parse(await readFile(file, 'utf8'));
+backlog.items[1].status = 'local_done';
+await writeFile(file, JSON.stringify(backlog));
+await delay(1200);`);
+  await runQueueOnce(root, { queue: 'q', language: 'zh', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0, progressSummaryIntervalMs: 700, progressNotifyCommand: `node '${notifier}'` });
+  const text = await readFile(log, 'utf8');
+  assert.match(text, /项目进度（shop）：共 4 个模块/);
+  assert.match(text, /- M1 工程骨架：已完成/);
+  assert.match(text, /- M2 小程序页面：已完成（本期：部分完成→已完成）/);
+  assert.match(text, /- M3 运营后台：进行中 30%/);
+  assert.match(text, /- M4 发布准备：未开始/);
+});
