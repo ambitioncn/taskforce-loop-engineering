@@ -27,6 +27,8 @@ function parseArgs(argv) {
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
+    else if (arg === '--enable-linger') out.enableLinger = true;
+    else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
     else if (arg === '--json') out.json = true;
     else if (arg === '--help' || arg === '-h') out.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
@@ -36,7 +38,7 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--enable-linger] [--loginctl-bin loginctl] [--json]'); return; }
   if (!['upgrade-plan', 'upgrade', 'uninstall-plan', 'uninstall'].includes(args.action)) throw new Error('Unsupported action.');
   // Each action takes its own confirmation, so a copied upgrade command
   // cannot confirm an uninstall.
@@ -130,10 +132,12 @@ async function main() {
     const openclawBin = await trustedBinary({ explicit: args.openclawBin, recorded: manifest.openclawBin, defaultName: 'openclaw', flag: '--openclaw-bin' });
     const tailscaleBin = listen === 'tailscale' ? await trustedBinary({ explicit: args.tailscaleBin, recorded: manifest.dashboard?.tailscaleBin, defaultName: 'tailscale', flag: '--tailscale-bin' }) : 'tailscale';
     const installer = fileURLToPath(new URL('./openclaw-install.mjs', import.meta.url));
-    const result = await run(process.execPath, [installer, '--root', args.root, '--queue', queue, '--worker-agent', workerAgent, '--language', manifest.language === 'zh' ? 'zh' : 'en', '--openclaw-bin', openclawBin, '--systemctl-bin', systemctlBin, '--dashboard-listen', listen, '--tailscale-bin', tailscaleBin, '--confirm-install', '--force', '--json'], args.root);
+    const result = await run(process.execPath, [installer, '--root', args.root, '--queue', queue, '--worker-agent', workerAgent, '--language', manifest.language === 'zh' ? 'zh' : 'en', '--openclaw-bin', openclawBin, '--systemctl-bin', systemctlBin, '--dashboard-listen', listen, '--tailscale-bin', tailscaleBin, ...(args.enableLinger ? ['--enable-linger'] : []), ...(args.loginctlBin ? ['--loginctl-bin', args.loginctlBin] : []), '--confirm-install', '--force', '--json'], args.root);
     if (result.code !== 0) throw new Error(`upgrade installer failed: ${result.stderr || result.stdout}`);
     plan.status = 'upgraded'; plan.readOnly = false;
+    // The installer's lingering report (its hint when lingering is off).
+    try { const report = JSON.parse(result.stdout); if (report?.linger) plan.linger = report.linger; } catch {}
   } else plan.status = plan.ready ? 'ready' : 'review_required';
-  console.log(args.json ? JSON.stringify(plan, null, 2) : `OpenClaw integration ${args.action}: ${plan.status}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${plan.retained.join(', ') || 'none'}${sharedQueue ? `\nwarning: ${sharedQueue}` : ''}`);
+  console.log(args.json ? JSON.stringify(plan, null, 2) : `OpenClaw integration ${args.action}: ${plan.status}\nmodified: ${modified.join(', ') || 'none'}\nretained: ${plan.retained.join(', ') || 'none'}${sharedQueue ? `\nwarning: ${sharedQueue}` : ''}${plan.linger?.hint ? `\nwarning: ${plan.linger.hint}` : ''}${plan.linger?.status === 'turned_on' ? `\nlinger: turned on for ${plan.linger.user}` : ''}`);
 }
 main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

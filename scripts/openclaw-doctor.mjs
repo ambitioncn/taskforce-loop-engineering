@@ -3,7 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
+import { lingerWarning, dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
@@ -14,6 +14,7 @@ function parseArgs(argv) {
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
+    else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
     else if (['--source-channel', '--source-account', '--source-target'].includes(arg)) {
       const key = { '--source-channel': 'sourceChannel', '--source-account': 'sourceAccount', '--source-target': 'sourceTarget' }[arg];
       const value = argv[++i];
@@ -46,7 +47,7 @@ async function present(file) { try { await access(file); return true; } catch { 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--loginctl-bin loginctl] [--json]');
     return;
   }
   const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);
@@ -136,6 +137,9 @@ async function main() {
     // Unreleased: the worker reads current_state.json instead of the whole
     // checkpoint history and keeps one checkpoint per deliverable batch.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not point the worker at the current state file, so the worker rereads the whole checkpoint history and writes a checkpoint per small fix. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
+  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_TURN_TIMEOUT_MS')) {
+    // Unreleased: the agent's own time limit follows the queue's timeoutMs.
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: the worker's time limit is fixed at 30 minutes, whatever the queue's timeoutMs. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // A wrapper from before 0.16.16 starts a worker even for a status question.
   const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);
@@ -153,6 +157,9 @@ async function main() {
   const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
   const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `openclaw-loop-${args.queue}-scheduler.timer`, language: queueLanguage });
   if (timerWarning) warnings.push(timerWarning);
+  // The scheduler timer stops after a reboot or logout without lingering.
+  const linger = await lingerWarning({ loginctlBin: args.loginctlBin, language: queueLanguage });
+  if (linger) warnings.push(linger);
   const report = { version: 1, status: failed.length ? 'fail' : 'ok', warnings, readOnly: true, externalWrite: false, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerAgentSource: worker.source, notificationSources, checks, failed: failed.map((check) => check.id) };
   console.log(args.json ? JSON.stringify(report, null, 2) : `OpenClaw Loop doctor: ${report.status}\nchecks: ${checks.length - failed.length}/${checks.length}\nfailed: ${report.failed.join(', ') || 'none'}${failed.filter((check) => check.detail).map((check) => `\n  ${check.id}: ${check.detail}`).join('')}${warnings.map((warning) => `\nwarning: ${warning.detail}`).join('')}${sharedQueue ? `\n${sharedQueue}` : ''}`);
   if (failed.length) process.exitCode = 1;

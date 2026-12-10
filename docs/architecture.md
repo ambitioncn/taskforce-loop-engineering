@@ -313,7 +313,9 @@ request or invalidate accepted checkpoints. The same task returns to `inbox/`
 with an incremented session generation, so the workspace dispatcher creates a
 fresh worker session and resumes from the durable contract, amendments,
 checkpoints, and reviews. `retry.runtimeRecoveryMaxAttempts` bounds automatic
-recovery before the task becomes `runtime_blocked`. Long project sessions also
+recovery before the task becomes `runtime_blocked`; the scheduler then retries
+it after a cooldown (`retry.runtimeBlockedRetryDelaysMs`, 30 minutes then 2
+hours) before it waits for a person, unless a person decides on it first. Long project sessions also
 rotate proactively after `retry.sessionMaxTicks` successful continuation ticks
 (default 10), preventing transcript growth from becoming project state.
 

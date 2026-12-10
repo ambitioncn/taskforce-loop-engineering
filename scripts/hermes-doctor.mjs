@@ -5,11 +5,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatcherSource, notifierSource, wrapperSource } from './hermes-sources.mjs';
-import { dashboardDoctorChecks, hermesInstallCommand, schedulerTimerWarning, installedQueue, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
+import { lingerWarning, dashboardDoctorChecks, hermesInstallCommand, schedulerTimerWarning, installedQueue, integrationManifests, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, hermesBin: 'hermes', json: false };
-  for (let i = 0; i < argv.length; i++) { const arg = argv[i]; if (arg === '--root') out.root = path.resolve(argv[++i]); else if (arg === '--queue') out.queue = argv[++i]; else if (arg === '--hermes-bin') out.hermesBin = argv[++i]; else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i]; else if (arg === '--json') out.json = true; else if (arg === '--help' || arg === '-h') out.help = true; else throw new Error(`Unknown argument: ${arg}`); }
+  for (let i = 0; i < argv.length; i++) { const arg = argv[i]; if (arg === '--root') out.root = path.resolve(argv[++i]); else if (arg === '--queue') out.queue = argv[++i]; else if (arg === '--hermes-bin') out.hermesBin = argv[++i]; else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i]; else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i]; else if (arg === '--json') out.json = true; else if (arg === '--help' || arg === '-h') out.help = true; else throw new Error(`Unknown argument: ${arg}`); }
   return out;
 }
 function run(command, args, options = {}) { return new Promise((resolve) => { const child = spawn(command, args, { cwd: options.cwd, env: options.env || process.env, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = ''; let stderr = ''; child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; }); child.on('error', (error) => resolve({ code: 127, stdout, stderr: `${stderr}${error.message}` })); child.on('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : 1), stdout, stderr })); }); }
@@ -66,7 +66,7 @@ async function present(file) { try { await access(file); return true; } catch { 
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue <installed queue>] [--hermes-bin hermes] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-hermes-doctor [--root workspace] [--queue <installed queue>] [--hermes-bin hermes] [--loginctl-bin loginctl] [--json]'); return; }
   const manifest = await readFile(path.join(args.root, integrationManifests.hermes), 'utf8').then(JSON.parse).catch(() => null);
   args.queue = installedQueue(args.queue, manifest);
   const systemdUserDir = userSystemdDir();
@@ -88,6 +88,9 @@ async function main() {
   const queueLanguage = await readFile(path.join(args.root, 'configs/loops/queues', `${args.queue}.json`), 'utf8').then((raw) => JSON.parse(raw).language, () => undefined);
   const timerWarning = await schedulerTimerWarning({ systemctlBin: args.systemctlBin, timer: `hermes-loop-${args.queue}-scheduler.timer`, language: queueLanguage });
   if (timerWarning) warnings.push(timerWarning);
+  // The scheduler timer stops after a reboot or logout without lingering.
+  const linger = await lingerWarning({ loginctlBin: args.loginctlBin, language: queueLanguage });
+  if (linger) warnings.push(linger);
   const failed = checks.filter((check) => !check.ok); const report = { version: 1, platform: 'hermes', status: failed.length ? 'fail' : 'ok', readOnly: true, externalWrite: false, root: args.root, queue: args.queue, checks, failed: failed.map((check) => check.id), warnings };
   console.log(args.json ? JSON.stringify(report, null, 2) : [`Hermes Loop doctor: ${report.status}`, `checks: ${checks.length - failed.length}/${checks.length}`, `failed: ${report.failed.join(', ') || 'none'}`, ...failed.filter((check) => check.detail).map((check) => `  ${check.id}: ${check.detail}`), ...(sharedQueue ? [sharedQueue] : []), ...warnings.map((warning) => `warning: ${warning.detail}`)].join('\n')); if (failed.length) process.exitCode = 1;
 }

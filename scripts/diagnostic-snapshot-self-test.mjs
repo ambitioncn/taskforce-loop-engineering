@@ -45,7 +45,7 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   assert.equal(queue.tasks[0].checkpoints, 1);
   for (const phase of ['total', 'beforeWorker', 'worker', 'afterWorker']) assert.ok(queue.summary.phasesSec[phase], phase);
   assert.ok(queue.summary.idleGapsSec, 'gap between the two runs');
-  assert.ok(queue.summary.share && queue.summary.share.worker + queue.summary.share.runnerOverhead + queue.summary.share.idleBetweenRuns >= 98);
+  assert.ok(queue.summary.share && queue.summary.share.worker + queue.summary.share.runnerOverhead + queue.summary.share.likelyProgressNotifications + queue.summary.share.idleBetweenRuns >= 98);
   assert.ok(queue.runs.some((run) => run.phasesMs.timed_planning !== undefined), 'recorded timings are included');
   const project = snapshot.projects.find((entry) => entry.project === 'ops');
   assert.equal(project.backlog.items, 2);

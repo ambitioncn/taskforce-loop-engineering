@@ -1,6 +1,7 @@
 import { access, readFile, realpath, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
 
 // Helpers shared by the OpenClaw and Hermes integration installers.
 
@@ -459,6 +460,71 @@ export async function integrationQueueConflict({ root, platform, queue }) {
 export async function sharedQueueAdvice({ root, platform, queue }) {
   const [other] = await integrationsOnQueue(root, platform, queue);
   return other ? sharedQueueSteps({ root, queue, platform, other }) : null;
+}
+
+// Whether this user's systemd manager outlives their login (linger). Without
+// it the user timers that run the scheduler stop after a reboot or logout
+// until the user logs in again. 'yes', 'no', or null when it cannot be told
+// (no loginctl, no systemd, a container).
+async function runQuiet(bin, args) {
+  const { spawn } = await import('node:child_process');
+  return new Promise((resolve) => {
+    let out = '';
+    let child;
+    try { child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch { resolve(null); return; }
+    child.stdout.on('data', (chunk) => { out += chunk; }); child.stderr.on('data', (chunk) => { out += chunk; });
+    const timer = setTimeout(() => { child.kill(); resolve(null); }, 5000);
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out: out.trim() }); });
+  });
+}
+
+function currentUser() {
+  try { return os.userInfo().username; } catch { return process.env.USER ?? process.env.LOGNAME ?? null; }
+}
+
+export async function userLinger({ loginctlBin = 'loginctl', user = currentUser() } = {}) {
+  if (process.platform !== 'linux' && loginctlBin === 'loginctl') return null;
+  if (!user) return null;
+  // Without --value (systemd before 230) the answer is "Linger=yes".
+  const result = await runQuiet(loginctlBin, ['show-user', user, '--property=Linger']);
+  if (!result) return null;
+  // logind does not know a user who is neither logged in nor lingering.
+  if (result.code !== 0) return /not logged in or lingering|no such user/i.test(result.out) ? 'no' : null;
+  const value = result.out.replace(/^Linger=/, '').trim();
+  return value === 'yes' ? 'yes' : value === 'no' ? 'no' : null;
+}
+
+const lingerCommand = (user) => `loginctl enable-linger ${shellQuote(user)}`;
+
+export function lingerAdvice(user, language = 'en') {
+  return language === 'zh'
+    ? `用户 ${user} 未开启 linger：机器重启或注销后，运行调度器的 systemd 用户定时器会停止，loop 不再自动推进，直到再次登录。开启：${lingerCommand(user)}（如果提示权限不足，用 sudo ${lingerCommand(user)}），或在安装／升级命令后加上 --enable-linger。`
+    : `Lingering is off for user ${user}: after a reboot or logout the systemd user timer that runs the scheduler stops, and the loop does not move until the user logs in again. Turn it on with ${lingerCommand(user)} (with sudo if that is refused), or add --enable-linger to the install or upgrade command.`;
+}
+
+// At install: report lingering, and turn it on only when asked
+// (--enable-linger). It changes how all of the user's services run, so it is
+// never turned on silently; without sudo, a refusal is reported with the
+// command to run.
+export async function ensureLinger({ loginctlBin = 'loginctl', enable = false, language = 'en', user = currentUser() } = {}) {
+  const before = await userLinger({ loginctlBin, user });
+  if (before === 'yes') return { status: 'enabled', user };
+  // Unknown and not asked: nothing to say (no systemd, a container).
+  if (before === null && !enable) return { status: 'unknown' };
+  if (!enable) return { status: 'disabled', user, hint: lingerAdvice(user, language) };
+  if (!user) return { status: 'unknown' };
+  const result = await runQuiet(loginctlBin, ['enable-linger', user]);
+  if (result?.code === 0 && await userLinger({ loginctlBin, user }) === 'yes') return { status: 'turned_on', user };
+  return { status: 'enable_failed', user, error: result?.out ?? 'no answer', hint: language === 'zh'
+    ? `无法为用户 ${user} 开启 linger（${result?.out || '无响应'}）。请运行：sudo ${lingerCommand(user)}`
+    : `Could not turn on lingering for user ${user} (${result?.out || 'no answer'}). Run: sudo ${lingerCommand(user)}` };
+}
+
+// The doctor's warning when lingering is off (null when on or unknown).
+export async function lingerWarning({ loginctlBin = 'loginctl', language = 'en' } = {}) {
+  const user = currentUser();
+  return await userLinger({ loginctlBin, user }) === 'no' ? { id: 'linger_disabled', detail: lingerAdvice(user, language) } : null;
 }
 
 // Whether the scheduler timer runs. A warning, not a failure: without a user

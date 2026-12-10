@@ -108,6 +108,8 @@ if (Buffer.byteLength(largePrompt) > 16384 || !largePrompt.includes(largeTaskFil
 assert.ok(largePrompt.includes(`Current state (read this first, not the checkpoint history): ${path.join(root, 'large-task-current_state.json')}`), largePrompt.slice(0, 2000));
 assert.match(largePrompt, /and the current state at .*large-task-current_state\.json \(open items and latest evidence index\)/);
 assert.match(largePrompt, /CHECKPOINT BATCHES/);
+// No LOOP_TURN_TIMEOUT_MS: the agent's limit stays 30 minutes.
+assert.equal(largeArgs[largeArgs.indexOf('--timeout') + 1], '1800');
 assert.match(largePrompt, /Update this run's assigned checkpoint at natural boundaries/);
 // The generated dispatcher/observer must preserve checkpoint gating through
 // actual queue retries and overflow recovery, not just prompt source checks.
@@ -311,6 +313,14 @@ assert.ok(!doctorReport.warnings.some((warning) => warning.id.startsWith('genera
     assert.equal(warning?.id, 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs');
     assert.match(warning.detail, /current state file/);
     assert.ok(warning.detail.includes(`Upgrade it with ${expectedUpgrade} (`), warning.detail);
+  } finally { await writeFile(dispatcherFile, dispatcherCurrent); }
+  // The agent's time limit follows the queue's timeoutMs; a dispatcher with a
+  // fixed limit is outdated.
+  assert.ok(dispatcherCurrent.includes('LOOP_TURN_TIMEOUT_MS'));
+  try {
+    await writeFile(dispatcherFile, dispatcherCurrent.replaceAll('LOOP_TURN_TIMEOUT_MS', 'OLD_TIMEOUT_NAME'));
+    const [warning] = await outdated();
+    assert.match(warning?.detail ?? '', /fixed at 30 minutes/);
   } finally { await writeFile(dispatcherFile, dispatcherCurrent); }
   // Only the managed AGENTS.md block counts: LOOP ITEM elsewhere in the file
   // does not make an old block current.

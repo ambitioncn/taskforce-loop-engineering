@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
-import { applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
@@ -16,6 +16,8 @@ function parseArgs(argv) {
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
+    else if (arg === '--enable-linger') out.enableLinger = true;
+    else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
     else if (arg === '--dashboard-listen') out.dashboardListen = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
     else if (arg === '--allowed-host') (out.allowedHosts ??= []).push(argv[++i]);
@@ -195,7 +197,8 @@ const prompt = [
 const child = spawn(${JSON.stringify(openclawBin)}, [
   'agent', '--agent', ${JSON.stringify(workerAgent)},
   '--session-key', \`agent:\${${JSON.stringify(workerAgent)}}:loop-task-\${task.id}-g\${sessionGeneration}\`,
-  '--message', prompt, '--json', '--timeout', '1800'
+  // The agent's own limit follows the queue's timeoutMs (LOOP_TURN_TIMEOUT_MS).
+  '--message', prompt, '--json', '--timeout', String(Math.max(60, Math.floor((Number(process.env.LOOP_TURN_TIMEOUT_MS) || 1800000) / 1000)))
 ], { cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 process.exitCode = await observeOpenClawWorker(child);
 `;
@@ -423,7 +426,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]');
+    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--enable-linger] [--loginctl-bin loginctl] [--confirm-install] [--force] [--json]');
     return;
   }
   safeId(args.queue, 'queue');
@@ -552,6 +555,10 @@ async function main() {
     if (daemonReload.code !== 0) throw new Error(`Cannot reload user systemd units: ${(daemonReload.stderr || daemonReload.stdout).trim() || `exit ${daemonReload.code}`}`);
     const enableTimer = await run(args.systemctlBin, ['--user', 'enable', '--now', schedulerTimer], { cwd: args.root });
     if (enableTimer.code !== 0) throw new Error(`Cannot enable Loop scheduler timer ${schedulerTimer}: ${(enableTimer.stderr || enableTimer.stdout).trim() || `exit ${enableTimer.code}`}`);
+    // The timer stops after a reboot or logout unless the user lingers.
+    report.linger = await ensureLinger({ loginctlBin: args.loginctlBin, enable: args.enableLinger === true, language: args.language });
+    if (report.linger.hint && !args.json) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
+    if (report.linger.status === 'turned_on' && !args.json) console.log(text(args.language, `linger: turned on for ${report.linger.user}`, `linger：已为用户 ${report.linger.user} 开启`));
     const dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
     manifest.dashboard = dashboard;
     if (dashboard.skipped) report.dashboardAutostart = { ...report.dashboardAutostart, skipped: dashboard.skipped };
@@ -559,6 +566,14 @@ async function main() {
     if (dashboard.hint && !args.json) console.log(`hint: ${dashboard.hint}`);
     manifest.status = 'installed';
     await writeManifest();
+  }
+  // The plan says what the confirmed install will find and do about
+  // lingering (read only here).
+  if (!args.confirmInstall) {
+    const lingerNow = await ensureLinger({ loginctlBin: args.loginctlBin, enable: false, language: args.language });
+    report.linger = { ...lingerNow, ...(args.enableLinger && lingerNow.status !== 'enabled' ? { willEnable: true } : {}) };
+    if (!args.json && args.enableLinger && report.linger.status === 'disabled') console.log(text(args.language, 'linger: the confirmed install will run loginctl enable-linger (keeps all of this user\'s services running after logout)', 'linger：确认安装时会执行 loginctl enable-linger（注销后这个用户的所有服务都会继续运行）'));
+    else if (!args.json && report.linger.hint) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
   }
   console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\n${args.force ? 'replaced' : 'conflicts'}: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n${args.force ? '已覆盖' : '冲突'}：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
 }

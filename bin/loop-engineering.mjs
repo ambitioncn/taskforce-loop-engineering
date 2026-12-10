@@ -2283,7 +2283,7 @@ async function queueStatusCommand(args) {
       if (key === 'queue') continue;
       if (Array.isArray(value)) {
         console.log(`  ${key}: ${value.length}`);
-        for (const item of value) console.log(`    - ${item.taskId ?? item.file ?? JSON.stringify(item)}${item.displayState ? ` (${item.displayState})` : ''}`);
+        for (const item of value) console.log(`    - ${item.taskId ?? item.file ?? JSON.stringify(item)}${item.displayState ? ` (${item.displayState})` : ''}${item.retryAt ? ` (retries at ${item.retryAt})` : ''}`);
       } else if (value && typeof value === 'object') {
         const entries = Object.entries(value);
         console.log(`  ${key}: ${entries.length ? entries.map(([name, count]) => `${name} ${count}`).join(', ') : 'none'}`);

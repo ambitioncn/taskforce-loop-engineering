@@ -399,7 +399,7 @@ Summaries must cite the latest run/task/project evidence, verification performed
 
 Use scheduler ticks only after manual verification. Adaptive schedules may speed up with successful queued work and back off on empty queues, failures, long runs, or human gates. A project milestone that was accepted and continues, or a validated context handoff, is scheduled again the minimum interval after its run ends, without long-run headroom.
 
-`queue-scheduler-tick` is adaptive cadence logic, not a resident daemon. A cron, systemd timer, or equivalent external scheduler must wake it regularly. For project queues that promise automatic continuation, set `scheduler.required=true` and a bounded `scheduler.heartbeatMaxAge`; `doctor` must fail with `scheduler_missing` whenever queued work exists without a fresh scheduler heartbeat.
+`queue-scheduler-tick` is adaptive cadence logic, not a resident daemon. On Linux the installers' systemd user timer needs lingering (`loginctl enable-linger <user>`, or install with `--enable-linger`) to keep running after a reboot or logout; the doctors warn `linger_disabled` while it is off. A cron, systemd timer, or equivalent external scheduler must wake it regularly. For project queues that promise automatic continuation, set `scheduler.required=true` and a bounded `scheduler.heartbeatMaxAge`; `doctor` must fail with `scheduler_missing` whenever queued work exists without a fresh scheduler heartbeat.
 
 Progress notification must be scoped and idempotent. Report failures, human gates and terminal completion promptly; while a task runs, send its start and a progress summary every 30 minutes (`progressSummaryIntervalMs`), not each step or checkpoint (`progressDetail: true` restores them).
 
