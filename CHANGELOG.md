@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.20 - 2026-12-10
+
+From a field report of a long task with 300+ checkpoints that slowed down: every run re-announced, re-read and re-judged its whole history, and work was cut into many small checkpoints. Checkpoints no longer go to the conversation (a progress summary every 30 minutes instead), workers read a compact current state, unfinished batches continue on their own, queued work runs sooner, and `diagnostic-snapshot` shows where the time goes. See **Upgrading** under Performance.
 
 ### Diagnostics
 - `loop-engineering diagnostic-snapshot` writes one read-only JSON file (`runtime/diagnostics/snapshot-<time>.json`, or `--output`; a malformed run record is skipped and counted) for diagnosing loop speed. It covers each run's time before, during and after the worker (and recorded `timings`); idle gaps between runs by previous outcome; runs and checkpoints per task; the share of worker time, runner overhead and idle time; project backlog granularity, item reviews and reconciliation; notifications sent; and redacted queue configs and scheduler state. It has no code, checkpoint bodies or conversation text, and secrets are masked. Options: `--queue`, `--runs` (default 300) and `--no-text` (no task titles).
