@@ -331,7 +331,7 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   await enqueueTask(root, { queue: 'q', title: 'Tamper', task: 'Inspect a local file, then verify.' });
   const run = await runQueueOnce(root, options);
   assert.equal(run.status, 'ready_for_human_review');
-  assert.match(run.run.finalJudgement.reasons.join(' '), /queue settings configs\/loops\/queues\/q\.local\.json were changed/);
+  assert.match(run.run.finalJudgement.reasons.join(' '), /run limits in configs\/loops\/queues\/q\.local\.json .* were changed/);
   // A batch continuation waiting in inbox/ is this conversation's work.
   const chat = await workspace('loop-batch-supersede-', '');
   await writeFile(chat.options.dispatcher.match(/'(.*)'/)[1], batchWorker(chat.root));
