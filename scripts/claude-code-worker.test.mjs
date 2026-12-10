@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, chmod } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { runClaudeWorker, terminalCode } from '../lib/claude-code-worker.mjs';
+
+test('terminal boundary fails closed for malformed, error, denied and signaled results', () => {
+  const success = { type: 'result', subtype: 'success', is_error: false, permission_denials: [] };
+  assert.equal(terminalCode(0, success), 0);
+  for (const value of [null, {}, { ...success, subtype: 'error_max_turns' }, { ...success, is_error: true }, { ...success, permission_denials: undefined }]) assert.notEqual(terminalCode(0, value), 0);
+  assert.equal(terminalCode(0, { ...success, permission_denials: [{}] }), 3);
+  assert.notEqual(terminalCode(null, success), 0);
+  assert.equal(terminalCode(7, success), 7);
+});
+
+test('real process transport sends prompt on stdin, preserves env, records unknown context', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-'));
+  const binary = path.join(dir, 'mock-claude');
+  await writeFile(binary, '#!/usr/bin/env node\nlet s="";for await(const x of process.stdin)s+=x;(await import("node:fs")).writeFileSync(process.env.PROBE,JSON.stringify({args:process.argv.slice(2),prompt:s,run:process.env.LOOP_RUN_ID}));console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,permission_denials:[],result:"ok"}));\n');
+  await chmod(binary, 0o700);
+  const env = { ...process.env, PROBE: path.join(dir, 'probe'), LOOP_RUN_ID: 'run1', LOOP_TASK_ID: 'task1', LOOP_CLAUDE_MODEL: 'opus', LOOP_CONTEXT_USAGE_FILE: path.join(dir, 'usage'), LOOP_WORKER_OUTPUT_PREFIX: path.join(dir, 'output') };
+  assert.equal(await runClaudeWorker({ binary, prompt: 'task $(not-shell)', cwd: dir, env }), 0);
+  const probe = JSON.parse(await readFile(env.PROBE));
+  assert.equal(probe.prompt, 'task $(not-shell)');
+  assert.equal(probe.run, 'run1');
+  assert.ok(!probe.args.includes(probe.prompt));
+  assert.ok(probe.args.includes('--no-session-persistence'));
+  assert.ok(!probe.args.includes('--dangerously-skip-permissions'));
+  assert.equal(JSON.parse(await readFile(env.LOOP_CONTEXT_USAGE_FILE)).usage, null);
+  assert.equal(await runClaudeWorker({ binary: path.join(dir, 'missing'), prompt: 'x', cwd: dir, env: {} }), 1);
+});
+
+test('stream parser permits many bounded events but rejects duplicate or oversized terminals', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-stream-'));
+  const binary = path.join(dir, 'mock.mjs');
+  await writeFile(binary, `#!/usr/bin/env node
+for await(const _ of process.stdin){}
+const r=JSON.stringify({type:'result',subtype:'success',is_error:false,permission_denials:[],result:'完成'});
+if(process.env.MODE==='events')for(let i=0;i<500;i++)console.log(JSON.stringify({type:'assistant',text:'x'.repeat(5000)}));
+if(process.env.MODE==='large')console.log(JSON.stringify({type:'assistant',text:'x'.repeat(2100000)}));
+if(process.env.MODE==='duplicate')console.log(r);
+process.stdout.write(r.slice(0,-2));setTimeout(()=>process.stdout.write(r.slice(-2)+'\\n'),5);
+`);
+  await chmod(binary,0o700);
+  for (const [MODE, expected] of [['events',0],['duplicate',1],['large',1]]) assert.equal(await runClaudeWorker({binary,prompt:'fixture',cwd:dir,env:{...process.env,MODE}}),expected);
+});

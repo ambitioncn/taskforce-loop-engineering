@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { dispatcherSource } from './openclaw-install.mjs';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
 import { lingerWarning, dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
@@ -94,7 +96,20 @@ async function main() {
   if (await present(queueFile)) {
     try {
       const queue = JSON.parse(await readFile(queueFile, 'utf8'));
-      checks.push({ id: 'queue_config', ok: queue.queue === args.queue && queue.dispatcher === 'node scripts/loops/openclaw-loop-dispatch.mjs' });
+      const workerRuntime = manifest?.workerRuntime ?? 'openclaw';
+      checks.push({ id: 'queue_config', ok: queue.queue === args.queue && queue.dispatcher === 'node scripts/loops/openclaw-loop-dispatch.mjs' && (queue.workerRuntime ?? 'openclaw') === workerRuntime && ['openclaw', 'claude-code'].includes(workerRuntime) });
+      if (workerRuntime === 'claude-code') {
+        const dispatcher = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8');
+        const recorded = manifest?.managedFiles?.find(x => x.path === 'scripts/loops/openclaw-loop-dispatch.mjs');
+        checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher === dispatcherSource({ ...manifest, workerRuntime }) && Boolean(recorded?.sha256) && createHash('sha256').update(dispatcher).digest('hex') === recorded.sha256 });
+        if (!path.isAbsolute(manifest.claudeBin || '')) throw new Error('Claude executable must be an absolute recorded path');
+        const version = await run(manifest.claudeBin, ['--version'], { cwd: args.root });
+        checks.push({ id: 'claude_code_cli', ok: version.code === 0 && /Claude Code/.test(version.stdout), detail: version.stdout.trim().slice(0, 100) });
+        const auth = await run(manifest.claudeBin, ['auth', 'status'], { cwd: args.root });
+        let loggedIn = false;
+        try { loggedIn = JSON.parse(auth.stdout).loggedIn === true; } catch {}
+        checks.push({ id: 'claude_code_auth', ok: auth.code === 0 && loggedIn, detail: loggedIn ? 'authenticated (identity omitted)' : 'Claude Code login required' });
+      }
     } catch (error) { checks.push({ id: 'queue_config', ok: false, detail: error.message }); }
   }
   const notifier = path.join(args.root, 'scripts/loops/openclaw-loop-notify.mjs');
