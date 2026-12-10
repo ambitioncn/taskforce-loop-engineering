@@ -200,7 +200,9 @@ Pass the original request faithfully. Preserve source channel, target, account, 
 
 ## Context Budget and Durable Handoff
 
-For OpenClaw workers, follow `references/context-budget.md` before long-running work or recovery. Finish as much of the current milestone per turn as fits, read bounded file ranges, and save checkpoints after verified sub-steps instead of replaying transcripts; splitting work into many tiny turns is slow, because each turn repeats planning, acceptance and scheduling. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
+For OpenClaw workers, follow `references/context-budget.md` before long-running work or recovery. Finish as much of the current milestone per turn as fits, read bounded file ranges, and update the run's checkpoint after verified sub-steps instead of replaying transcripts; splitting work into many tiny turns is slow, because each turn repeats planning, acceptance and scheduling.
+
+Checkpoints are written per deliverable batch, not per action. Before each dispatch the runner writes `current_state.json` in the task runtime directory (`LOOP_CURRENT_STATE_FILE`): the current plan and milestone, the open items of the latest (effective) acceptance reviews only, pending amendments, the newest checkpoint of each milestone and `max_sequence`, bounded in size however long the history is. Workers read it first and open older checkpoints or reviews only for a specific detail; findings it does not list are resolved and are not re-investigated. Within one run the worker keeps rewriting the one checkpoint assigned to it (`checkpoint_schema.checkpoint_id`; the checkpoint fence keeps in-run rewrites of that id) instead of writing a new checkpoint for each small fix or correction, and sets `ready_for_acceptance` only when the batch is complete, verified and acceptable (`in_progress` until then). The checkpoint schema and acceptance rules are unchanged. A dispatcher generated before this does not pass `LOOP_CURRENT_STATE_FILE`; the platform doctor reports it as outdated. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
 
 ## Task vs Project Classification
 
@@ -399,7 +401,7 @@ Use scheduler ticks only after manual verification. Adaptive schedules may speed
 
 `queue-scheduler-tick` is adaptive cadence logic, not a resident daemon. A cron, systemd timer, or equivalent external scheduler must wake it regularly. For project queues that promise automatic continuation, set `scheduler.required=true` and a bounded `scheduler.heartbeatMaxAge`; `doctor` must fail with `scheduler_missing` whenever queued work exists without a fresh scheduler heartbeat.
 
-Progress notification must be scoped and idempotent. Report failures, human gates, status changes, and terminal completion promptly; throttle routine progress and idle updates.
+Progress notification must be scoped and idempotent. Report failures, human gates and terminal completion promptly; while a task runs, send its start and a progress summary every 30 minutes (`progressSummaryIntervalMs`), not each step or checkpoint (`progressDetail: true` restores them).
 
 ## Final Checklist
 

@@ -977,9 +977,11 @@ loop-engineering queue-scheduler-tick \
 ```
 
 The scheduler starts at 10 minutes by default, then persists its own state under
-`runtime/loops/<queue>/scheduler/state.json`. Successful runs with more queued
-work speed up toward `minInterval`; empty queues, failures, and human gates back
-off toward `maxInterval`; long runs automatically push the next interval beyond
+`runtime/loops/<queue>/scheduler/state.json`. A task that continues (a project
+milestone, an unfinished batch) and queued work after a success, a first
+failure or a human gate run again `minInterval` after the run ends; empty
+queues, repeated failures and human gates with nothing else queued back off
+toward `maxInterval`; long runs automatically push the next interval beyond
 the observed duration to avoid re-entry. Use `--plan-only` to compute and write
 the next schedule without running a queue tick, or `--force-due` to wake the
 queue immediately after a manual nudge.
@@ -990,7 +992,9 @@ default and writes a local artifact on every scheduler tick;
 the report is throttled by `minInterval`, but failures, human gates, status
 changes, and queue completion can notify immediately. Pass
 `--progress-notify-command "command"` to hand the summary text to an external
-messaging wrapper; without that command the CLI only writes local artifacts. Use
+messaging wrapper; without that command the CLI only writes local artifacts.
+While per-task progress summaries are on (the default, see `progressSummaryIntervalMs`)
+this queue report is only written, not sent. Use
 `--no-progress-report` or `scheduler.progressReport.enabled=false` for explicit
 quiet mode.
 
@@ -1015,6 +1019,8 @@ LOOP_CHECKPOINTS_DIR
 LOOP_CHECKPOINTS_DIR_REL
 LOOP_REVIEWS_DIR
 LOOP_REVIEWS_DIR_REL
+LOOP_CURRENT_STATE_FILE
+LOOP_CURRENT_STATE_FILE_REL
 LOOP_HUMAN_REVIEW_DECISION_FILE
 LOOP_HUMAN_REVIEW_DECISION_FILE_REL
 LOOP_HUMAN_REVISION_REQUEST_FILE
@@ -1043,6 +1049,16 @@ generated acceptance reviews, final judgement outcome, and revision request
 summary. It also records a `lineage` summary so later rounds can see the root
 task, current path, revision edges, and each known attempt's checkpoint,
 review, final judgement, and revision request status.
+
+It also writes `current_state.json` (`LOOP_CURRENT_STATE_FILE`), the worker's
+compact view: the current plan and milestone, the open items of the latest
+(effective) acceptance reviews only, pending amendments, the newest checkpoint
+of each milestone, the highest checkpoint `sequence`, and where the full
+history is. It stays bounded (48 KiB) however many checkpoints exist. Workers
+read it first instead of the checkpoint history, keep rewriting the one
+checkpoint assigned to their run (`checkpoint_schema.checkpoint_id`) rather
+than writing one per small fix, and mark it `ready_for_acceptance` only when
+the deliverable batch is acceptable (see `checkpoint_policy` in the dev plan).
 
 A blocker in a checkpoint can say when it is needed: an object with
 `action`, `required_authority`, `authorization_state` and `needed_when`.
@@ -1391,15 +1407,21 @@ every abandoned active task. `retry.maxAttempts` retries dispatcher failures who
 code is listed in `retry.retryExitCodes`.
 
 Pass `--progress-notify-command` from a conversation wrapper to keep the source
-session informed while the worker runs. The runner sends ordered, idempotent
-milestones for activation, completed planning, preflight, worker start/result,
-worktree/verification, acceptance, and final judgement. During a long dispatch
-it sends a heartbeat every five minutes by default, and a checkpoint watcher
-reports newly written checkpoints without waiting for the worker process to
-finish. Source channel/target/account/reply metadata is reused; missing scoped
-source metadata fails closed. Notification ledgers live under
-`tasks/<task-id>/progress_notifications/` so retries do not resend the same
-milestone.
+session informed while the worker runs. By default the conversation gets the
+task's start (not again for its continuation runs), a question that needs a
+person, a supersede, and every 30 minutes a progress summary: the runs and
+checkpoint updates of that period, the latest checkpoint summaries, the current
+milestone and the number of open items. The period carries over between
+continuation runs (`tasks/<task-id>/progress_summary.json`); set
+`progressSummaryIntervalMs` in the queue config to change it, or 0 to turn
+summaries off. Finished and waiting tasks are reported by
+`queue-terminal-notify`. Set `"progressDetail": true` in the queue config for
+the earlier step-by-step messages (planning, preflight, worker start/result and
+a heartbeat every five minutes, verification, acceptance, each checkpoint a run
+writes, final judgement). Source channel/target/account/reply metadata is
+reused; missing scoped source metadata fails closed. Notification ledgers live
+under `tasks/<task-id>/progress_notifications/` so retries do not resend the
+same milestone.
 
 Dispatcher command timeouts terminate the whole spawned process group, not just
 the shell wrapper, so child processes such as `frida`, `tcpdump`, or `adb`

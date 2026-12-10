@@ -113,7 +113,7 @@ test('live progress is sent again for a second run of the same task', async () =
   const log = path.join(root, 'progress.log');
   const notifier = path.join(root, 'notify.mjs');
   await writeFile(notifier, `import { appendFile } from 'node:fs/promises';\nawait appendFile(${JSON.stringify(log)}, 'x\\n');\n`);
-  const options = { queue: 'p', dispatcher: 'true', progressNotifyCommand: `"${process.execPath}" "${notifier}"`, ...quiet };
+  const options = { queue: 'p', dispatcher: 'true', progressDetail: true, progressNotifyCommand: `"${process.execPath}" "${notifier}"`, ...quiet };
   const first = await runQueueOnce(root, options);
   assert.equal(first.processed, true);
   const sentFirst = first.progressNotifications.filter((item) => item.outcome === 'sent').length;

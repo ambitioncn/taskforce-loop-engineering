@@ -148,7 +148,7 @@ assert.equal(routed.task.source.target, 'user-1');
 const run = await runQueueOnce(root, {
   queue,
   dispatcher: '/bin/true',
-  progressNotifyCommand: '/bin/true',
+  progressDetail: true, progressNotifyCommand: '/bin/true',
   timeoutMs: 10_000,
   leaseMs: 20_000,
   staleActiveMs: 60_000
@@ -174,7 +174,7 @@ const largeBodyRouted = await routeLoopMessage(root, {
 const largeBodyRun = await runQueueOnce(root, {
   queue: largeBodyQueue,
   dispatcher: `node -e "const fs=require('fs');const t=JSON.parse(fs.readFileSync(process.env.LOOP_TASK_FILE,'utf8'));if(process.env.LOOP_TASK_BODY!==undefined||process.env.LOOP_TASK_BODY_MODE!=='task_file'||t.body.length<100000)process.exit(7)"`,
-  progressNotifyCommand: '/bin/true',
+  progressDetail: true, progressNotifyCommand: '/bin/true',
   timeoutMs: 10_000,
   leaseMs: 20_000,
   staleActiveMs: 60_000
@@ -397,7 +397,7 @@ const amendmentRunPromise = runQueueOnce(root, {
   timeoutMs: 10_000,
   leaseMs: 20_000,
   staleActiveMs: 60_000,
-  progressNotifyCommand: '/bin/true',
+  progressDetail: true, progressNotifyCommand: '/bin/true',
   progressHeartbeatMs: 25,
   checkpointPollMs: 10,
   onProgress: (event) => {

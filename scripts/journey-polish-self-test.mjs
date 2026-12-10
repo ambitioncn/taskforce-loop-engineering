@@ -30,7 +30,7 @@ test('progress messages follow the queue language and label what happened', asyn
     const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(0)');
     await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file, then verify.', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
     await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0,
-      progressNotifyCommand: `sh -c 'printf "%s\\n---\\n" "$1" >> "${log}"' x` });
+      progressDetail: true, progressNotifyCommand: `sh -c 'printf "%s\\n---\\n" "$1" >> "${log}"' x` });
     const sent = await readFile(log, 'utf8');
     assert.match(sent, started, language);
     assert.doesNotMatch(sent, other, `${language}: one language only`);

@@ -306,7 +306,7 @@ test('progress heartbeats of a retry attempt are sent, not suppressed as duplica
   const log = path.join(root, 'notify.log');
   await enqueueTask(root, { queue: 'hbk', title: 'demo', task: 'Fix the login redirect bug in the auth module.', sourceChannel: 'chat', sourceTarget: 'room' });
   const result = await runQueueOnce(root, { queue: 'hbk', dispatcher: 'sleep 1.3; exit 7', timeoutMs: 60_000, checkpointPollMs: 0,
-    retry: { maxAttempts: 2 }, progressHeartbeatMs: 1000, progressNotifyCommand: `sh -c 'printf "%s\\n" "$1" >> "${log}"' x` });
+    retry: { maxAttempts: 2 }, progressHeartbeatMs: 1000, progressDetail: true, progressNotifyCommand: `sh -c 'printf "%s\\n" "$1" >> "${log}"' x` });
   const heartbeats = result.progress.map((event, index) => ({ event, index })).filter(({ event }) => event.status === 'heartbeat');
   assert.ok(heartbeats.length >= 2);
   const sentFor = (attempt) => (result.progressNotifications ?? []).some((n, i) => n?.outcome === 'sent' && n.file && n.file.includes(`heartbeat-${attempt}-1`));

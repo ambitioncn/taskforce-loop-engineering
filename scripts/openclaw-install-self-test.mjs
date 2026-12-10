@@ -92,7 +92,7 @@ const largeTaskFile = path.join(root, 'large-task.json');
 const largeCapture = path.join(root, 'large-task-args.json');
 await writeFile(largeTaskFile, JSON.stringify({ id: 'large-task', body: 'x'.repeat(100000) }));
 const largeDispatch = await new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, [path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs')], { cwd: root, env: { ...process.env, LOOP_TASK_FILE: largeTaskFile, LOOP_TASK_ID: 'large-task', LOOP_SESSION_GENERATION: '3', DELIVERY_CAPTURE: largeCapture }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs')], { cwd: root, env: { ...process.env, LOOP_TASK_FILE: largeTaskFile, LOOP_TASK_ID: 'large-task', LOOP_SESSION_GENERATION: '3', LOOP_CURRENT_STATE_FILE: path.join(root, 'large-task-current_state.json'), DELIVERY_CAPTURE: largeCapture }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stdout.resume();
   child.stderr.on('data', x => stderr += x);
@@ -103,6 +103,12 @@ if (largeDispatch.code !== 0) throw new Error('generated context dispatcher fail
 const largeArgs = JSON.parse(await readFile(largeCapture, 'utf8'));
 const largePrompt = largeArgs[largeArgs.indexOf('--message') + 1];
 if (Buffer.byteLength(largePrompt) > 16384 || !largePrompt.includes(largeTaskFile) || !largePrompt.includes('CONTEXT BUDGET') || !largeArgs.includes('agent:builder:loop-task-large-task-g3')) throw new Error('generated dispatcher lost bounded prompt, file reference, context instructions or session generation');
+// The worker is pointed at the current state, told to read it instead of the
+// checkpoint history, and to keep one checkpoint per deliverable batch.
+assert.ok(largePrompt.includes(`Current state (read this first, not the checkpoint history): ${path.join(root, 'large-task-current_state.json')}`), largePrompt.slice(0, 2000));
+assert.match(largePrompt, /and the current state at .*large-task-current_state\.json \(open items and latest evidence index\)/);
+assert.match(largePrompt, /CHECKPOINT BATCHES/);
+assert.match(largePrompt, /Update this run's assigned checkpoint at natural boundaries/);
 // The generated dispatcher/observer must preserve checkpoint gating through
 // actual queue retries and overflow recovery, not just prompt source checks.
 for (const failure of ['ordinary', 'overflow', 'terminal-ordinary', 'terminal-overflow']) {
@@ -290,6 +296,20 @@ assert.ok(!doctorReport.warnings.some((warning) => warning.id.startsWith('genera
     const [warning] = await outdated();
     assert.equal(warning?.id, 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs');
     assert.match(warning.detail, /cannot record a verdict/);
+    assert.ok(warning.detail.includes(`Upgrade it with ${expectedUpgrade} (`), warning.detail);
+  } finally { await writeFile(dispatcherFile, dispatcherCurrent); }
+  // The current dispatcher points the worker at the current state file and
+  // tells it to keep one checkpoint per deliverable batch; one that does not
+  // is outdated.
+  assert.ok(dispatcherCurrent.includes('LOOP_CURRENT_STATE_FILE'));
+  assert.match(dispatcherCurrent, /CHECKPOINT BATCHES: Read the current state file first, not the checkpoint history/);
+  assert.match(dispatcherCurrent, /keep rewriting the one checkpoint assigned to it/);
+  assert.match(dispatcherCurrent, /ready_for_acceptance only when the deliverable batch is complete, verified and acceptable/);
+  try {
+    await writeFile(dispatcherFile, dispatcherCurrent.replaceAll('LOOP_CURRENT_STATE_FILE', 'OLD_STATE_NAME'));
+    const [warning] = await outdated();
+    assert.equal(warning?.id, 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs');
+    assert.match(warning.detail, /current state file/);
     assert.ok(warning.detail.includes(`Upgrade it with ${expectedUpgrade} (`), warning.detail);
   } finally { await writeFile(dispatcherFile, dispatcherCurrent); }
   // Only the managed AGENTS.md block counts: LOOP ITEM elsewhere in the file
