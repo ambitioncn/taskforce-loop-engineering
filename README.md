@@ -312,6 +312,17 @@ loop-engineering-hermes-install \
   --confirm-install
 ```
 
+Both systemd installers (OpenClaw and Hermes) check that the user's systemd
+manager keeps running after logout (lingering). Without it, the scheduler's
+user timer stops after a reboot or an SSH logout, and the loop does not move
+until the user logs in again. The installer only reports this, with the
+command to run; add `--enable-linger` to have it run
+`loginctl enable-linger <user>` (no sudo; when the system refuses, it prints
+the `sudo` command). Lingering keeps all of that user's services running, not
+only the loop, so it is never turned on without the flag. The doctors warn
+(`linger_disabled`) while it is off. On macOS the WorkBuddy LaunchAgent runs
+only while the user is logged in.
+
 Like the OpenClaw installer, the read-only Hermes plan prints the target
 platform, absolute Hermes CLI path, workspace, queue, scheduler, notification
 routing, and write status before `--confirm-install` can enable changes.

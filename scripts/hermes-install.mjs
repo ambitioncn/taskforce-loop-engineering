@@ -4,7 +4,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings, installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 import { dispatcherSource, notifierSource, text, wrapperSource } from './hermes-sources.mjs';
 
 function parseArgs(argv) {
@@ -15,6 +15,8 @@ function parseArgs(argv) {
     else if (arg === '--queue') out.queue = argv[++i];
     else if (arg === '--hermes-bin') out.hermesBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
+    else if (arg === '--enable-linger') out.enableLinger = true;
+    else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
     else if (arg === '--dashboard-listen') out.dashboardListen = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
     else if (arg === '--allowed-host') (out.allowedHosts ??= []).push(argv[++i]);
@@ -107,7 +109,7 @@ function instructionsBlock({ queue, language }) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
-  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--confirm-install] [--force] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-hermes-install [--root workspace] [--queue agent-tasks] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--hermes-bin hermes] [--systemctl-bin systemctl] [--enable-linger] [--confirm-install] [--force] [--json]'); return; }
   safeId(args.queue, 'queue');
   args.hermesBin = await resolveExecutable(args.hermesBin);
   const hermes = await run(args.hermesBin, ['--version'], { cwd: args.root });
@@ -166,6 +168,10 @@ async function main() {
     await writeManifest();
     const reload = await run(args.systemctlBin, ['--user', 'daemon-reload'], { cwd: args.root }); if (reload.code !== 0) throw new Error(`Cannot reload user systemd units: ${(reload.stderr || reload.stdout).trim()}`);
     const enable = await run(args.systemctlBin, ['--user', 'enable', '--now', timer], { cwd: args.root }); if (enable.code !== 0) throw new Error(`Cannot enable Hermes Loop scheduler ${timer}: ${(enable.stderr || enable.stdout).trim()}`);
+    // The timer stops after a reboot or logout unless the user lingers.
+    report.linger = await ensureLinger({ loginctlBin: args.loginctlBin, enable: args.enableLinger === true, language: args.language });
+    if (report.linger.hint && !args.json) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
+    if (report.linger.status === 'turned_on' && !args.json) console.log(text(args.language, `linger: turned on for ${report.linger.user}`, `linger：已为用户 ${report.linger.user} 开启`));
     manifest.dashboard = await installDashboardUnlessShared({ root: args.root, listen: args.dashboardListen, allowedHosts: dashboardChoice.allowedHosts, tailscaleBin: args.tailscaleBin, systemctlBin: args.systemctlBin, run });
     const dashboard = manifest.dashboard;
     if (dashboard.skipped) report.dashboardAutostart = { ...(report.dashboardAutostart ?? {}), skipped: dashboard.skipped };

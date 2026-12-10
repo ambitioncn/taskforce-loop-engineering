@@ -3,7 +3,7 @@
 // the dashboard, hints and generated instructions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -111,6 +111,33 @@ test('the doctors warn when the scheduler timer is not running, and stay quiet w
   assert.match(inactive.detail, /systemctl --user enable --now t\.timer/);
   assert.equal(await schedulerTimerWarning({ systemctlBin: await fake('nobus', 'echo "Failed to connect to bus: No medium found" >&2; exit 1'), timer: 't.timer' }), null);
   assert.equal(await schedulerTimerWarning({ systemctlBin: path.join(dir, 'missing'), timer: 't.timer' }), null);
+});
+
+test('lingering: the installer turns it on only when asked, and says how otherwise; the doctor warns when it is off', { skip: process.platform === 'win32' }, async () => {
+  const { ensureLinger, lingerWarning } = await import('./install-shared.mjs');
+  const { chmod } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(tmpdir(), 'loop-linger-'));
+  const state = path.join(dir, 'linger');
+  // A fake loginctl: show-user prints the state file; enable-linger sets it
+  // (or refuses, when the file says so).
+  const fake = path.join(dir, 'loginctl');
+  await writeFile(fake, `#!/bin/sh\nif [ "$1" = show-user ]; then cat '${state}'; exit 0; fi\nif [ "$1" = enable-linger ]; then if [ -f '${state}.refuse' ]; then echo "Access denied" >&2; exit 1; fi; echo yes > '${state}'; exit 0; fi\nexit 1\n`);
+  await chmod(fake, 0o755);
+  await writeFile(state, 'no\n');
+  const told = await ensureLinger({ loginctlBin: fake, user: 'dev' });
+  assert.equal(told.status, 'disabled');
+  assert.match(told.hint, /loginctl enable-linger dev/);
+  assert.equal((await readFile(state, 'utf8')).trim(), 'no', 'not turned on without --enable-linger');
+  assert.equal((await lingerWarning({ loginctlBin: fake }))?.id, 'linger_disabled');
+  await writeFile(`${state}.refuse`, '');
+  const refused = await ensureLinger({ loginctlBin: fake, enable: true, user: 'dev', language: 'zh' });
+  assert.equal(refused.status, 'enable_failed');
+  assert.match(refused.hint, /sudo loginctl enable-linger dev/);
+  await rm(`${state}.refuse`);
+  assert.equal((await ensureLinger({ loginctlBin: fake, enable: true, user: 'dev' })).status, 'turned_on');
+  assert.equal((await ensureLinger({ loginctlBin: fake, user: 'dev' })).status, 'enabled');
+  assert.equal(await lingerWarning({ loginctlBin: fake }), null);
+  assert.equal((await ensureLinger({ loginctlBin: path.join(dir, 'missing'), user: 'dev' })).status, 'unknown', 'no loginctl: nothing to say');
 });
 
 test('a missing queue config or dispatcher script is reported clearly, and no task is taken', async () => {

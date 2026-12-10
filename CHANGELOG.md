@@ -7,6 +7,9 @@ From the first diagnostic snapshot of a long task: 51% of 13 days went to re-sen
 ### Runtime recovery
 - A run stopped as `runtime_blocked` because its quick recoveries (`retry.runtimeRecoveryMaxAttempts`) ran out is tried again by the scheduler after a cooldown: 30 minutes, then 2 hours (`retry.runtimeBlockedRetryDelaysMs`). Its notification says when; only when the retries also fail does it wait for a person. Progress (a continuation or completion) resets the schedule.
 
+### Scheduler timer
+- The OpenClaw and Hermes installers check that the user lingers (their systemd user manager outlives a logout); without it the scheduler timer stops after a reboot or logout. They report it with the command to run, and turn it on only with `--enable-linger` (`loginctl enable-linger <user>`, no sudo; a refusal prints the `sudo` command). The doctors warn (`linger_disabled`), and `diagnostic-snapshot` records `linger` and each queue's `schedulerHeartbeatAgeSec`.
+
 ### Settings
 - `timeoutMs` (the worker's time per run) can be set in `configs/loops/queues/<queue>.local.json`; the lease is raised to outlast it. The OpenClaw dispatcher now gives the agent the queue's `timeoutMs` instead of a fixed 30 minutes, and the OpenClaw doctor reports a dispatcher with the fixed limit as outdated (regenerate it with the upgrade command it prints).
 
