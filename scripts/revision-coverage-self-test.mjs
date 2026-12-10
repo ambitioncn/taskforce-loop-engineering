@@ -95,7 +95,15 @@ for (const scenario of ['covered', 'uncovered', 'cross-scope', 'invalid-phase-co
     const options = { queue: 'probe', dispatcher: `${process.execPath} '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
     const result = await runQueueOnce(queueRoot, options);
     const effectiveContract = JSON.parse(await readFile(path.join(dir, 'task_contract.json'), 'utf8'));
-    const expected = scenario === 'covered' ? (effectiveContract.requires_human_gate ? 'ready_for_human_review' : 'ready_to_apply') : scenario === 'blocked' ? 'blocked' : 'needs_revision';
+    // The runner saw the clockless phase records before the worker wrote
+    // done.json (an earlier acceptance pass), so done.json supersedes them
+    // by observed order even without coverage (see compareReviewRecency),
+    // as ordered worker clocks would. It also supersedes the older human
+    // blocker, but its own invalid coverage (a blocker is not a phase record)
+    // still fails it. Without that evidence (one pass, the cases above)
+    // coverage is still the only way to close them.
+    const ready = effectiveContract.requires_human_gate ? 'ready_for_human_review' : 'ready_to_apply';
+    const expected = scenario === 'covered' || scenario === 'uncovered' ? ready : 'needs_revision';
     assert.equal(result.run.finalJudgement.outcome, expected, scenario);
     assert.equal((await runQueueOnce(queueRoot, options)).processed, false, 'terminal or revision queue must not replay');
     console.log(JSON.stringify({ test: 'revision-coverage-queue', scenario, outcome: expected, node: process.version, replay: false }));
