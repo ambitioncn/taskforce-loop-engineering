@@ -607,6 +607,15 @@ if (process.env.CLAUDE_HANDOFF === '1') {
     evidence: [checkpoint], nextAction: 'collect', authority: 'local only', pendingActions: [], blockers: []
   }));
 }
+if (process.env.CLAUDE_LIMIT === '1') {
+  console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600 } }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: "You've hit your limit" }));
+  process.exit(1);
+}
+if (process.env.CLAUDE_LOGIN === '1') {
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, permission_denials: [], result: 'Invalid API key · Please run /login' }));
+  process.exit(1);
+}
 if (process.env.CLAUDE_OVERLOADED === '1') {
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' }));
   process.exit(1);
@@ -699,3 +708,22 @@ for (const [name, prefix, expected] of [
   }
 }
 console.log('Claude actual queue completion/permission/handoff/overload passed');
+
+// A usage limit holds the queue until its reset, and the task retries then;
+// an expired login asks a person.
+{
+  const queue = 'claude-limit';
+  await enqueueTask(root, { queue, title: 'Limited', task: 'Perform local fixture validation' });
+  await enqueueTask(root, { queue, title: 'Next in line', task: 'Perform local fixture validation' });
+  const limited = await runQueueOnce(root, { queue, dispatcher: 'CLAUDE_LIMIT=1 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1, runtimeRecoveryMaxAttempts: 2 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(limited.status, 'runtime_blocked', JSON.stringify(limited.run.finalJudgement));
+  const parked = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), 'utf8'));
+  assert.ok(Date.parse(parked.runtimeBlockedRetryAt) > Date.now() + 50 * 60 * 1000, 'retries after the reset, not after 30 minutes');
+  assert.equal(parked.runtimeInterruption?.category, 'provider_usage_limit');
+  const held = await runQueueOnce(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(held.status, 'provider_hold', 'the next task waits for the reset');
+  await enqueueTask(root, { queue: 'claude-login', title: 'Login', task: 'Perform local fixture validation' });
+  const login = await runQueueOnce(root, { queue: 'claude-login', dispatcher: 'CLAUDE_LOGIN=1 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(login.status, 'needs_human_input', JSON.stringify(login.run.finalJudgement));
+}
+console.log('Claude usage limit hold and login handling passed');

@@ -34,7 +34,7 @@ test('real process transport sends prompt on stdin, preserves env, records unkno
   assert.equal(await runClaudeWorker({ binary: path.join(dir, 'missing'), prompt: 'x', cwd: dir, env: {} }), 1);
 });
 
-test('stream parser: many bounded events, a later turn\'s result, stray non-JSON lines and a BOM are fine; oversized output is not', async () => {
+test('stream parser: many bounded events, a later turn\'s result, stray non-JSON lines, a BOM and a single oversized event are fine', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-stream-'));
   const binary = path.join(dir, 'mock.mjs');
   await writeFile(binary, `#!/usr/bin/env node
@@ -47,7 +47,7 @@ if(process.env.MODE==='noise')console.log('\\uFEFFwarning: not json');
 process.stdout.write(r.slice(0,-2));setTimeout(()=>process.stdout.write(r.slice(-2)+'\\n'),5);
 `);
   await chmod(binary,0o700);
-  for (const [MODE, expected] of [['events', 0], ['duplicate', 0], ['noise', 0], ['large', 1]]) assert.equal(await runClaudeWorker({binary,prompt:'fixture',cwd:dir,env:{...process.env,MODE}}),expected);
+  for (const [MODE, expected] of [['events', 0], ['duplicate', 0], ['noise', 0], ['large', 0]]) assert.equal(await runClaudeWorker({binary,prompt:'fixture',cwd:dir,env:{...process.env,MODE}}),expected);
 });
 
 test('a provider error is reported as an interruption; an existing log file does not fail the run', async () => {
@@ -119,4 +119,29 @@ console.log(JSON.stringify(ok));
     assert.ok(Date.now() - started < 10_000, 'a log that cannot open does not stall the worker');
   } finally { console.log = original; }
   assert.equal(JSON.parse(lines[0]).loopProviderInterruption, undefined, 'an allowed rate-limit event is routine');
+});
+
+test('an expired login and a refused tool say what a person should do; a usage limit carries its reset time', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-human-'));
+  const binary = path.join(dir, 'mock.mjs');
+  await writeFile(binary, `#!/usr/bin/env node
+for await (const _ of process.stdin) {}
+if (process.env.MODE === 'login') { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, permission_denials: [], result: 'Invalid API key · Please run /login' })); process.exit(1); }
+if (process.env.MODE === 'denied') { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'git push origin main' } }], result: 'done' })); process.exit(0); }
+console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1900000000 } }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: "You've hit your limit" }));
+process.exit(1);
+`);
+  await chmod(binary, 0o700);
+  const out = []; const err = [];
+  const [log, error] = [console.log, console.error];
+  console.log = (line) => out.push(String(line)); console.error = (line) => err.push(String(line));
+  try {
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'login' } }), 1);
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'denied' } }), 3);
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'limit' } }), 1);
+  } finally { console.log = log; console.error = error; }
+  assert.match(err.join('\n'), /requires human: Claude Code is not logged in/);
+  assert.match(err.join('\n'), /denied a tool permission: Bash\(git push origin main\)/);
+  assert.equal(JSON.parse(out[2]).loopProviderResetAt, new Date(1900000000 * 1000).toISOString());
 });
