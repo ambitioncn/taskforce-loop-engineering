@@ -4,6 +4,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
 import { applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 
 function parseArgs(argv) {
@@ -180,10 +181,12 @@ const prompt = [
   \`${labels.amendments}: \${process.env.LOOP_LATEST_AMENDMENT_FILE || ${JSON.stringify(labels.missing)}}\`,
   // A project item review run proves itself with this one-time token.
   ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
+  ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(CURRENT_STATE_LABEL[language === 'zh' ? 'zh' : 'en'])} + ': ' + process.env.LOOP_CURRENT_STATE_FILE] : []),
   \`${labels.checkpoints}: \${process.env.LOOP_CHECKPOINTS_DIR || ${JSON.stringify(labels.missing)}}\`,
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   contextWorkerInstructions(),
+  ${JSON.stringify(CHECKPOINT_BATCH_INSTRUCTION[language === 'zh' ? 'zh' : 'en'])},
   ${JSON.stringify(labels.reread)},
   ${JSON.stringify(labels.finish)}
 ].join('\\n');

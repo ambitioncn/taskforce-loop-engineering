@@ -55,6 +55,12 @@ const dispatcher = await readFile(path.join(root, 'scripts/loops/hermes-loop-dis
   const dispatch = (extra) => run(process.execPath, [path.join(root, 'scripts/loops/hermes-loop-dispatch.mjs')], { env: { ...process.env, LOOP_TASK_FILE: taskFile, HERMES_PROMPT_CAPTURE: promptCapture, ...extra } });
   if ((await dispatch({ LOOP_TURN_TIMEOUT_MS: '1800000' })).code !== 0 || !/stopped after about 30 minutes: by about 24 minutes in/.test(await readFile(promptCapture, 'utf8'))) throw new Error('Hermes dispatcher does not pass the turn time budget');
   if ((await dispatch({ LOOP_TURN_TIMEOUT_MS: '' })).code !== 0 || /stopped after about/.test(await readFile(promptCapture, 'utf8'))) throw new Error('Hermes dispatcher invents a time budget without LOOP_TURN_TIMEOUT_MS');
+  // The worker reads the current state instead of the checkpoint history and keeps one checkpoint per deliverable batch.
+  const stateFile = path.join(root, 'prompt-task-current_state.json');
+  if ((await dispatch({ LOOP_CURRENT_STATE_FILE: stateFile })).code !== 0) throw new Error('Hermes dispatcher failed with a current state file');
+  const statePrompt = await readFile(promptCapture, 'utf8');
+  if (!statePrompt.includes(`Current state (read this first, not the checkpoint history): ${stateFile}`) || !statePrompt.includes('CHECKPOINT BATCHES') || !statePrompt.includes('keep rewriting the one checkpoint assigned to it') || !statePrompt.includes('(max_sequence in the current state file)')) throw new Error('Hermes dispatcher does not point the worker at the current state or checkpoint batches');
+  if ((await dispatch({})).code !== 0 || (await readFile(promptCapture, 'utf8')).includes('Current state (read this first')) throw new Error('Hermes dispatcher names a current state file the runner did not write');
 }
 const notifier = path.join(root, 'scripts/loops/hermes-loop-notify.mjs'); const notify = await run(process.execPath, [notifier, 'hello from loop'], { env: { ...process.env, HERMES_SEND_CAPTURE: sendCapture, LOOP_NOTIFICATION_SOURCE: JSON.stringify({ channel: 'telegram', target: 'telegram:12345' }) } }); if (notify.code !== 0) throw new Error(`Hermes notifier failed: ${notify.stderr}`);
 const sent = JSON.parse(await readFile(sendCapture, 'utf8')); if (!sent.includes('telegram:12345') || !sent.includes('hello from loop')) throw new Error('Hermes notifier did not preserve delivery target/message');

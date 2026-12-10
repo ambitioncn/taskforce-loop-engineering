@@ -422,6 +422,16 @@ test('a question the task asks becomes a gate on the next tick; answer requeues 
   const answers = (await readFile(promptLog, 'utf8')).match(/: (\S*human_input_context\.json)/)?.[1];
   assert.ok(answers, 'the prompt names the answers file');
   assert.match(await readFile(answers, 'utf8'), /the root one/);
+  // It also names the current state, whose open items are the latest review's
+  // (the question), and tells the worker to keep one checkpoint per batch.
+  const prompt = await readFile(promptLog, 'utf8');
+  const stateFile = prompt.match(/Current state \(read this first, not the checkpoint history\): (\S*current_state\.json)/)?.[1];
+  assert.ok(stateFile, 'the prompt names the current state file');
+  assert.match(prompt, /CHECKPOINT BATCHES: Read the current state file first/);
+  const state = JSON.parse(await readFile(stateFile, 'utf8'));
+  assert.deepEqual(state.open_items.map((item) => item.checkpoint_id), ['cp1']);
+  assert.match(JSON.stringify(state.open_items[0].items), /Which README/);
+  assert.equal(state.assigned_checkpoint.checkpoint_id, 'cp2');
 });
 
 test('a task whose acceptance failed is listed as stopped and revise starts another round', async () => {

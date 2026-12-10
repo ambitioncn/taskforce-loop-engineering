@@ -132,6 +132,10 @@ async function main() {
   } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_ITEM_REVIEW_TOKEN')) {
     // 0.16.19: an item review run gets a one-time token to record its verdict.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not pass the review token to the worker, so project item review runs cannot record a verdict. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
+  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_CURRENT_STATE_FILE')) {
+    // Unreleased: the worker reads current_state.json instead of the whole
+    // checkpoint history and keeps one checkpoint per deliverable batch.
+    warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not point the worker at the current state file, so the worker rereads the whole checkpoint history and writes a checkpoint per small fix. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
   // A wrapper from before 0.16.16 starts a worker even for a status question.
   const wrapperText = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop.mjs'), 'utf8').catch(() => null);

@@ -1,13 +1,15 @@
 // Generated Hermes workspace scripts. Shared by the installer, which writes
 // them, and the doctor, which warns when an installed copy is out of date.
 
-export const text = (language, en, zh) => language === 'zh' ? zh : en;
+import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
+
+export const text =(language, en, zh) => language === 'zh' ? zh : en;
 
 export function dispatcherSource({ hermesBin, language }) {
   const intro = language === 'zh' ? ['你收到的是一个已经由 Loop Engineering 管理的任务。', '不要再次路由或入队。', '实施前阅读任务合同、开发计划、验收计划和实时补充要求。'] : ['You are receiving an already loop-managed task.', 'Do not route or enqueue this task again.', 'Read the task contract, development plan, acceptance plan, and live amendments before implementation.'];
   // The runner kills a turn at its dispatch timeout; a one-shot Hermes turn
   // that runs into it loses unsaved work and spends a recovery attempt.
-  const timeBudget = text(language, 'Complete as much of the task as this turn allows and checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, write a checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤写一次检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，写好包含剩余工作的检查点后结束。');
+  const timeBudget = text(language, 'Complete as much of the task as this turn allows and update this run\'s checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, update the checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤更新一次本轮的检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，把剩余工作写进检查点后结束。');
   const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file, and record the latest amendment_version you applied in the checkpoint. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.', '每次写检查点和最终完成前都重新读取实时补充要求文件，并在检查点里记录已应用的最新 amendment_version。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。');
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
@@ -23,6 +25,7 @@ const prompt = [
   \`Live amendments: \${process.env.LOOP_LATEST_AMENDMENT_FILE || 'not provided'}\`,
   // A project item review run proves itself with this one-time token.
   ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
+  ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(text(language, CURRENT_STATE_LABEL.en, CURRENT_STATE_LABEL.zh))} + ': ' + process.env.LOOP_CURRENT_STATE_FILE] : []),
   \`Checkpoints dir: \${process.env.LOOP_CHECKPOINTS_DIR || 'not provided'}\`,
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [${JSON.stringify(text(language, "Answers a person gave to this task's questions (read them before continuing; they are authoritative)", '人对本任务提问的回答（继续之前先读取，以此为准）'))} + ': ' + process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE] : []),
   // The prompt travels in argv, which the kernel bounds; a long body is read from the task file instead.
@@ -30,6 +33,7 @@ const prompt = [
   process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS || '',
   ...(Number(process.env.LOOP_TURN_TIMEOUT_MS) > 0 ? [${JSON.stringify(timeBudget)}.replace('MINUTES', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) / 60000)))).replace('BUDGET', String(Math.max(1, Math.floor(Number(process.env.LOOP_TURN_TIMEOUT_MS) * 0.8 / 60000))))] : []),
   checkpointClockInstructions(),
+  ${JSON.stringify(text(language, CHECKPOINT_BATCH_INSTRUCTION.en, CHECKPOINT_BATCH_INSTRUCTION.zh))},
   ${JSON.stringify(finish)}
 ].join('\\n');
 let child;
