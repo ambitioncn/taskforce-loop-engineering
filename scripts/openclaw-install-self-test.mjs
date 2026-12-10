@@ -661,8 +661,16 @@ assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs)
 await writeFile(claudeManifestFile, beforeModelDrift);
 const beforeTamper = await readFile(dispatchFile, 'utf8');
 await writeFile(dispatchFile, `${beforeTamper}//tamper\n`);
-assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs)).code, 0);
+const tampered = await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs);
+assert.notEqual(tampered.code, 0);
+assert.match(JSON.parse(tampered.stdout).checks.find((check) => check.id === 'claude_dispatcher_integrity')?.detail ?? '', /changed after installation; check it, then regenerate it with loop-engineering-openclaw-manage/);
 await writeFile(dispatchFile, beforeTamper);
+// No OpenClaw-only advice for a Claude worker (it has no agent time limit).
+assert.ok(!JSON.parse(claudeDoctor.stdout).warnings.some((warning) => /fixed at 30 minutes/.test(warning.detail)));
+// Claude options go with the Claude runtime; a model must be a model name.
+assert.match((await run([...installBase, '--worker-runtime', 'openclaw', '--claude-model', 'opus', '--json'])).stderr, /go with --worker-runtime claude-code/);
+assert.match((await run([...installBase, ...claudeArgs.slice(0, 4), '--claude-model', '-p', '--json'])).stderr, /Missing value|model name/);
+assert.match((await run([...installBase, ...claudeArgs.slice(0, 4), '--claude-model', 'bad model', '--json'])).stderr, /model name/);
 
 // Upgrade keeps the Claude runtime; a recorded program off PATH needs the flag.
 const unflagged = await manage(['--action', 'upgrade', '--confirm-upgrade', '--tailscale-bin', mockTailscale]);

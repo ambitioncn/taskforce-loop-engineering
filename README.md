@@ -1906,7 +1906,12 @@ loop-engineering-openclaw-install --root /path/to/workspace --queue agent-tasks 
 The plan shows the worker runtime, program and model before anything is
 written; the manifest records them, and an upgrade keeps them. The generated
 dispatcher path is unchanged. Claude Code uses its own login (run `claude`
-once and log in). `--worker-runtime openclaw` restores the OpenClaw worker.
+once and log in). On an existing install, review the plan, then rerun it with
+`--confirm-install --force` to switch (the manager's upgrade keeps the runtime
+but does not switch it); `--worker-runtime openclaw --force` switches back.
+`--claude-model default` clears a recorded model. `--worker-agent` is still
+required (the OpenClaw side checks it), although the Claude worker does not use
+that agent.
 
 Claude runs non-interactively (`--print`, stream JSON, no session
 persistence), with the Read, Edit, Write, Glob, Grep and Bash tools and no

@@ -7,6 +7,9 @@ import path from 'node:path';
 import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
 import { trustedBinary, ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 
+// A Claude model name or alias, as the CLI's --model takes it.
+const CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\/\[\]-]{0,99}$/;
+
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, workerRuntime: null, claudeBin: null, claudeModel: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
   for (let i = 0; i < argv.length; i++) {
@@ -16,7 +19,14 @@ function parseArgs(argv) {
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
     else if (arg === '--worker-runtime') { const value = argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for --worker-runtime'); out.workerRuntime = value; }
     else if (arg === '--claude-bin') { const value = argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for --claude-bin'); out.claudeBin = value; }
-    else if (arg === '--claude-model') { const value = argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for --claude-model'); out.claudeModel = value; }
+    else if (arg === '--claude-model') {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith('--')) throw new Error('Missing value for --claude-model');
+      // "default" (or "") clears a recorded model: Claude Code picks its own.
+      if (value === '' || value === 'default') out.claudeModel = '';
+      else if (CLAUDE_MODEL.test(value)) out.claudeModel = value;
+      else throw new Error('--claude-model must be a model name or alias (letters, digits, . _ : / - [ ]), or "default".');
+    }
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--enable-linger') out.enableLinger = true;
@@ -446,9 +456,16 @@ async function main() {
     // it records runs only when it is the claude on PATH, or when named with
     // --claude-bin (see trustedBinary).
     args.claudeBin = await trustedBinary({ explicit: args.claudeBin, recorded: installedWorker?.claudeBin, defaultName: 'claude', flag: '--claude-bin' });
-    args.claudeModel ??= installedWorker?.claudeModel ?? '';
+    // A recorded model is workspace data too: kept only when it is a model name.
+    args.claudeModel ??= typeof installedWorker?.claudeModel === 'string' && CLAUDE_MODEL.test(installedWorker.claudeModel) ? installedWorker.claudeModel : '';
     const probe = await run(args.claudeBin, ['--version']);
     if (probe.code !== 0 || !/Claude Code/.test(probe.stdout)) throw new Error('claude binary must identify as Claude Code');
+  } else {
+    // Claude options mean nothing for an OpenClaw worker: refuse rather than
+    // record them unchecked.
+    if (args.claudeBin || args.claudeModel) throw new Error('--claude-bin and --claude-model go with --worker-runtime claude-code.');
+    args.claudeBin = null;
+    args.claudeModel = null;
   }
   safeId(args.queue, 'queue');
   if (args.workerAgent) safeId(args.workerAgent, 'worker agent');
@@ -600,4 +617,6 @@ async function main() {
   console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\n${args.force ? 'replaced' : 'conflicts'}: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n${args.force ? '已覆盖' : '冲突'}：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
 }
 
-if (process.argv[1] && await realpath(process.argv[1]).catch(() => null) === fileURLToPath(import.meta.url)) main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
+// Run only as the program (not when the doctor imports dispatcherSource);
+// both sides resolved, so a symlinked bin and --preserve-symlinks-main agree.
+if (process.argv[1] && await realpath(process.argv[1]).catch(() => null) === await realpath(fileURLToPath(import.meta.url)).catch(() => fileURLToPath(import.meta.url))) main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

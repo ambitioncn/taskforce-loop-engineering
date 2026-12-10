@@ -100,9 +100,17 @@ async function main() {
       const workerRuntime = manifest?.workerRuntime ?? 'openclaw';
       checks.push({ id: 'queue_config', ok: queue.queue === args.queue && queue.dispatcher === 'node scripts/loops/openclaw-loop-dispatch.mjs' && (queue.workerRuntime ?? 'openclaw') === workerRuntime && ['openclaw', 'claude-code'].includes(workerRuntime) });
       if (workerRuntime === 'claude-code') {
-        const dispatcher = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8');
+        // The dispatcher must be what the install wrote (its recorded hash)
+        // and what this package would write now; say which, and what to do.
+        const dispatcher = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
         const recorded = manifest?.managedFiles?.find(x => x.path === 'scripts/loops/openclaw-loop-dispatch.mjs');
-        checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher === dispatcherSource({ ...manifest, workerRuntime }) && Boolean(recorded?.sha256) && createHash('sha256').update(dispatcher).digest('hex') === recorded.sha256 });
+        const upgrade = await manageCommand({ root: args.root, platform: 'openclaw', manifest, action: 'upgrade' });
+        const edited = dispatcher !== null && (!recorded?.sha256 || createHash('sha256').update(dispatcher).digest('hex') !== recorded.sha256);
+        const outdated = dispatcher !== null && !edited && dispatcher !== dispatcherSource({ ...manifest, workerRuntime });
+        checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher !== null && !edited && !outdated, ...(dispatcher === null
+          ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs is missing; regenerate it with ${upgrade}.` }
+          : edited ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs was changed after installation; check it, then regenerate it with ${upgrade}.` }
+            : outdated ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs was written by another Loop Engineering version or package location; regenerate it with ${upgrade}.` } : {}) });
         // Never run the program the manifest names unless it is the claude on
         // PATH or the operator names it (--claude-bin): the manifest is
         // workspace data a worker can edit.
@@ -159,7 +167,9 @@ async function main() {
     // Unreleased: the worker reads current_state.json instead of the whole
     // checkpoint history and keeps one checkpoint per deliverable batch.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: it does not point the worker at the current state file, so the worker rereads the whole checkpoint history and writes a checkpoint per small fix. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
-  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_TURN_TIMEOUT_MS')) {
+  } else if (dispatcherText !== null && !dispatcherText.includes('LOOP_TURN_TIMEOUT_MS') && (manifest?.workerRuntime ?? 'openclaw') === 'openclaw') {
+    // (A Claude Code worker has no agent time limit of its own: the runner's
+    // timeoutMs stops it.)
     // Unreleased: the agent's own time limit follows the queue's timeoutMs.
     warnings.push({ id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by an older Loop Engineering version: the worker's time limit is fixed at 30 minutes, whatever the queue's timeoutMs. Upgrade it with ${upgradeCommand} (it reuses the queue and options of the existing install).` });
   }
