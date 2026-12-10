@@ -117,13 +117,13 @@ isolated git worktree.
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.20
+npm install -g taskforce-loop-engineering@0.16.21
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.20 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.21 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -136,7 +136,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.20
+npm install -g taskforce-loop-engineering@0.16.21
 loop-engineering queue-resume --queue <name>
 ```
 
