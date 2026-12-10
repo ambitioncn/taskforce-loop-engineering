@@ -113,7 +113,7 @@ test('a project task\'s summary lists every module with its completion and what 
   const backlog = { items: [
     { id: 'M1', title: '工程骨架', status: 'local_done' },
     { id: 'M2', title: '小程序页面', status: 'partial', subtasks: [{ name: 'a', done: true }, { name: 'b', done: true }, { name: 'c', done: false }, { name: 'd', done: false }] },
-    { id: 'M3', title: '运营后台', status: 'in_progress', progress: 0.3 },
+    { id: 'M3', title: '运营后台', status: 'in_progress', progress: '30%' },
     { id: 'M4', title: '发布准备', status: 'ready' }
   ] };
   await writeFile(path.join(root, 'state/backlog.json'), JSON.stringify(backlog));

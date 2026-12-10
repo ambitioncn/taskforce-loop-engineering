@@ -211,3 +211,35 @@ test('timeoutMs can be set in <queue>.local.json; the lease follows it', async (
   assert.equal(config.timeoutMs, 3600000);
   assert.equal(config.leaseMs, 3660000);
 });
+
+test('a person\'s decision on a runtime-blocked task cancels its cooldown retry; bad delays are refused', async () => {
+  const { root, options } = await workspace('loop-runtime-decided-', 'console.log(JSON.stringify({ "kind": "incomplete_turn" })); process.exit(1);');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Flaky', task: 'Add a small local feature' });
+  const retry = { maxAttempts: 1, runtimeRecoveryMaxAttempts: 0, runtimeBlockedRetryDelaysMs: [60_000] };
+  assert.equal((await runQueueOnce(root, { ...options, retry })).status, 'runtime_blocked');
+  const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
+  const parked = JSON.parse(await readFile(failedFile, 'utf8'));
+  const { queueHumanDecision, loadQueueConfig } = await import('../lib/core.mjs');
+  await queueHumanDecision(root, 'q', task.id, { decision: 'reject', comment: 'not worth it' });
+  const tick = await queueSchedulerTick(root, { ...options, retry, nowMs: Date.parse(parked.runtimeBlockedRetryAt) + 1000 });
+  assert.notEqual(tick.run?.processed, true, 'the decided task does not run again');
+  const after = JSON.parse(await readFile(failedFile, 'utf8'));
+  assert.equal(after.runtimeBlockedRetryAt, undefined);
+  assert.equal(after.runtimeBlockedRetryCanceled, 'human_decision');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/queues/q.json'), JSON.stringify({ queue: 'q', retry: { runtimeBlockedRetryDelaysMs: [9e15] } }));
+  await assert.rejects(loadQueueConfig(root, 'configs/loops/queues/q.json'), /runtimeBlockedRetryDelaysMs/);
+});
+
+test('a cooldown retry keeps the no-progress and batch counters', async () => {
+  const { root, options } = await workspace('loop-runtime-counters-', 'console.log(JSON.stringify({ "kind": "incomplete_turn" })); process.exit(1);');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Counters', task: 'Add a small local feature' });
+  const inboxFile = path.join(root, 'runtime/loops/q/inbox', `${task.id}.json`);
+  const queued = JSON.parse(await readFile(inboxFile, 'utf8'));
+  await writeFile(inboxFile, JSON.stringify({ ...queued, idleContinuationCount: 2, batchContinuationCount: 5, continuationsSinceReview: 7 }));
+  await runQueueOnce(root, { ...options, retry: { maxAttempts: 1, runtimeRecoveryMaxAttempts: 0 } });
+  const parked = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/failed', `${task.id}.json`), 'utf8'));
+  assert.ok(parked.runtimeBlockedRetryAt);
+  assert.deepEqual([parked.idleContinuationCount, parked.batchContinuationCount, parked.continuationsSinceReview], [2, 5, 7]);
+});
