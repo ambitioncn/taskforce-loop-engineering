@@ -277,9 +277,9 @@ test('a new request from the same conversation cancels a pending cooldown retry;
   assert.ok(JSON.parse(await readFile(failedFile, 'utf8')).runtimeBlockedRetryAt);
   const { routeLoopMessage } = await import('../lib/core.mjs');
   await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
-  const canceled = JSON.parse(await readFile(failedFile, 'utf8'));
-  assert.equal(canceled.runtimeBlockedRetryAt, undefined);
-  assert.equal(canceled.runtimeBlockedRetryCanceled, 'superseded_by_new_request');
+  // Canceled like any task a new request replaces.
+  const canceled = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/canceled', `${task.id}.json`), 'utf8'));
+  assert.equal(canceled.status, 'canceled');
   // A resume that crashed after recording but before moving is finished.
   const other = await workspace('loop-runtime-halfway-', 'process.exit(0);');
   const { task: t2 } = await enqueueTask(other.root, { queue: 'q', title: 'Halfway', task: 'Add a small local feature' });
@@ -291,4 +291,29 @@ test('a new request from the same conversation cancels a pending cooldown retry;
   await writeFile(halfway, JSON.stringify({ ...base, status: 'queued', runtimeBlockedResumePending: true, runtimeBlockedRetryAt: new Date(Date.now() - 1000).toISOString() }));
   const tick = await queueSchedulerTick(other.root, { ...other.options, planOnly: false, forceDue: false });
   assert.deepEqual(tick.resumedRuntimeBlocked?.tasks, [t2.id]);
+});
+
+test('only a task blocked by interruptions is resumed; a resumed retry not yet run is replaced by a new request', async () => {
+  const { root, options } = await workspace('loop-runtime-orphan-', 'process.exit(0);');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Orphaned', task: 'Add a small local feature' });
+  const { rename: mv, mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(root, 'runtime/loops/q/failed'), { recursive: true });
+  const inboxFile = path.join(root, 'runtime/loops/q/inbox', `${task.id}.json`);
+  const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
+  const base = JSON.parse(await readFile(inboxFile, 'utf8'));
+  await mv(inboxFile, failedFile);
+  await writeFile(failedFile, JSON.stringify({ ...base, status: 'orphan_recovery_exhausted', runtimeBlockedResumePending: true, runtimeBlockedRetryAt: new Date(Date.now() - 1000).toISOString() }));
+  const tick = await queueSchedulerTick(root, { ...options });
+  assert.equal(tick.resumedRuntimeBlocked, undefined, 'a task stopped for crashing its runner is not resumed');
+  // A cooldown retry already moved to inbox/ but not run yet.
+  const chat = await workspace('loop-runtime-inbox-', 'process.exit(0);');
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  const { task: old } = await enqueueTask(chat.root, { queue: 'q', title: 'Old plan', task: 'Add a small local feature', ...source });
+  const oldFile = path.join(chat.root, 'runtime/loops/q/inbox', `${old.id}.json`);
+  const at = new Date().toISOString();
+  await writeFile(oldFile, JSON.stringify({ ...JSON.parse(await readFile(oldFile, 'utf8')), runtimeBlockedRetriedAt: at, requeuedAt: at }));
+  const { routeLoopMessage, queueStatus: status } = await import('../lib/core.mjs');
+  const routed = await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  assert.notEqual(routed.action, 'enqueued', JSON.stringify(routed).slice(0, 300));
+  assert.equal((await status(chat.root, 'q')).queued, 1, 'only the new request is queued');
 });
