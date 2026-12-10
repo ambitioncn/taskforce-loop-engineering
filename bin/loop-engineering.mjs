@@ -5356,15 +5356,16 @@ async function queueHumanDecisionCommand(args) {
 // to share for diagnosis.
 async function diagnosticSnapshotCommand(args) {
   const snapshot = await diagnosticSnapshot(args.root, { queue: args.queue, runs: args.runs, text: !args.noText });
-  const output = path.resolve(args.root, args.output ?? path.join('runtime/loops/diagnostics', `snapshot-${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
+  const output = path.resolve(args.root, args.output ?? path.join('runtime/diagnostics', `snapshot-${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, `${JSON.stringify(snapshot, null, 2)}\n`);
-  if (args.json) { console.log(JSON.stringify({ file: output, queues: snapshot.queues.map((queue) => ({ queue: queue.queue, ...queue.summary })) }, null, 2)); return; }
+  if (args.json) { console.log(JSON.stringify({ file: output, queues: snapshot.queues.map((queue) => ({ queue: queue.queue, ...(queue.error ? { error: queue.error } : queue.summary) })) }, null, 2)); return; }
   const zh = (process.env.LANG ?? '').toLowerCase().startsWith('zh');
   console.log(zh ? `诊断快照已写入：${output}` : `Diagnostic snapshot written to: ${output}`);
   for (const queue of snapshot.queues) {
     const s = queue.summary;
-    if (!s.runs) continue;
+    if (queue.error) { console.log(`  ${queue.queue}: ${queue.error}`); continue; }
+    if (!s?.runs) continue;
     const share = s.share ? (zh ? `worker ${s.share.worker}% / 运行器开销 ${s.share.runnerOverhead}% / 两轮之间空闲 ${s.share.idleBetweenRuns}%` : `worker ${s.share.worker}% / runner overhead ${s.share.runnerOverhead}% / idle between runs ${s.share.idleBetweenRuns}%`) : 'n/a';
     console.log(zh
       ? `  ${queue.queue}：${s.runs} 轮，${s.tasks} 个任务；每轮平均 ${s.phasesSec.total?.avg ?? 'n/a'} 秒（worker ${s.phasesSec.worker?.avg ?? 'n/a'} 秒）；时间占比：${share}`

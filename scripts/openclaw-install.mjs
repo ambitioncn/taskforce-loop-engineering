@@ -186,7 +186,9 @@ const prompt = [
   ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   contextWorkerInstructions(),
-  ${JSON.stringify(CHECKPOINT_BATCH_INSTRUCTION[language === 'zh' ? 'zh' : 'en'])},
+  // Only with a current state file to read (the runner drops it if it
+  // could not be written).
+  ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(CHECKPOINT_BATCH_INSTRUCTION[language === 'zh' ? 'zh' : 'en'])}] : []),
   ${JSON.stringify(labels.reread)},
   ${JSON.stringify(labels.finish)}
 ].join('\\n');

@@ -801,7 +801,7 @@ help with speed), write a diagnostic snapshot:
 loop-engineering diagnostic-snapshot --root /path/to/workspace
 ```
 
-It writes one JSON file under `runtime/loops/diagnostics/` (or `--output`)
+It writes one JSON file under `runtime/diagnostics/` (or `--output`)
 covering the latest runs of every queue (`--queue`, `--runs 300`):
 
 - where each run's time went (before the worker, the worker, after it, and
@@ -1018,7 +1018,8 @@ changes, and queue completion can notify immediately. Pass
 `--progress-notify-command "command"` to hand the summary text to an external
 messaging wrapper; without that command the CLI only writes local artifacts.
 While per-task progress summaries are on (the default, see `progressSummaryIntervalMs`)
-this queue report is only written, not sent. Use
+a routine report (the interval elapsed, a status change) is only written; a
+failure, a human gate or a drained queue is still sent. Use
 `--no-progress-report` or `scheduler.progressReport.enabled=false` for explicit
 quiet mode.
 
