@@ -401,7 +401,7 @@ Use scheduler ticks only after manual verification. Adaptive schedules may speed
 
 `queue-scheduler-tick` is adaptive cadence logic, not a resident daemon. A cron, systemd timer, or equivalent external scheduler must wake it regularly. For project queues that promise automatic continuation, set `scheduler.required=true` and a bounded `scheduler.heartbeatMaxAge`; `doctor` must fail with `scheduler_missing` whenever queued work exists without a fresh scheduler heartbeat.
 
-Progress notification must be scoped and idempotent. Report failures, human gates, status changes, and terminal completion promptly; throttle routine progress and idle updates.
+Progress notification must be scoped and idempotent. Report failures, human gates and terminal completion promptly; while a task runs, send its start and a progress summary every 30 minutes (`progressSummaryIntervalMs`), not each step or checkpoint (`progressDetail: true` restores them).
 
 ## Final Checklist
 

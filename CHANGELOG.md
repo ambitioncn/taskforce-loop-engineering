@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Progress messages
+- Checkpoints are no longer sent to the conversation. While a task runs, the conversation gets its start (not again for each continuation run), a question that needs a person, a supersede, and every 30 minutes a progress summary: runs and checkpoint updates in that period, the latest checkpoint summaries, the current milestone and the number of open items. The period carries over between continuation runs. `progressSummaryIntervalMs` in the queue config changes it (0 turns summaries off); `"progressDetail": true` restores the step-by-step messages (planning, preflight, worker start/result, heartbeats, verification, acceptance, each checkpoint, final judgement). Finished and waiting tasks are still reported by `queue-terminal-notify`.
+- With summaries on, the scheduler's queue progress report (`progress/latest.json`) is written but no longer sent.
+
 ### Performance
 
 - Live progress no longer announces a task's earlier checkpoints at the start of every run: only checkpoints written during the run are announced, again when their status changes. A task with hundreds of checkpoints sent all of them again on each continuation, and the run waited for every notification command before it ended.

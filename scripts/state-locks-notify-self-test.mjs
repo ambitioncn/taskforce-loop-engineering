@@ -161,7 +161,7 @@ test('progress notify: a failed delivery does not suppress the milestone', async
   await writeFile(notifier, `import { appendFile } from 'node:fs/promises';
 await appendFile(${JSON.stringify(log)}, process.env.LOOP_PROGRESS_EVENT + '\\n');
 process.exit(process.env.FAIL_PROGRESS === '1' ? 1 : 0);`);
-  const options = (fail) => ({ queue: 'progress', dispatcher: '/bin/true', progressNotifyCommand: `FAIL_PROGRESS=${fail} "${process.execPath}" "${notifier}"`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const options = (fail) => ({ queue: 'progress', dispatcher: '/bin/true', progressDetail: true, progressNotifyCommand: `FAIL_PROGRESS=${fail} "${process.execPath}" "${notifier}"`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const first = await runQueueOnce(root, options(1));
   assert.equal(first.processed, true);
   // Ledger files are keyed per run (queue-activated--run-<runId>.json).

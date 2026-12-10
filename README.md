@@ -992,7 +992,9 @@ default and writes a local artifact on every scheduler tick;
 the report is throttled by `minInterval`, but failures, human gates, status
 changes, and queue completion can notify immediately. Pass
 `--progress-notify-command "command"` to hand the summary text to an external
-messaging wrapper; without that command the CLI only writes local artifacts. Use
+messaging wrapper; without that command the CLI only writes local artifacts.
+While per-task progress summaries are on (the default, see `progressSummaryIntervalMs`)
+this queue report is only written, not sent. Use
 `--no-progress-report` or `scheduler.progressReport.enabled=false` for explicit
 quiet mode.
 
@@ -1405,15 +1407,21 @@ every abandoned active task. `retry.maxAttempts` retries dispatcher failures who
 code is listed in `retry.retryExitCodes`.
 
 Pass `--progress-notify-command` from a conversation wrapper to keep the source
-session informed while the worker runs. The runner sends ordered, idempotent
-milestones for activation, completed planning, preflight, worker start/result,
-worktree/verification, acceptance, and final judgement. During a long dispatch
-it sends a heartbeat every five minutes by default, and a checkpoint watcher
-reports newly written checkpoints without waiting for the worker process to
-finish. Source channel/target/account/reply metadata is reused; missing scoped
-source metadata fails closed. Notification ledgers live under
-`tasks/<task-id>/progress_notifications/` so retries do not resend the same
-milestone.
+session informed while the worker runs. By default the conversation gets the
+task's start (not again for its continuation runs), a question that needs a
+person, a supersede, and every 30 minutes a progress summary: the runs and
+checkpoint updates of that period, the latest checkpoint summaries, the current
+milestone and the number of open items. The period carries over between
+continuation runs (`tasks/<task-id>/progress_summary.json`); set
+`progressSummaryIntervalMs` in the queue config to change it, or 0 to turn
+summaries off. Finished and waiting tasks are reported by
+`queue-terminal-notify`. Set `"progressDetail": true` in the queue config for
+the earlier step-by-step messages (planning, preflight, worker start/result and
+a heartbeat every five minutes, verification, acceptance, each checkpoint a run
+writes, final judgement). Source channel/target/account/reply metadata is
+reused; missing scoped source metadata fails closed. Notification ledgers live
+under `tasks/<task-id>/progress_notifications/` so retries do not resend the
+same milestone.
 
 Dispatcher command timeouts terminate the whole spawned process group, not just
 the shell wrapper, so child processes such as `frida`, `tcpdump`, or `adb`
