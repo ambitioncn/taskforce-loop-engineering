@@ -1914,8 +1914,15 @@ required (the OpenClaw side checks it), although the Claude worker does not use
 that agent.
 
 Claude runs non-interactively (`--print`, stream JSON, no session
-persistence), with the Read, Edit, Write, Glob, Grep and Bash tools and no
-permission bypass: a denied permission stops the task for a person. Each run
+persistence, no permission bypass). Only the Read, Edit, Write, Glob, Grep and
+Bash tools are offered (`--tools`), so a denied permission is a real refusal and
+stops the task for a person. Only the operator's user settings load
+(`--setting-sources user`): a workspace's `.claude/settings*.json` (hooks,
+permissions, environment) is task data and is ignored. Bash itself is not
+restricted, as with an OpenClaw agent: the human, external, production and
+funds gates are kept by the worker's instructions and by Loop Engineering's
+acceptance and run integrity checks, not by the sandbox. A run whose background
+command finishes later ends with that turn's result. Each run
 starts fresh from the task's current state, checkpoints and handoff; a
 successful Claude exit still goes through acceptance. An overloaded or
 rate-limited provider, or a reached usage limit, is a runtime interruption

@@ -27,11 +27,14 @@ test('real process transport sends prompt on stdin, preserves env, records unkno
   assert.ok(!probe.args.includes(probe.prompt));
   assert.ok(probe.args.includes('--no-session-persistence'));
   assert.ok(!probe.args.includes('--dangerously-skip-permissions'));
+  // Only the worker's tools are shown, and only the operator's user settings load.
+  assert.equal(probe.args[probe.args.indexOf('--tools') + 1], 'Read,Edit,Write,Glob,Grep,Bash');
+  assert.equal(probe.args[probe.args.indexOf('--setting-sources') + 1], 'user');
   assert.equal(JSON.parse(await readFile(env.LOOP_CONTEXT_USAGE_FILE)).usage, null);
   assert.equal(await runClaudeWorker({ binary: path.join(dir, 'missing'), prompt: 'x', cwd: dir, env: {} }), 1);
 });
 
-test('stream parser permits many bounded events but rejects duplicate or oversized terminals', async () => {
+test('stream parser: many bounded events, a later turn\'s result, stray non-JSON lines and a BOM are fine; oversized output is not', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-stream-'));
   const binary = path.join(dir, 'mock.mjs');
   await writeFile(binary, `#!/usr/bin/env node
@@ -40,8 +43,44 @@ const r=JSON.stringify({type:'result',subtype:'success',is_error:false,permissio
 if(process.env.MODE==='events')for(let i=0;i<500;i++)console.log(JSON.stringify({type:'assistant',text:'x'.repeat(5000)}));
 if(process.env.MODE==='large')console.log(JSON.stringify({type:'assistant',text:'x'.repeat(2100000)}));
 if(process.env.MODE==='duplicate')console.log(r);
+if(process.env.MODE==='noise')console.log('\\uFEFFwarning: not json');
 process.stdout.write(r.slice(0,-2));setTimeout(()=>process.stdout.write(r.slice(-2)+'\\n'),5);
 `);
   await chmod(binary,0o700);
-  for (const [MODE, expected] of [['events',0],['duplicate',1],['large',1]]) assert.equal(await runClaudeWorker({binary,prompt:'fixture',cwd:dir,env:{...process.env,MODE}}),expected);
+  for (const [MODE, expected] of [['events', 0], ['duplicate', 0], ['noise', 0], ['large', 1]]) assert.equal(await runClaudeWorker({binary,prompt:'fixture',cwd:dir,env:{...process.env,MODE}}),expected);
+});
+
+test('a provider error is reported as an interruption; an existing log file does not fail the run', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-provider-'));
+  const binary = path.join(dir, 'mock.mjs');
+  await writeFile(binary, `#!/usr/bin/env node
+for await (const _ of process.stdin) {}
+if (process.env.MODE === 'overloaded') {
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 529, permission_denials: [], result: 'API Error: Repeated 529 Overloaded errors' }));
+  process.exit(1);
+}
+if (process.env.MODE === 'limit') {
+  console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: "You've hit your limit" }));
+  process.exit(1);
+}
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, permission_denials: [], result: 'ok' }));
+`);
+  await chmod(binary, 0o700);
+  const lines = [];
+  const original = console.log;
+  console.log = (line) => lines.push(String(line));
+  try {
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'overloaded' } }), 1);
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'limit' } }), 1);
+    const prefix = path.join(dir, 'out');
+    await writeFile(prefix + '.stdout.log', 'earlier\n');
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'ok', LOOP_WORKER_OUTPUT_PREFIX: prefix } }), 0);
+  } finally { console.log = original; }
+  assert.equal(JSON.parse(lines[0]).loopProviderInterruption, 'overloaded');
+  assert.equal(JSON.parse(lines[1]).loopProviderInterruption, 'usage_limit');
+  const { dispatchFailureClassification } = await import('../lib/dispatch-classification.mjs');
+  const classification = dispatchFailureClassification({ exitCode: 1, stdout: lines[0], stderr: '' }, {});
+  assert.equal(classification.recoverableRuntime, true);
+  assert.equal(classification.category, 'provider_overloaded');
 });
