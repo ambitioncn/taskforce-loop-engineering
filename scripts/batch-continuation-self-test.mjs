@@ -266,3 +266,29 @@ test('a cooldown retry starts a new worker session; a block with no retry left, 
   const requeued = JSON.parse(await readFile(inboxFile, 'utf8'));
   assert.equal(requeued.batchContinuationCount, 0);
 });
+
+test('a new request from the same conversation cancels a pending cooldown retry; a half-done resume is finished', async () => {
+  const { root, options } = await workspace('loop-runtime-superseded-', 'console.log(JSON.stringify({ "kind": "incomplete_turn" })); process.exit(1);');
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Old plan', task: 'Add a small local feature', ...source });
+  const retry = { maxAttempts: 1, runtimeRecoveryMaxAttempts: 0, runtimeBlockedRetryDelaysMs: [60_000] };
+  await runQueueOnce(root, { ...options, retry });
+  const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
+  assert.ok(JSON.parse(await readFile(failedFile, 'utf8')).runtimeBlockedRetryAt);
+  const { routeLoopMessage } = await import('../lib/core.mjs');
+  await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  const canceled = JSON.parse(await readFile(failedFile, 'utf8'));
+  assert.equal(canceled.runtimeBlockedRetryAt, undefined);
+  assert.equal(canceled.runtimeBlockedRetryCanceled, 'superseded_by_new_request');
+  // A resume that crashed after recording but before moving is finished.
+  const other = await workspace('loop-runtime-halfway-', 'process.exit(0);');
+  const { task: t2 } = await enqueueTask(other.root, { queue: 'q', title: 'Halfway', task: 'Add a small local feature' });
+  const { rename: mv, mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(other.root, 'runtime/loops/q/failed'), { recursive: true });
+  const halfway = path.join(other.root, 'runtime/loops/q/failed', `${t2.id}.json`);
+  const base = JSON.parse(await readFile(path.join(other.root, 'runtime/loops/q/inbox', `${t2.id}.json`), 'utf8'));
+  await mv(path.join(other.root, 'runtime/loops/q/inbox', `${t2.id}.json`), halfway);
+  await writeFile(halfway, JSON.stringify({ ...base, status: 'queued', runtimeBlockedResumePending: true, runtimeBlockedRetryAt: new Date(Date.now() - 1000).toISOString() }));
+  const tick = await queueSchedulerTick(other.root, { ...other.options, planOnly: false, forceDue: false });
+  assert.deepEqual(tick.resumedRuntimeBlocked?.tasks, [t2.id]);
+});
