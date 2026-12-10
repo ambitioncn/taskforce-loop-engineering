@@ -977,9 +977,11 @@ loop-engineering queue-scheduler-tick \
 ```
 
 The scheduler starts at 10 minutes by default, then persists its own state under
-`runtime/loops/<queue>/scheduler/state.json`. Successful runs with more queued
-work speed up toward `minInterval`; empty queues, failures, and human gates back
-off toward `maxInterval`; long runs automatically push the next interval beyond
+`runtime/loops/<queue>/scheduler/state.json`. A task that continues (a project
+milestone, an unfinished batch) and queued work after a success, a first
+failure or a human gate run again `minInterval` after the run ends; empty
+queues, repeated failures and human gates with nothing else queued back off
+toward `maxInterval`; long runs automatically push the next interval beyond
 the observed duration to avoid re-entry. Use `--plan-only` to compute and write
 the next schedule without running a queue tick, or `--force-due` to wake the
 queue immediately after a manual nudge.
