@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.21 - 2026-12-10
 
 From the first diagnostic snapshot of a long task: much of 13 days went to re-sending every earlier checkpoint as a progress message after each run (fixed in 0.16.20), and one stall waited 44 hours for a person after quick runtime recoveries ran out.
 
