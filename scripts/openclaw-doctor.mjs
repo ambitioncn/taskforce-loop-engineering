@@ -93,6 +93,7 @@ async function main() {
   let agents = [];
   try { agents = JSON.parse(agentsResult.stdout); } catch { /* reported below */ }
   checks.push({ id: 'worker_agent', ok: agentsResult.code === 0 && Array.isArray(agents) && agents.some((agent) => agent?.id === args.workerAgent), detail: `${args.workerAgent} (${worker.source.replace('_', ' ')})` });
+  let claudeOutdatedWarning = null;
   const queueFile = path.join(args.root, `configs/loops/queues/${args.queue}.json`);
   if (await present(queueFile)) {
     try {
@@ -105,12 +106,21 @@ async function main() {
         const dispatcher = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8').catch(() => null);
         const recorded = manifest?.managedFiles?.find(x => x.path === 'scripts/loops/openclaw-loop-dispatch.mjs');
         const upgrade = await manageCommand({ root: args.root, platform: 'openclaw', manifest, action: 'upgrade' });
-        const edited = dispatcher !== null && (!recorded?.sha256 || createHash('sha256').update(dispatcher).digest('hex') !== recorded.sha256);
-        const outdated = dispatcher !== null && !edited && dispatcher !== dispatcherSource({ ...manifest, workerRuntime });
-        checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher !== null && !edited && !outdated, ...(dispatcher === null
+        const unrecorded = dispatcher !== null && !recorded?.sha256;
+        const edited = dispatcher !== null && !unrecorded && createHash('sha256').update(dispatcher).digest('hex') !== recorded.sha256;
+        // The Claude program and model the dispatcher runs must be the ones the
+        // manifest records; any other difference is a package change.
+        const runsRecorded = dispatcher !== null && dispatcher.includes(`binary: ${JSON.stringify(manifest.claudeBin)}`)
+          && dispatcher.includes(`LOOP_CLAUDE_MODEL: ${JSON.stringify(manifest.claudeModel || '')}`);
+        const outdated = dispatcher !== null && !edited && !unrecorded && runsRecorded && dispatcher !== dispatcherSource({ ...manifest, workerRuntime });
+        // Missing, edited or unrecorded fails; written by another version is a
+        // warning (as for the OpenClaw worker) until it is regenerated.
+        checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher !== null && !edited && !unrecorded && runsRecorded, ...(dispatcher === null
           ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs is missing; regenerate it with ${upgrade}.` }
-          : edited ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs was changed after installation; check it, then regenerate it with ${upgrade}.` }
-            : outdated ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs was written by another Loop Engineering version or package location; regenerate it with ${upgrade}.` } : {}) });
+          : unrecorded ? { detail: `The install manifest records no hash for scripts/loops/openclaw-loop-dispatch.mjs; regenerate it with ${upgrade}.` }
+            : edited ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs was changed after installation; check it, then regenerate it with ${upgrade}.` }
+              : !runsRecorded ? { detail: `scripts/loops/openclaw-loop-dispatch.mjs runs a Claude program or model other than the install manifest records; check both, then regenerate it with ${upgrade}.` } : {}) });
+        if (outdated) claudeOutdatedWarning = { id: 'generated_file_outdated:scripts/loops/openclaw-loop-dispatch.mjs', detail: `Written by another Loop Engineering version or package location; regenerate it with ${upgrade}.` };
         // Never run the program the manifest names unless it is the claude on
         // PATH or the operator names it (--claude-bin): the manifest is
         // workspace data a worker can edit.
@@ -152,7 +162,7 @@ async function main() {
   const failed = checks.filter((check) => !check.ok);
   // A dispatcher written before the completion rules does not tell the
   // worker how to finish a task (0.16.12); the installer rewrites it.
-  const warnings = [];
+  const warnings = claudeOutdatedWarning ? [claudeOutdatedWarning] : [];
   // The manager names the programs the install recorded (--openclaw-bin,
   // --systemctl-bin, --tailscale-bin) when they are not the defaults on PATH,
   // since it refuses a recorded program it is not told about.

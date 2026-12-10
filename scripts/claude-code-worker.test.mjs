@@ -84,3 +84,39 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
   assert.equal(classification.recoverableRuntime, true);
   assert.equal(classification.category, 'provider_overloaded');
 });
+
+test('routine rate-limit events and other API errors are not usage limits; an earlier refusal counts; a log that cannot open does not stall', async () => {
+  const { providerInterruption } = await import('../lib/claude-code-worker.mjs');
+  // Only a rejected rate limit with an error result and no other API status.
+  assert.equal(providerInterruption({ is_error: true, subtype: 'error_max_turns' }, false), null);
+  assert.equal(providerInterruption({ is_error: true, api_error_status: 404 }, true), null);
+  assert.equal(providerInterruption({ is_error: true }, true), 'usage_limit');
+  assert.equal(providerInterruption({ is_error: true, api_error_status: 529 }, false), 'overloaded');
+  assert.equal(providerInterruption({ is_error: true, api_error_status: 502 }, false), 'unavailable');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-events-'));
+  const binary = path.join(dir, 'mock.mjs');
+  await writeFile(binary, `#!/usr/bin/env node
+for await (const _ of process.stdin) {}
+const ok = { type: 'result', subtype: 'success', is_error: false, permission_denials: [], result: 'ok' };
+if (process.env.MODE === 'allowed') {
+  console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, permission_denials: [], result: 'max turns' }));
+  process.exit(1);
+}
+if (process.env.MODE === 'denied-then-ok') console.log(JSON.stringify({ ...ok, permission_denials: [{ tool_name: 'Bash' }] }));
+if (process.env.MODE === 'big') process.stdout.write('x'.repeat(4 * 1024 * 1024) + '\\n');
+console.log(JSON.stringify(ok));
+`);
+  await chmod(binary, 0o700);
+  const lines = [];
+  const original = console.log;
+  console.log = (line) => lines.push(String(line));
+  try {
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'allowed' } }), 1);
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'denied-then-ok' } }), 3);
+    const started = Date.now();
+    await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'big', LOOP_WORKER_OUTPUT_PREFIX: path.join(dir, 'missing-dir', 'out') } });
+    assert.ok(Date.now() - started < 10_000, 'a log that cannot open does not stall the worker');
+  } finally { console.log = original; }
+  assert.equal(JSON.parse(lines[0]).loopProviderInterruption, undefined, 'an allowed rate-limit event is routine');
+});

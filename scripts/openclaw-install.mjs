@@ -187,11 +187,9 @@ export function dispatcherSource({ workerAgent, openclawBin, language, workerRun
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { contextWorkerInstructions, observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
-${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};` : ''}
-const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
+${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\n` : ''}const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const sessionGeneration = Number.parseInt(process.env.LOOP_SESSION_GENERATION || '0', 10) || 0;
-const prompt = [
-  ${workerRuntime === 'claude-code' ? JSON.stringify(language === 'zh'
+const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(language === 'zh'
     ? '开始实现前先读工作区的 AGENTS.md 和适用的项目说明。保留所有人工、对外、生产和资金方面的把关。保持分配给本轮的检查点 ID 与 output_file 的对应关系；不要用检查点 ID 替换已登记的里程碑标识，也不要仅为复述已完成的批次再写一个检查点。'
     : 'Read workspace AGENTS.md and applicable project instructions before implementation. Preserve all human, external, production and funds gates. Preserve the assigned checkpoint ID/output_file binding. Do not replace a registered milestone identity with a checkpoint ID, or create another checkpoint merely to restate a finished batch.') + ',' : ''}
   ${promptLines.map((line) => JSON.stringify(line)).join(',\n  ')},
@@ -449,7 +447,8 @@ async function main() {
     return;
   }
   const installedWorker = await readFile(path.join(args.root, 'runtime/loop-engineering-openclaw-install.json'), 'utf8').then(JSON.parse).catch(() => null);
-  args.workerRuntime ??= installedWorker?.workerRuntime ?? 'openclaw';
+  // A recorded runtime this version does not know is not the user's choice.
+  args.workerRuntime ??= ['openclaw', 'claude-code'].includes(installedWorker?.workerRuntime) ? installedWorker.workerRuntime : 'openclaw';
   if (!['openclaw', 'claude-code'].includes(args.workerRuntime)) throw new Error('--worker-runtime must be openclaw or claude-code');
   if (args.workerRuntime === 'claude-code') {
     // The install manifest is workspace data a worker can edit: the program
@@ -463,7 +462,7 @@ async function main() {
   } else {
     // Claude options mean nothing for an OpenClaw worker: refuse rather than
     // record them unchecked.
-    if (args.claudeBin || args.claudeModel) throw new Error('--claude-bin and --claude-model go with --worker-runtime claude-code.');
+    if (args.claudeBin || args.claudeModel !== null) throw new Error('--claude-bin and --claude-model go with --worker-runtime claude-code.');
     args.claudeBin = null;
     args.claudeModel = null;
   }
