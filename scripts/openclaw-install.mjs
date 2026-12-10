@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
-import { ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { trustedBinary, ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, workerRuntime: null, claudeBin: null, claudeModel: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
@@ -181,7 +181,9 @@ ${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stri
 const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const sessionGeneration = Number.parseInt(process.env.LOOP_SESSION_GENERATION || '0', 10) || 0;
 const prompt = [
-  ${workerRuntime === 'claude-code' ? JSON.stringify('Read workspace AGENTS.md and applicable project instructions before implementation. Preserve all human, external, production and funds gates. Preserve the assigned checkpoint ID/output_file binding. Do not replace a registered milestone identity with a checkpoint ID, or create another checkpoint merely to restate a finished batch.') + ',' : ''}
+  ${workerRuntime === 'claude-code' ? JSON.stringify(language === 'zh'
+    ? '开始实现前先读工作区的 AGENTS.md 和适用的项目说明。保留所有人工、对外、生产和资金方面的把关。保持分配给本轮的检查点 ID 与 output_file 的对应关系；不要用检查点 ID 替换已登记的里程碑标识，也不要仅为复述已完成的批次再写一个检查点。'
+    : 'Read workspace AGENTS.md and applicable project instructions before implementation. Preserve all human, external, production and funds gates. Preserve the assigned checkpoint ID/output_file binding. Do not replace a registered milestone identity with a checkpoint ID, or create another checkpoint merely to restate a finished batch.') + ',' : ''}
   ${promptLines.map((line) => JSON.stringify(line)).join(',\n  ')},
   \`${labels.taskId}: \${task.id}\`,
   \`${labels.taskContract}: \${process.env.LOOP_TASK_CONTRACT_FILE || ${JSON.stringify(labels.missing)}}\`,
@@ -440,7 +442,10 @@ async function main() {
   args.workerRuntime ??= installedWorker?.workerRuntime ?? 'openclaw';
   if (!['openclaw', 'claude-code'].includes(args.workerRuntime)) throw new Error('--worker-runtime must be openclaw or claude-code');
   if (args.workerRuntime === 'claude-code') {
-    args.claudeBin = await resolveExecutable(args.claudeBin ?? installedWorker?.claudeBin ?? 'claude');
+    // The install manifest is workspace data a worker can edit: the program
+    // it records runs only when it is the claude on PATH, or when named with
+    // --claude-bin (see trustedBinary).
+    args.claudeBin = await trustedBinary({ explicit: args.claudeBin, recorded: installedWorker?.claudeBin, defaultName: 'claude', flag: '--claude-bin' });
     args.claudeModel ??= installedWorker?.claudeModel ?? '';
     const probe = await run(args.claudeBin, ['--version']);
     if (probe.code !== 0 || !/Claude Code/.test(probe.stdout)) throw new Error('claude binary must identify as Claude Code');

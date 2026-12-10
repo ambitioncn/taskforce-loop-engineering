@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { dispatcherSource } from './openclaw-install.mjs';
 import path from 'node:path';
 import { diagnosticSources, verifyDiagnosticRuntime, diagnosticEnvironment } from '../lib/openclaw-diagnostic-source.mjs';
-import { lingerWarning, dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
+import { trustedBinary, lingerWarning, dashboardDoctorChecks, schedulerTimerWarning, installedQueue, installedWorkerAgent, integrationManifests, manageCommand, sharedQueueAdvice, userSystemdDir } from './install-shared.mjs';
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), queue: null, workerAgent: null, openclawBin: 'openclaw', json: false };
@@ -17,6 +17,7 @@ function parseArgs(argv) {
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
+    else if (arg === '--claude-bin') out.claudeBin = argv[++i];
     else if (['--source-channel', '--source-account', '--source-target'].includes(arg)) {
       const key = { '--source-channel': 'sourceChannel', '--source-account': 'sourceAccount', '--source-target': 'sourceTarget' }[arg];
       const value = argv[++i];
@@ -49,7 +50,7 @@ async function present(file) { try { await access(file); return true; } catch { 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--loginctl-bin loginctl] [--json]');
+    console.log('Usage: loop-engineering-openclaw-doctor [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--loginctl-bin loginctl] [--claude-bin claude] [--json]');
     return;
   }
   const manifest = await readFile(path.join(args.root, integrationManifests.openclaw), 'utf8').then(JSON.parse).catch(() => null);
@@ -102,13 +103,19 @@ async function main() {
         const dispatcher = await readFile(path.join(args.root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8');
         const recorded = manifest?.managedFiles?.find(x => x.path === 'scripts/loops/openclaw-loop-dispatch.mjs');
         checks.push({ id: 'claude_dispatcher_integrity', ok: dispatcher === dispatcherSource({ ...manifest, workerRuntime }) && Boolean(recorded?.sha256) && createHash('sha256').update(dispatcher).digest('hex') === recorded.sha256 });
-        if (!path.isAbsolute(manifest.claudeBin || '')) throw new Error('Claude executable must be an absolute recorded path');
-        const version = await run(manifest.claudeBin, ['--version'], { cwd: args.root });
-        checks.push({ id: 'claude_code_cli', ok: version.code === 0 && /Claude Code/.test(version.stdout), detail: version.stdout.trim().slice(0, 100) });
-        const auth = await run(manifest.claudeBin, ['auth', 'status'], { cwd: args.root });
-        let loggedIn = false;
-        try { loggedIn = JSON.parse(auth.stdout).loggedIn === true; } catch {}
-        checks.push({ id: 'claude_code_auth', ok: auth.code === 0 && loggedIn, detail: loggedIn ? 'authenticated (identity omitted)' : 'Claude Code login required' });
+        // Never run the program the manifest names unless it is the claude on
+        // PATH or the operator names it (--claude-bin): the manifest is
+        // workspace data a worker can edit.
+        const claudeBin = await trustedBinary({ explicit: args.claudeBin, recorded: manifest.claudeBin, defaultName: 'claude', flag: '--claude-bin' })
+          .catch((error) => { checks.push({ id: 'claude_code_cli', ok: false, detail: error.message }); return null; });
+        if (claudeBin) {
+          const version = await run(claudeBin, ['--version'], { cwd: args.root });
+          checks.push({ id: 'claude_code_cli', ok: version.code === 0 && /Claude Code/.test(version.stdout), detail: version.stdout.trim().slice(0, 100) });
+          const auth = await run(claudeBin, ['auth', 'status'], { cwd: args.root });
+          let loggedIn = false;
+          try { loggedIn = JSON.parse(auth.stdout).loggedIn === true; } catch {}
+          checks.push({ id: 'claude_code_auth', ok: auth.code === 0 && loggedIn, detail: loggedIn ? 'authenticated (identity omitted)' : 'Claude Code login required: run claude once and log in' });
+        }
       }
     } catch (error) { checks.push({ id: 'queue_config', ok: false, detail: error.message }); }
   }

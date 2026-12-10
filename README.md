@@ -1891,25 +1891,35 @@ Smoke still executes a real isolated worker task and cleans its temporary queue.
 For projects whose checkpoints must prove user-visible results rather than additional test activity, see [business outcome contracts and runner-owned verification](docs/business-outcomes.md). Existing tasks remain unenrolled by default.
 
 
-### OpenClaw orchestration with a Claude Code worker (local integration patch)
+### OpenClaw orchestration with a Claude Code worker
 
-The OpenClaw installer accepts `--worker-runtime openclaw|claude-code`
-(default: OpenClaw, or the existing manifest selection on upgrade),
-`--claude-bin /absolute/path/to/claude` and optional `--claude-model opus`.
-The plan explicitly reports the worker runtime/executable/model before writes.
-OpenClaw still owns conversation routing, notifications and human gates. The
-fixed generated dispatcher path remains unchanged. Claude uses its own login.
+The OpenClaw installer can run tasks with Claude Code instead of an OpenClaw
+agent, while OpenClaw keeps conversation routing, notifications and human
+gates:
 
-The manifest records the runtime and executable; doctor checks their queue
-agreement, generated dispatcher integrity, Claude CLI identity and login state.
-A wrong runtime, tampered dispatcher, missing executable or unauthenticated
-Claude fails doctor. Upgrade preserves the backend selection. Re-selecting
-`--worker-runtime openclaw` restores the ordinary OpenClaw worker.
+```bash
+loop-engineering-openclaw-install --root /path/to/workspace --queue agent-tasks \
+  --worker-agent main --worker-runtime claude-code --claude-bin "$(command -v claude)" \
+  [--claude-model opus] --confirm-install
+```
 
-Claude runs non-interactively with structured JSON output, no session persistence
-and no permission bypass flag. Each tick starts fresh and reads the existing
-Loop checkpoint/current-state/handoff artifacts. Permission denials are human
-blockers, not successful runs. Unknown context consumption stays unknown rather
-than treating aggregate token use as last-prompt size. Official acceptance and
-source/production/external/funds gates are unchanged. This is an unreleased local
-patch, not a claim that npm 0.16.20 already includes Claude transport support.
+The plan shows the worker runtime, program and model before anything is
+written; the manifest records them, and an upgrade keeps them. The generated
+dispatcher path is unchanged. Claude Code uses its own login (run `claude`
+once and log in). `--worker-runtime openclaw` restores the OpenClaw worker.
+
+Claude runs non-interactively (`--print`, stream JSON, no session
+persistence), with the Read, Edit, Write, Glob, Grep and Bash tools and no
+permission bypass: a denied permission stops the task for a person. Each run
+starts fresh from the task's current state, checkpoints and handoff; a
+successful Claude exit still goes through acceptance. An overloaded or
+rate-limited provider, or a reached usage limit, is a runtime interruption
+(recovered, then retried after a cooldown).
+
+The doctor checks the queue and manifest agree, the generated dispatcher is
+exactly what the install wrote, and Claude Code answers and is logged in.
+Like the other recorded programs, the Claude program in the manifest (which a
+worker could edit) is only run when it is the `claude` on `PATH` or named with
+`--claude-bin`: pass `--claude-bin` to the doctor and to
+`loop-engineering-openclaw-manage --action upgrade` when it is not on `PATH`
+(the doctor prints the upgrade command with it).

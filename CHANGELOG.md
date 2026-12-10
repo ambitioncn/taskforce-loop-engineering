@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Claude Code worker (OpenClaw)
+- `loop-engineering-openclaw-install --worker-runtime claude-code --claude-bin <path> [--claude-model <model>]` runs tasks with Claude Code while OpenClaw keeps routing, notifications and gates. The plan, manifest and queue config record the runtime; upgrades keep it; `--worker-runtime openclaw` switches back. The dispatcher path is unchanged.
+- Claude runs non-interactively (prompt on stdin, stream JSON, no session persistence, no permission bypass, a fixed tool list). Exit 0 alone is not success: an error result, a malformed or repeated result, or oversized output fails the run, and a denied permission stops the task for a person. A provider overload, rate limit or reached usage limit is a runtime interruption (quick recoveries, then cooldown retries). Context use is reported as unknown rather than guessed.
+- The doctor checks the queue/manifest runtime, that the dispatcher is exactly what the install wrote, and that Claude Code answers and is logged in. The Claude program the manifest records (workspace data a worker can edit) runs only when it is the `claude` on `PATH` or named with `--claude-bin`, for the doctor, the installer and `openclaw-manage --action upgrade` alike; the doctor's printed upgrade command includes it.
+
 ## 0.16.21 - 2026-12-10
 
 From the first diagnostic snapshot of a long task: much of 13 days went to re-sending every earlier checkpoint as a progress message after each run (fixed in 0.16.20), and one stall waited 44 hours for a person after quick runtime recoveries ran out.

@@ -345,9 +345,9 @@ const smoke = new URL('./openclaw-smoke.mjs', import.meta.url).pathname;
 
 // Different executable, same reported version/inventory: never probe installed A
 // after discovering B, and never let smoke dispatch a worker after this failure.
-async function diagnosticRun(script, executable, extraEnv = {}) {
+async function diagnosticRun(script, executable, extraEnv = {}, extraArgs = []) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [script, '--root', root, '--queue', 'test-tasks', '--worker-agent', 'builder', '--openclaw-bin', executable, '--json'], { env: { ...process.env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [script, '--root', root, '--queue', 'test-tasks', '--worker-agent', 'builder', '--openclaw-bin', executable, ...extraArgs, '--json'], { env: { ...process.env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
@@ -579,68 +579,115 @@ const tailnetUpgrade = await manage(['--action', 'upgrade', '--confirm-upgrade',
 if (tailnetUpgrade.code !== 0 || !(await readFile(dashboardService, 'utf8')).includes('--host 100.64.10.20')) throw new Error(`upgrade did not keep the Tailnet dashboard: ${tailnetUpgrade.stderr}`);
 console.log('openclaw installer self-test passed');
 
-// Claude runtime is generated, recorded, probed and preserved by upgrades.
+// Claude Code worker runtime: generated, recorded, checked by the doctor,
+// kept by upgrades, and never run from the manifest alone.
 const mockClaude = path.join(root, 'mock-claude.mjs');
 await writeFile(mockClaude, `#!/usr/bin/env node
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-if(process.argv.includes('--version')) {console.log('2.1.test (Claude Code)');process.exit(0);}
-if(process.argv.includes('auth')) {console.log(JSON.stringify({loggedIn:process.env.CLAUDE_BAD_AUTH !== '1'}));process.exit(0);}
-let prompt='';for await(const x of process.stdin)prompt+=x;
-if(process.env.CLAUDE_CAPTURE)await writeFile(process.env.CLAUDE_CAPTURE,JSON.stringify({args:process.argv.slice(2),prompt}));
-if(process.env.LOOP_CHECKPOINTS_DIR){
- const dir=path.resolve(process.cwd(),process.env.LOOP_CHECKPOINTS_DIR);await mkdir(dir,{recursive:true});
- await writeFile(path.join(dir,'cp1.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:'cp1',status:'ready_for_acceptance',summary:'Claude fixture checkpoint',verification:['Fixture verified'],blockers:[],risks:[]}));
+if (process.argv.includes('--version')) { console.log('2.1.test (Claude Code)'); process.exit(0); }
+if (process.argv.includes('auth')) { console.log(JSON.stringify({ loggedIn: process.env.CLAUDE_BAD_AUTH !== '1' })); process.exit(0); }
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+if (process.env.CLAUDE_CAPTURE) await writeFile(process.env.CLAUDE_CAPTURE, JSON.stringify({ args: process.argv.slice(2), prompt }));
+if (process.env.LOOP_CHECKPOINTS_DIR) {
+  const dir = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ task_id: process.env.LOOP_TASK_ID, loop_run_id: process.env.LOOP_RUN_ID, checkpoint_id: 'cp1', status: 'ready_for_acceptance', summary: 'Claude fixture checkpoint', verification: ['Fixture verified'], blockers: [], risks: [] }));
 }
-if(process.env.CLAUDE_HANDOFF==='1'){
- const checkpoint=path.resolve(process.cwd(),process.env.LOOP_CHECKPOINTS_DIR,'cp1.json');
- const cp=JSON.parse(await readFile(checkpoint,'utf8'));cp.status='in_progress';await writeFile(checkpoint,JSON.stringify(cp));
- await writeFile(process.env.LOOP_CONTEXT_HANDOFF_FILE,JSON.stringify({version:1,taskId:process.env.LOOP_TASK_ID,runId:process.env.LOOP_RUN_ID,generation:Number(process.env.LOOP_SESSION_GENERATION||0),attempt:Number(process.env.LOOP_ATTEMPT||1),reason:'context_budget',checkpoint,summary:'bounded progress',completed:['Fixture verified'],remaining:['complete fixture'],evidence:[checkpoint],nextAction:'collect',authority:'local only',pendingActions:[],blockers:[]}));
+if (process.env.CLAUDE_HANDOFF === '1') {
+  const checkpoint = path.resolve(process.cwd(), process.env.LOOP_CHECKPOINTS_DIR, 'cp1.json');
+  const cp = JSON.parse(await readFile(checkpoint, 'utf8'));
+  cp.status = 'in_progress';
+  await writeFile(checkpoint, JSON.stringify(cp));
+  await writeFile(process.env.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify({
+    version: 1, taskId: process.env.LOOP_TASK_ID, runId: process.env.LOOP_RUN_ID,
+    generation: Number(process.env.LOOP_SESSION_GENERATION || 0), attempt: Number(process.env.LOOP_ATTEMPT || 1),
+    reason: 'context_budget', checkpoint, summary: 'bounded progress', completed: ['Fixture verified'], remaining: ['complete fixture'],
+    evidence: [checkpoint], nextAction: 'collect', authority: 'local only', pendingActions: [], blockers: []
+  }));
 }
-console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,permission_denials:process.env.CLAUDE_DENY==='1'?[{tool_name:'Bash'}]:[],result:'ok'}));
+if (process.env.CLAUDE_OVERLOADED === '1') {
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' }));
+  process.exit(1);
+}
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, permission_denials: process.env.CLAUDE_DENY === '1' ? [{ tool_name: 'Bash' }] : [], result: 'ok' }));
 `);
-await chmod(mockClaude,0o755);
-const claudePlan=await run([...installBase,'--worker-runtime','claude-code','--claude-bin',mockClaude,'--claude-model','opus','--json']);
-assert.equal(claudePlan.code,0,claudePlan.stderr);
-assert.equal(JSON.parse(claudePlan.stdout).confirmationSummary.workerRuntime,'claude-code');
-const claudeInstall=await run([...installBase,'--worker-runtime','claude-code','--claude-bin',mockClaude,'--claude-model','opus','--confirm-install','--force','--json']);
-assert.equal(claudeInstall.code,0,claudeInstall.stderr);
-const cm=JSON.parse(await readFile(path.join(root,'runtime/loop-engineering-openclaw-install.json'),'utf8'));
-assert.equal(cm.workerRuntime,'claude-code');assert.equal(cm.claudeBin,mockClaude);assert.equal(cm.claudeModel,'opus');
-const cd=await diagnosticRun(doctor,mockOpenClaw);
-assert.equal(cd.code,0,cd.stdout+cd.stderr);
-assert.ok(JSON.parse(cd.stdout).checks.some(x=>x.id==='claude_code_auth'&&x.ok));
-const badAuth=await diagnosticRun(doctor,mockOpenClaw,{...process.env,CLAUDE_BAD_AUTH:'1'});
-assert.notEqual(badAuth.code,0);
-const capture=path.join(root,'claude-capture.json');
-const dispatchFile=path.join(root,'scripts/loops/openclaw-loop-dispatch.mjs');
-async function claudeDispatch(extra={}) {
- return await new Promise(resolve=>{
-  const c=spawn(process.execPath,[dispatchFile],{cwd:root,env:{...process.env,LOOP_TASK_FILE:largeTaskFile,CLAUDE_CAPTURE:capture,...extra},stdio:['ignore','pipe','pipe']});c.stdout.resume();c.stderr.resume();c.on('close',code=>resolve(code));
- });
+await chmod(mockClaude, 0o755);
+// The earlier steps left a Tailnet dashboard: reinstalls need its program.
+const claudeArgs = ['--worker-runtime', 'claude-code', '--claude-bin', mockClaude, '--claude-model', 'opus', '--tailscale-bin', mockTailscale];
+const claudePlan = await run([...installBase, ...claudeArgs, '--json']);
+assert.equal(claudePlan.code, 0, claudePlan.stderr);
+assert.equal(JSON.parse(claudePlan.stdout).confirmationSummary.workerRuntime, 'claude-code');
+const claudeInstall = await run([...installBase, ...claudeArgs, '--confirm-install', '--force', '--json']);
+assert.equal(claudeInstall.code, 0, claudeInstall.stderr);
+const claudeManifestFile = path.join(root, 'runtime/loop-engineering-openclaw-install.json');
+const claudeManifest = JSON.parse(await readFile(claudeManifestFile, 'utf8'));
+assert.equal(claudeManifest.workerRuntime, 'claude-code');
+assert.equal(claudeManifest.claudeBin, mockClaude);
+assert.equal(claudeManifest.claudeModel, 'opus');
+
+// The doctor runs the Claude program only when the operator names it: the
+// manifest is workspace data a worker can edit.
+const claudeDoctorArgs = ['--claude-bin', mockClaude];
+const claudeDoctor = await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs);
+assert.equal(claudeDoctor.code, 0, claudeDoctor.stdout + claudeDoctor.stderr);
+assert.ok(JSON.parse(claudeDoctor.stdout).checks.some((check) => check.id === 'claude_code_auth' && check.ok));
+const unnamed = await diagnosticRun(doctor, mockOpenClaw);
+assert.notEqual(unnamed.code, 0);
+assert.match(JSON.parse(unnamed.stdout).checks.find((check) => check.id === 'claude_code_cli')?.detail ?? '', /not trusted|not claude on PATH|--claude-bin/);
+assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, { CLAUDE_BAD_AUTH: '1' }, claudeDoctorArgs)).code, 0, 'not logged in');
+
+const capture = path.join(root, 'claude-capture.json');
+const dispatchFile = path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs');
+async function claudeDispatch(extra = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [dispatchFile], { cwd: root, env: { ...process.env, LOOP_TASK_FILE: largeTaskFile, CLAUDE_CAPTURE: capture, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.resume();
+    child.stderr.resume();
+    child.on('close', (code) => resolve(code));
+  });
 }
-assert.equal(await claudeDispatch(),0);
-const cc=JSON.parse(await readFile(capture,'utf8'));assert.ok(cc.args.includes('opus'));assert.ok(cc.prompt.includes('Read the full task in bounded ranges'));
-assert.equal(await claudeDispatch({CLAUDE_DENY:'1'}),3);
-const claudeManifestFile=path.join(root,'runtime/loop-engineering-openclaw-install.json');
-const beforeModelDrift=await readFile(claudeManifestFile,'utf8');
-await writeFile(claudeManifestFile,JSON.stringify({...JSON.parse(beforeModelDrift),claudeModel:'different-model'}));
-assert.notEqual((await diagnosticRun(doctor,mockOpenClaw)).code,0);
-await writeFile(claudeManifestFile,beforeModelDrift);
-const beforeTamper=await readFile(dispatchFile,'utf8');await writeFile(dispatchFile,beforeTamper+'//tamper\n');
-assert.notEqual((await diagnosticRun(doctor,mockOpenClaw)).code,0);await writeFile(dispatchFile,beforeTamper);
-assert.equal((await manage(['--action','upgrade','--confirm-upgrade','--tailscale-bin',mockTailscale])).code,0);
-assert.equal(JSON.parse(await readFile(path.join(root,'runtime/loop-engineering-openclaw-install.json'),'utf8')).workerRuntime,'claude-code');
+assert.equal(await claudeDispatch(), 0);
+const captured = JSON.parse(await readFile(capture, 'utf8'));
+assert.ok(captured.args.includes('opus'));
+assert.ok(captured.prompt.includes('Read the full task in bounded ranges'));
+assert.equal(await claudeDispatch({ CLAUDE_DENY: '1' }), 3, 'a denied permission asks a person');
+
+// A changed model or dispatcher fails the doctor.
+const beforeModelDrift = await readFile(claudeManifestFile, 'utf8');
+await writeFile(claudeManifestFile, JSON.stringify({ ...JSON.parse(beforeModelDrift), claudeModel: 'different-model' }));
+assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs)).code, 0);
+await writeFile(claudeManifestFile, beforeModelDrift);
+const beforeTamper = await readFile(dispatchFile, 'utf8');
+await writeFile(dispatchFile, `${beforeTamper}//tamper\n`);
+assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, {}, claudeDoctorArgs)).code, 0);
+await writeFile(dispatchFile, beforeTamper);
+
+// Upgrade keeps the Claude runtime; a recorded program off PATH needs the flag.
+const unflagged = await manage(['--action', 'upgrade', '--confirm-upgrade', '--tailscale-bin', mockTailscale]);
+assert.notEqual(unflagged.code, 0);
+assert.match(unflagged.stderr, /claude-bin/);
+assert.equal((await manage(['--action', 'upgrade', '--confirm-upgrade', '--tailscale-bin', mockTailscale, '--claude-bin', mockClaude])).code, 0);
+assert.equal(JSON.parse(await readFile(claudeManifestFile, 'utf8')).workerRuntime, 'claude-code');
 console.log('Claude installer/doctor/permission/upgrade self-test passed');
 
-for (const [name,prefix,expected] of [['success','','ready_for_human_review'],['denied','CLAUDE_DENY=1 ','needs_human_input'],['handoff','CLAUDE_HANDOFF=1 ','runtime_interrupted']]) {
- const q='claude-'+name;await enqueueTask(root,{queue:q,title:'Claude integration fixture',task:'Perform local fixture validation'});
- const result=await runQueueOnce(root,{queue:q,dispatcher:prefix+'node scripts/loops/openclaw-loop-dispatch.mjs',retry:{maxAttempts:2,runtimeRecoveryMaxAttempts:2},checkpointPollMs:0,progressHeartbeatMs:0});
- assert.equal(result.status,expected,JSON.stringify(result.run.finalJudgement));
- assert.equal(result.run.dispatchAttempts.length,1);
- if(name==='handoff') {
-  const resumed=await runQueueOnce(root,{queue:q,dispatcher:'node scripts/loops/openclaw-loop-dispatch.mjs',checkpointPollMs:0,progressHeartbeatMs:0});
-  assert.equal(resumed.status,'ready_for_human_review');
- }
+// Real queue runs through the Claude dispatcher.
+for (const [name, prefix, expected] of [
+  ['success', '', 'ready_for_human_review'],
+  ['denied', 'CLAUDE_DENY=1 ', 'needs_human_input'],
+  ['handoff', 'CLAUDE_HANDOFF=1 ', 'runtime_interrupted'],
+  // An overloaded provider is a runtime interruption, not a failed task.
+  ['overloaded', 'CLAUDE_OVERLOADED=1 ', 'runtime_interrupted']
+]) {
+  const queue = `claude-${name}`;
+  await enqueueTask(root, { queue, title: 'Claude integration fixture', task: 'Perform local fixture validation' });
+  const result = await runQueueOnce(root, { queue, dispatcher: `${prefix}node scripts/loops/openclaw-loop-dispatch.mjs`, retry: { maxAttempts: 2, runtimeRecoveryMaxAttempts: 2 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(result.status, expected, JSON.stringify(result.run.finalJudgement));
+  assert.equal(result.run.dispatchAttempts.length, 1);
+  if (name === 'handoff') {
+    const resumed = await runQueueOnce(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+    assert.equal(resumed.status, 'ready_for_human_review');
+  }
 }
-console.log('Claude actual queue completion/permission/handoff/continuation passed');
+console.log('Claude actual queue completion/permission/handoff/overload passed');
