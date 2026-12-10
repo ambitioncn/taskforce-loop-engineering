@@ -183,7 +183,8 @@ async function main() {
   // The plan says what the confirmed install will find and do about
   // lingering (read only here).
   if (!args.confirmInstall) {
-    report.linger = { ...await ensureLinger({ loginctlBin: args.loginctlBin, enable: false, language: args.language }), ...(args.enableLinger ? { willEnable: true } : {}) };
+    const lingerNow = await ensureLinger({ loginctlBin: args.loginctlBin, enable: false, language: args.language });
+    report.linger = { ...lingerNow, ...(args.enableLinger && lingerNow.status !== 'enabled' ? { willEnable: true } : {}) };
     if (!args.json && args.enableLinger && report.linger.status === 'disabled') console.log(text(args.language, 'linger: the confirmed install will run loginctl enable-linger (keeps all of this user\'s services running after logout)', 'linger：确认安装时会执行 loginctl enable-linger（注销后这个用户的所有服务都会继续运行）'));
     else if (!args.json && report.linger.hint) console.log(`${text(args.language, 'warning', '警告')}: ${report.linger.hint}`);
   }

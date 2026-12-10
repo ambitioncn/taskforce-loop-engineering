@@ -243,3 +243,26 @@ test('a cooldown retry keeps the no-progress and batch counters', async () => {
   assert.ok(parked.runtimeBlockedRetryAt);
   assert.deepEqual([parked.idleContinuationCount, parked.batchContinuationCount, parked.continuationsSinceReview], [2, 5, 7]);
 });
+
+test('a cooldown retry starts a new worker session; a block with no retry left, or a requeue, resets the counters', async () => {
+  const { root, options } = await workspace('loop-runtime-session-', 'console.log(JSON.stringify({ "kind": "incomplete_turn" })); process.exit(1);');
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Session', task: 'Add a small local feature' });
+  const inboxFile = path.join(root, 'runtime/loops/q/inbox', `${task.id}.json`);
+  await writeFile(inboxFile, JSON.stringify({ ...JSON.parse(await readFile(inboxFile, 'utf8')), idleContinuationCount: 2, batchContinuationCount: 11 }));
+  const retry = { maxAttempts: 1, runtimeRecoveryMaxAttempts: 0, runtimeBlockedRetryDelaysMs: [60_000] };
+  await runQueueOnce(root, { ...options, retry });
+  const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
+  const parked = JSON.parse(await readFile(failedFile, 'utf8'));
+  const generation = Number(parked.runtimeSessionGeneration ?? 0);
+  const tick = await queueSchedulerTick(root, { ...options, retry, nowMs: Date.parse(parked.runtimeBlockedRetryAt) + 1000 });
+  assert.deepEqual(tick.resumedRuntimeBlocked?.tasks, [task.id]);
+  const second = JSON.parse(await readFile(failedFile, 'utf8'));
+  assert.ok(Number(second.runtimeSessionGeneration ?? 0) > generation, 'the retry ran in a new session');
+  assert.equal(second.runtimeBlockedRetryAt, undefined);
+  assert.deepEqual([second.idleContinuationCount, second.batchContinuationCount], [0, 0], 'no retry left: counters reset');
+  const { queueRequeue } = await import('../lib/core.mjs');
+  await writeFile(failedFile, JSON.stringify({ ...second, batchContinuationCount: 9 }));
+  await queueRequeue(root, 'q', task.id);
+  const requeued = JSON.parse(await readFile(inboxFile, 'utf8'));
+  assert.equal(requeued.batchContinuationCount, 0);
+});
