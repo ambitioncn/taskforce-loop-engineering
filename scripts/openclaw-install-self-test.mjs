@@ -726,6 +726,7 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   const parked = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), 'utf8'));
   assert.ok(Date.parse(parked.runtimeBlockedRetryAt) > Date.now() + 50 * 60 * 1000, 'retries after the reset, not after 30 minutes');
   assert.equal(parked.runtimeInterruption?.category, 'provider_usage_limit');
+  assert.equal(parked.usageLimitResetReported, true);
   const held = await runQueueOnce(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(held.status, 'provider_hold', 'the next task waits for the reset');
   const drained = await runQueueDrain(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', maxTasks: 3, checkpointPollMs: 0, progressHeartbeatMs: 0 });
@@ -745,13 +746,18 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   // queue-resume ends the wait early.
   const resumed = await queueResume(root, queue);
   assert.ok(resumed.providerHoldCleared, JSON.stringify(resumed));
+  assert.equal(resumed.limitedTaskRetry, 'next_tick');
   assert.equal((await queueStatus(root, queue)).providerHoldUntil ?? null, null);
   // ...and the task that hit the limit retries from the next tick.
   const brought = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), 'utf8'));
   assert.ok(Date.parse(brought.runtimeBlockedRetryAt) <= Date.now(), brought.runtimeBlockedRetryAt);
   // An operator's requeue starts a fresh usage-limit streak.
   await writeFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), JSON.stringify({ ...brought, usageLimitWaits: 7 }));
-  await queueRequeue(root, queue, limited.run.taskId);
+  // A requeue of the task that started a hold ends the hold too.
+  await writeFile(holdFile, JSON.stringify({ version: 1, until: new Date(Date.now() + 3600e3).toISOString(), at: new Date().toISOString(), reason: 'provider_usage_limit', taskId: limited.run.taskId }));
+  const requeueResult = await queueRequeue(root, queue, limited.run.taskId);
+  assert.ok(requeueResult.providerHoldCleared, JSON.stringify(requeueResult));
+  assert.equal((await queueStatus(root, queue)).providerHoldUntil ?? null, null);
   const requeuedTask = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/inbox/${limited.run.taskId}.json`), 'utf8'));
   assert.equal(requeuedTask.usageLimitWaits, 0);
   // Only the Claude worker's structured report starts a hold: plain text from

@@ -2465,7 +2465,10 @@ async function queueRequeueCommand(args) {
   const options = mergeQueueOptions(config, args);
   const result = await queueRequeue(args.root, options.queue, args.taskId, { from: args.from });
   if (args.json) console.log(JSON.stringify(result, null, 2));
-  else console.log(`requeued ${result.taskId}: ${result.file}`);
+  else {
+    console.log(`requeued ${result.taskId}: ${result.file}`);
+    if (result.providerHoldCleared) console.log(`also ended the queue's wait for the worker's usage limit (until ${result.providerHoldCleared}) that this task started`);
+  }
   return 0;
 }
 
@@ -2498,6 +2501,9 @@ async function queueResumeCommand(args) {
   if (result.providerHoldCleared) console.log(zh
     ? `说明：同时取消了等待 worker 额度重置的暂停（原定到 ${result.providerHoldCleared}）；如果额度还没恢复，任务会再次遇到限制。`
     : `note: this also ended the wait for the worker's usage limit (until ${result.providerHoldCleared}); if the limit has not reset, tasks will hit it again.`);
+  if (String(result.limitedTaskRetry ?? '').startsWith('failed')) console.log(zh
+    ? `注意：撞到额度限制的任务没能提前重试（${result.limitedTaskRetry}），它会在原定时间重试，或用 queue-requeue 重新入队。`
+    : `warning: the task that hit the limit was not brought forward (${result.limitedTaskRetry}); it retries at its scheduled time, or requeue it with queue-requeue.`);
   return 0;
 }
 

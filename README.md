@@ -1931,7 +1931,8 @@ after it, and the whole queue holds until then so other tasks do not hit the
 same limit (`queue-status` shows `providerHoldUntil`, at most a day ahead;
 without a reported reset time it waits an hour). `queue-resume` ends the wait
 early, for the queue and the task that hit the limit. After 6 waits in a row
-the task stops for a person; `queue-requeue` starts it afresh.
+the task stops for a person; `queue-requeue` starts it afresh and ends
+the queue's wait that this task's limit started.
 
 The doctor checks the queue and manifest agree, the generated dispatcher is
 exactly what the install wrote, and Claude Code answers and is logged in.
