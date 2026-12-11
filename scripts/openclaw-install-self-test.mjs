@@ -778,5 +778,24 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   assert.equal(weeklyTask.usageLimitWaits ?? 0, 0);
   assert.ok(Date.parse(weeklyTask.usageLimitReportedResetAt) > Date.now() + 4 * 24 * 3600e3, JSON.stringify(weeklyTask));
   assert.ok(Date.parse(weeklyTask.runtimeBlockedRetryAt) <= Date.now() + 24 * 3600e3 + 120e3);
+  assert.equal(weeklyTask.usageLimitCappedChecks, 1);
+  // After 8 such checks a reset that keeps moving away counts as a wait.
+  const weeklyFile = path.join(root, `runtime/loops/claude-week/failed/${weekly.run.taskId}.json`);
+  await writeFile(weeklyFile, JSON.stringify({ ...weeklyTask, usageLimitCappedChecks: 8 }));
+  await queueResume(root, 'claude-week');
+  await queueSchedulerTick(root, { queue: 'claude-week', dispatcher: 'CLAUDE_LIMIT=1 CLAUDE_RESET_IN=432000 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0, nowMs: Date.now() + 60e3 });
+  const weeklyAgain = JSON.parse(await readFile(weeklyFile, 'utf8'));
+  assert.equal(weeklyAgain.usageLimitWaits, 1, JSON.stringify(weeklyAgain));
+  // A Claude program that cannot start pauses the queue: the other tasks wait.
+  const missingDispatcher = path.join(root, 'missing-claude-dispatch.mjs');
+  await writeFile(missingDispatcher, `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\nprocess.exit(await runClaudeWorker({ binary: '/nonexistent/claude', prompt: 'x', cwd: process.cwd() }));\n`);
+  await enqueueTask(root, { queue: 'claude-missing', title: 'Missing A', task: 'Perform local fixture validation' });
+  await enqueueTask(root, { queue: 'claude-missing', title: 'Missing B', task: 'Perform local fixture validation' });
+  const missingDrain = await runQueueDrain(root, { queue: 'claude-missing', dispatcher: `node ${shellQuote(missingDispatcher)}`, maxTasks: 3, retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(missingDrain.processed, 1, JSON.stringify(missingDrain));
+  assert.equal(missingDrain.runs[0].status, 'needs_human_input');
+  const missingStatus = await queueStatus(root, 'claude-missing');
+  assert.ok(missingStatus.paused, JSON.stringify(missingStatus));
+  assert.equal(missingStatus.queued, 1);
 }
 console.log('Claude usage limit hold and login handling passed');

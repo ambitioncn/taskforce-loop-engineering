@@ -2241,7 +2241,7 @@ async function runQueueCommand(args) {
   } else if (result.status === 'paused') {
     console.log(`${result.queue}: paused since ${result.pausedAt ?? 'unknown'}; run queue-resume to continue`);
   } else if (result.status === 'provider_hold') {
-    console.log(`${result.queue}: waiting for the worker's usage limit to reset at ${result.holdUntil}; no task was taken (queue-resume clears the wait)`);
+    console.log(`${result.queue}: waiting for the worker's usage limit until ${result.holdUntil}; no task was taken (queue-resume clears the wait)`);
   } else if (!result.processed) {
     console.log(`${result.queue}: no queued tasks`);
   } else {
@@ -2413,7 +2413,7 @@ async function queueSchedulerTickCommand(args) {
     console.log(`${result.queue}: scheduler ${result.status}`);
     // A paused queue's tick runs nothing and has no progress report.
     if (result.status === 'paused') console.log('  paused: nothing runs until queue-resume');
-    if (result.status === 'provider_hold') console.log(`  waiting: the worker's usage limit resets at ${result.nextRunAt} (queue-resume clears the wait)`);
+    if (result.status === 'provider_hold') console.log(`  waiting: the worker's usage limit, until ${result.nextRunAt} (queue-resume clears the wait)`);
     console.log(`  due: ${result.due ? 'yes' : 'no'}`);
     console.log(`  executed: ${result.executed ? 'yes' : 'no'}`);
     console.log(`  next interval: ${Number.isFinite(result.currentIntervalMs) ? formatDurationApprox(result.currentIntervalMs) : 'unchanged'}`);

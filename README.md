@@ -1928,9 +1928,12 @@ successful Claude exit still goes through acceptance. An overloaded or
 rate-limited provider is a runtime interruption (recovered, then retried after
 a cooldown). A reached usage limit waits for its reset: the task retries just
 after it, and the whole queue holds until then so other tasks do not hit the
-same limit (`queue-status` shows `providerHoldUntil`, at most a day ahead;
+same limit (`queue-status` shows when the wait ends as `providerHoldUntil`, at
+most a day ahead;
 without a reported reset time it waits an hour; a reset further away, such as
-a weekly limit, is checked again each day without using up the waits below). `queue-resume` ends the wait
+a weekly limit, is checked again each day (up to 8 times, for a reset at most
+8 days away) without using up the waits below; the notice gives the real reset
+time). `queue-resume` ends the wait
 early, for the queue and the task that hit the limit. After 6 waits in a row
 the task stops for a person; `queue-requeue` starts it afresh and ends
 the queue's wait that this task's limit started.
@@ -1945,5 +1948,7 @@ worker could edit) is only run when it is the `claude` on `PATH` or named with
 (the doctor prints the upgrade command with it). The doctor checks the login
 from your shell; scheduled runs use the scheduler's (or gateway's)
 environment, so log in as the same user, and note that an `ANTHROPIC_API_KEY`
-set there is used instead of your subscription. A Claude program that cannot
-start stops the task for a person instead of failing every queued task.
+set there is used instead of your subscription. A Claude program that is missing
+or not executable stops the task for a person and pauses the queue, so the
+other tasks wait instead of failing one by one: fix it, then `queue-resume`
+and requeue the stopped task.
