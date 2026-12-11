@@ -2494,6 +2494,10 @@ async function queueResumeCommand(args) {
   console.log(zh
     ? `${result.queue}：${result.wasPaused ? '已恢复' : '本来就没有暂停'}；排队中 ${result.queued} 个任务，下一次调度会开始执行。`
     : `${result.queue}: ${result.wasPaused ? 'resumed' : 'was not paused'}; ${result.queued} queued task(s) run from the next scheduler tick.`);
+  // It also ended a wait for the worker's usage limit: say so.
+  if (result.providerHoldCleared) console.log(zh
+    ? `说明：同时取消了等待 worker 额度重置的暂停（原定到 ${result.providerHoldCleared}）；如果额度还没恢复，任务会再次遇到限制。`
+    : `note: this also ended the wait for the worker's usage limit (until ${result.providerHoldCleared}); if the limit has not reset, tasks will hit it again.`);
   return 0;
 }
 

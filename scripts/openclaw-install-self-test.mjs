@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { enqueueTask, runQueueOnce, runQueueDrain, queueResume, queueStatus } from '../lib/core.mjs';
 import { shellQuote } from './install-shared.mjs';
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop openclaw 安装-'));
@@ -722,6 +722,25 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   assert.equal(parked.runtimeInterruption?.category, 'provider_usage_limit');
   const held = await runQueueOnce(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(held.status, 'provider_hold', 'the next task waits for the reset');
+  const drained = await runQueueDrain(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', maxTasks: 3, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal(drained.stopReason, 'provider_hold', JSON.stringify(drained));
+  assert.equal(drained.processed, 0);
+  // A forged hold far ahead is honoured for a day at most.
+  const holdFile = path.join(root, `runtime/loops/${queue}/scheduler/provider-hold.json`);
+  await writeFile(holdFile, JSON.stringify({ version: 1, until: '2099-01-01T00:00:00.000Z', at: '2099-01-01T00:00:00.000Z', reason: 'provider_usage_limit' }));
+  const capped = await queueStatus(root, queue);
+  assert.ok(Date.parse(capped.providerHoldUntil) <= Date.now() + 24 * 60 * 60 * 1000 + 1000, capped.providerHoldUntil);
+  // queue-resume ends the wait early.
+  const resumed = await queueResume(root, queue);
+  assert.ok(resumed.providerHoldCleared, JSON.stringify(resumed));
+  assert.equal((await queueStatus(root, queue)).providerHoldUntil ?? null, null);
+  // Only the Claude worker's structured report starts a hold: plain text from
+  // another dispatcher saying "usage limit reached" does not.
+  const plainDispatcher = path.join(root, 'plain-limit.mjs');
+  await writeFile(plainDispatcher, "console.log('Error: usage limit reached, try again later'); process.exit(1);\n");
+  await enqueueTask(root, { queue: 'plain-limit', title: 'Plain', task: 'Perform local fixture validation' });
+  await runQueueOnce(root, { queue: 'plain-limit', dispatcher: `node ${shellQuote(plainDispatcher)}`, retry: { maxAttempts: 1, runtimeRecoveryMaxAttempts: 2 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  assert.equal((await queueStatus(root, 'plain-limit')).providerHoldUntil ?? null, null, 'no hold from plain text');
   await enqueueTask(root, { queue: 'claude-login', title: 'Login', task: 'Perform local fixture validation' });
   const login = await runQueueOnce(root, { queue: 'claude-login', dispatcher: 'CLAUDE_LOGIN=1 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(login.status, 'needs_human_input', JSON.stringify(login.run.finalJudgement));

@@ -1925,8 +1925,11 @@ acceptance and run integrity checks, not by the sandbox. A run whose background
 command finishes later ends with that turn's result. Each run
 starts fresh from the task's current state, checkpoints and handoff; a
 successful Claude exit still goes through acceptance. An overloaded or
-rate-limited provider, or a reached usage limit, is a runtime interruption
-(recovered, then retried after a cooldown).
+rate-limited provider is a runtime interruption (recovered, then retried after
+a cooldown). A reached usage limit waits for its reset: the task retries just
+after it, and the whole queue holds until then so other tasks do not hit the
+same limit (`queue-status` shows `providerHoldUntil`, at most a day ahead;
+`queue-resume` ends the wait early).
 
 The doctor checks the queue and manifest agree, the generated dispatcher is
 exactly what the install wrote, and Claude Code answers and is logged in.

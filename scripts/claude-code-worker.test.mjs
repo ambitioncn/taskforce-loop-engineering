@@ -90,7 +90,11 @@ test('routine rate-limit events and other API errors are not usage limits; an ea
   // Only a rejected rate limit with an error result and no other API status.
   assert.equal(providerInterruption({ is_error: true, subtype: 'error_max_turns' }, false), null);
   assert.equal(providerInterruption({ is_error: true, api_error_status: 404 }, true), null);
-  assert.equal(providerInterruption({ is_error: true }, true), 'usage_limit');
+  assert.equal(providerInterruption({ is_error: true, subtype: 'success' }, true), 'usage_limit');
+  // Without the usage-limit shape, a rejected rate limit is not a usage limit.
+  assert.equal(providerInterruption({ is_error: true }, true), null);
+  assert.equal(providerInterruption({ is_error: true, subtype: 'error_max_turns' }, true), null);
+  assert.equal(providerInterruption({ is_error: true, subtype: 'error_during_execution' }, true), null);
   assert.equal(providerInterruption({ is_error: true, api_error_status: 529 }, false), 'overloaded');
   assert.equal(providerInterruption({ is_error: true, api_error_status: 502 }, false), 'unavailable');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-events-'));
