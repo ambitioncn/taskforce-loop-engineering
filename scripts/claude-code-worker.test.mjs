@@ -31,7 +31,12 @@ test('real process transport sends prompt on stdin, preserves env, records unkno
   assert.equal(probe.args[probe.args.indexOf('--tools') + 1], 'Read,Edit,Write,Glob,Grep,Bash');
   assert.equal(probe.args[probe.args.indexOf('--setting-sources') + 1], 'user');
   assert.equal(JSON.parse(await readFile(env.LOOP_CONTEXT_USAGE_FILE)).usage, null);
-  assert.equal(await runClaudeWorker({ binary: path.join(dir, 'missing'), prompt: 'x', cwd: dir, env: {} }), 1);
+  // A program that cannot start asks a person: every task would fail the same way.
+  const error = console.error; const log = console.log; const err = [];
+  console.error = (line) => err.push(String(line)); console.log = () => {};
+  try { assert.equal(await runClaudeWorker({ binary: path.join(dir, 'missing'), prompt: 'x', cwd: dir, env: {} }), 1); }
+  finally { console.error = error; console.log = log; }
+  assert.match(err.join('\n'), /requires human: cannot start Claude Code .*ENOENT/);
 });
 
 test('stream parser: many bounded events, a later turn\'s result, stray non-JSON lines, a BOM and a single oversized event are fine', async () => {

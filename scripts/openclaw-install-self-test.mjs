@@ -608,7 +608,7 @@ if (process.env.CLAUDE_HANDOFF === '1') {
   }));
 }
 if (process.env.CLAUDE_LIMIT === '1') {
-  console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600 } }));
+  console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + Number(process.env.CLAUDE_RESET_IN || 3600) } }));
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, permission_denials: [], result: "You've hit your limit" }));
   process.exit(1);
 }
@@ -770,5 +770,13 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   await enqueueTask(root, { queue: 'claude-login', title: 'Login', task: 'Perform local fixture validation' });
   const login = await runQueueOnce(root, { queue: 'claude-login', dispatcher: 'CLAUDE_LOGIN=1 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   assert.equal(login.status, 'needs_human_input', JSON.stringify(login.run.finalJudgement));
+  // A weekly limit five days away: checked again after a day, without using
+  // up the 6 waits, and the real reset time is kept for the notice.
+  await enqueueTask(root, { queue: 'claude-week', title: 'Weekly', task: 'Perform local fixture validation' });
+  const weekly = await runQueueOnce(root, { queue: 'claude-week', dispatcher: 'CLAUDE_LIMIT=1 CLAUDE_RESET_IN=432000 node scripts/loops/openclaw-loop-dispatch.mjs', retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const weeklyTask = JSON.parse(await readFile(path.join(root, `runtime/loops/claude-week/failed/${weekly.run.taskId}.json`), 'utf8'));
+  assert.equal(weeklyTask.usageLimitWaits ?? 0, 0);
+  assert.ok(Date.parse(weeklyTask.usageLimitReportedResetAt) > Date.now() + 4 * 24 * 3600e3, JSON.stringify(weeklyTask));
+  assert.ok(Date.parse(weeklyTask.runtimeBlockedRetryAt) <= Date.now() + 24 * 3600e3 + 120e3);
 }
 console.log('Claude usage limit hold and login handling passed');

@@ -1929,7 +1929,8 @@ rate-limited provider is a runtime interruption (recovered, then retried after
 a cooldown). A reached usage limit waits for its reset: the task retries just
 after it, and the whole queue holds until then so other tasks do not hit the
 same limit (`queue-status` shows `providerHoldUntil`, at most a day ahead;
-without a reported reset time it waits an hour). `queue-resume` ends the wait
+without a reported reset time it waits an hour; a reset further away, such as
+a weekly limit, is checked again each day without using up the waits below). `queue-resume` ends the wait
 early, for the queue and the task that hit the limit. After 6 waits in a row
 the task stops for a person; `queue-requeue` starts it afresh and ends
 the queue's wait that this task's limit started.
@@ -1941,4 +1942,8 @@ worker could edit) is only run when it is the `claude` on `PATH` or named with
 `--claude-bin`: pass `--claude-bin` to the doctor and to
 `loop-engineering-openclaw-smoke` and
 `loop-engineering-openclaw-manage --action upgrade` when it is not on `PATH`
-(the doctor prints the upgrade command with it).
+(the doctor prints the upgrade command with it). The doctor checks the login
+from your shell; scheduled runs use the scheduler's (or gateway's)
+environment, so log in as the same user, and note that an `ANTHROPIC_API_KEY`
+set there is used instead of your subscription. A Claude program that cannot
+start stops the task for a person instead of failing every queued task.
