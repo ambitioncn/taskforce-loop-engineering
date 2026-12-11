@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.22 - 2026-12-11
 
 ### Claude Code worker (OpenClaw)
 - `loop-engineering-openclaw-install --worker-runtime claude-code --claude-bin <path> [--claude-model <model>]` runs tasks with Claude Code while OpenClaw keeps routing, notifications and gates. The plan, manifest and queue config record the runtime; upgrades keep it; `--worker-runtime openclaw` switches back. The dispatcher path is unchanged.
