@@ -1971,3 +1971,12 @@ writing them requires `--external-pending` and returns `needs_human_input`.
 Checkpoint or handoff blockers also remain human-gated. Invalid handoffs still
 fail closed, with the precise field/checkpoint error in the final judgement;
 they are not silently repaired or reported as exhausted transport retries.
+
+The existing `scripts/checkpoint-preflight.mjs` also checks `revision_coverage`
+structure for this run's records, with the same validator as the single-checkpoint
+reviewer. Leave that field null/omitted for an ordinary ordered revision; prose
+belongs in summary. Explicit unordered phase closure uses a nonempty array of
+`{checkpoint_id, checkpoint_sha256, resolution, verification}` with verification
+strings bound verbatim to the final checkpoint. Final acceptance still checks
+target identity, unchanged historical bytes, scope, clocks and blockers. A
+structure-only preflight cannot authorize or accept a historical closure.
