@@ -1539,10 +1539,10 @@ That writes `configs/loops/queues/code-tasks.json` with:
 }
 ```
 
-The dispatcher receives the normal queue environment variables plus:
+The dispatcher receives the normal queue environment variables (which include
+`LOOP_ROOT`, the workspace root, in every mode) plus:
 
 ```text
-LOOP_ROOT
 LOOP_WORKTREE_PATH
 LOOP_WORKTREE_PATH_REL
 LOOP_WORKTREE_BRANCH

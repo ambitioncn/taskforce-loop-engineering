@@ -102,3 +102,16 @@ test('the prompt command works without the runner environment (an OpenClaw agent
   // A fallback stays available when the command cannot run at all.
   assert.match(s, /cannot run at all in your environment, write the complete schema/);
 });
+test('every run gives the worker the workspace root, not an inherited one', async t => {
+  const { enqueueTask, runQueueOnce } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'handoff-root-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const probe = path.join(root, 'probe.txt');
+  await enqueueTask(root, { queue: 'q', title: 'probe', task: 'Perform local fixture validation' });
+  const before = process.env.LOOP_ROOT;
+  process.env.LOOP_ROOT = '/somewhere/else';
+  try {
+    await runQueueOnce(root, { queue: 'q', dispatcher: `node -e "require('fs').writeFileSync(process.argv[1], process.env.LOOP_ROOT)" '${probe}'`, retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  } finally { if (before === undefined) delete process.env.LOOP_ROOT; else process.env.LOOP_ROOT = before; }
+  assert.equal(await readFile(probe, 'utf8'), root);
+});
