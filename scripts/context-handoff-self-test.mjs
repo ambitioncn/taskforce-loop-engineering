@@ -73,3 +73,26 @@ test('prompt specifies checked writer and both budget/local-external contracts',
   assert.match(s, /SAME fixed reason=context_budget/); assert.match(s, /context-handoff.mjs/);
   assert.match(s, /NEVER pendingActions/); assert.match(s, /--external-pending/);
 });
+test('a blocked handoff needs no new verification, as in the runner', async t => {
+  const f = await fixture(t);
+  await writeFile(f.checkpoint, JSON.stringify({ ...f.cp, verification: [] }));
+  const prepared = await prepareHandoff({ ...f, draft: { ...f.draft, blockers: ['missing deploy authority'] } });
+  assert.equal(prepared.blocked, true);
+  await writeFile(f.checkpoint, JSON.stringify({ ...f.cp, verification: [], status: 'needs_human_input', blockers: ['ask owner'] }));
+  assert.equal((await prepareHandoff(f)).blocked, true);
+});
+test('the prompt command works without the runner environment (an OpenClaw agent)', async t => {
+  const f = await fixture(t), input = path.join(f.root, 'draft.json');
+  await writeFile(input, JSON.stringify(f.draft));
+  const s = contextWorkerInstructions(f.env);
+  const command = s.match(/checked writer: (.*?) \. Fix/)[1].replace('<draft.json>', `'${input}'`);
+  assert.match(command, /LOOP_RUN_ID='run'/);
+  const bare = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LOOP_')));
+  const out = spawnSync('sh', ['-c', command], { cwd: f.root, env: bare, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(JSON.parse(await readFile(f.env.LOOP_CONTEXT_HANDOFF_FILE)).runId, 'run');
+  const check = s.match(/written handoff: (.*?) \. Only if/)[1];
+  assert.equal(spawnSync('sh', ['-c', check], { cwd: f.root, env: bare, encoding: 'utf8' }).status, 0);
+  // A fallback stays available when the command cannot run at all.
+  assert.match(s, /cannot run at all in your environment, write the complete schema/);
+});

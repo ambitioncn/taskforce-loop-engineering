@@ -23,10 +23,13 @@ export async function prepareHandoff({ draft, env = process.env, root = process.
   if (value.pendingActions.length && !externalPending) throw new Error('pendingActions requires --external-pending for uncertain EXTERNAL actions. Put running local tests in remaining/evidence/nextAction; never discard a genuine external receipt.');
   const proof = await handoffCheckpoint(value, { root, checkpointsDir: env.LOOP_CHECKPOINTS_DIR, taskId: fixed.taskId, runId: fixed.runId });
   if (!proof.valid) throw new Error('Checkpoint missing/outside directory or task/run binding mismatch');
-  if (!proof.progressFingerprint) throw new Error('Checkpoint must contain nonempty verification; no-progress handoffs cannot continue');
+  // A handoff that stops for a person (blockers, uncertain external actions,
+  // a blocked checkpoint) needs no new verification, as in the runner.
+  const blocked = proof.blocked || !!value.blockers.length || !!value.pendingActions.length;
+  if (!blocked && !proof.progressFingerprint) throw new Error('Checkpoint must contain nonempty verification; no-progress handoffs cannot continue');
   const bytes = Buffer.from(JSON.stringify(value, null, 2) + '\n');
   if (bytes.length > DEFAULT_CONTEXT_POLICY.maxHandoffBytes) throw new Error('Handoff exceeds 16 KiB');
-  return { value, bytes, blocked: proof.blocked || !!value.blockers.length || !!value.pendingActions.length };
+  return { value, bytes, blocked };
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env) {

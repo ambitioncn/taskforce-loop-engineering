@@ -1960,15 +1960,18 @@ Both time-budget and context-budget exits use the fixed protocol reason
 `summary`, `completed`, `remaining`, `evidence`, `nextAction`, `authority`,
 `pendingActions: []` and `blockers: []`, then run the command given in the
 worker prompt: `node <installed-package>/scripts/context-handoff.mjs --draft
-<draft.json> --write`. The runner environment supplies transport IDs and the
-writer validates checkpoint binding, recorded verification and the 16 KiB bound
+<draft.json> --write`, prefixed with this run's IDs and paths so it works where
+the runner's environment is not visible (an OpenClaw agent runs its tools in
+the gateway). Only if the command cannot run at all does the worker write the
+schema directly; the runner validates either way. The writer validates checkpoint binding, recorded verification and the 16 KiB bound
 before publishing atomically. `--check` is read-only and never fills or repairs
 missing fields. Conflicting draft identities/reasons are errors, not normalized.
 
 Running local verification belongs in `remaining/evidence/nextAction`, never
 `pendingActions`. Actual uncertain external action receipts must be retained;
 writing them requires `--external-pending` and returns `needs_human_input`.
-Checkpoint or handoff blockers also remain human-gated. Invalid handoffs still
+Checkpoint or handoff blockers also remain human-gated, and such a handoff
+needs no new verification (as in the runner). Invalid handoffs still
 fail closed, with the precise field/checkpoint error in the final judgement;
 they are not silently repaired or reported as exhausted transport retries.
 
