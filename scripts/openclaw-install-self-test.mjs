@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { enqueueTask, runQueueOnce, runQueueDrain, queueResume, queueStatus } from '../lib/core.mjs';
+import { enqueueTask, runQueueOnce, runQueueDrain, queueResume, queueStatus, queueRequeue, queueSchedulerTick } from '../lib/core.mjs';
 import { shellQuote } from './install-shared.mjs';
 
 const root = await mkdtemp(path.join(tmpdir(), 'loop openclaw 安装-'));
@@ -646,6 +646,12 @@ const unnamed = await diagnosticRun(doctor, mockOpenClaw);
 assert.notEqual(unnamed.code, 0);
 assert.match(JSON.parse(unnamed.stdout).checks.find((check) => check.id === 'claude_code_cli')?.detail ?? '', /not trusted|not claude on PATH|--claude-bin/);
 assert.notEqual((await diagnosticRun(doctor, mockOpenClaw, { CLAUDE_BAD_AUTH: '1' }, claudeDoctorArgs)).code, 0, 'not logged in');
+// Smoke passes the named program to its doctor too.
+const unnamedSmoke = await diagnosticRun(smoke, mockOpenClaw);
+assert.notEqual(unnamedSmoke.code, 0);
+assert.match(unnamedSmoke.stderr, /doctor failed/);
+const namedSmoke = await diagnosticRun(smoke, mockOpenClaw, {}, claudeDoctorArgs);
+assert.doesNotMatch(namedSmoke.stderr, /doctor failed/, namedSmoke.stderr);
 
 const capture = path.join(root, 'claude-capture.json');
 const dispatchFile = path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs');
@@ -727,13 +733,27 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   assert.equal(drained.processed, 0);
   // A forged hold far ahead is honoured for a day at most.
   const holdFile = path.join(root, `runtime/loops/${queue}/scheduler/provider-hold.json`);
-  await writeFile(holdFile, JSON.stringify({ version: 1, until: '2099-01-01T00:00:00.000Z', at: '2099-01-01T00:00:00.000Z', reason: 'provider_usage_limit' }));
+  await writeFile(holdFile, JSON.stringify({ version: 1, until: '2099-01-01T00:00:00.000Z', at: '2099-01-01T00:00:00.000Z', reason: 'provider_usage_limit', taskId: limited.run.taskId }));
+  // A held queue still ticks: the heartbeat the doctor checks moves.
+  const statePath = path.join(root, `runtime/loops/${queue}/scheduler/state.json`);
+  await writeFile(statePath, JSON.stringify({ version: 1, queue, generatedAt: '2020-01-01T00:00:00.000Z', nextRunAt: null }));
+  const heldTick = await queueSchedulerTick(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs' });
+  assert.equal(heldTick.status, 'provider_hold');
+  assert.ok(Date.parse(JSON.parse(await readFile(statePath, 'utf8')).generatedAt) > Date.now() - 60 * 1000, 'heartbeat moved');
   const capped = await queueStatus(root, queue);
   assert.ok(Date.parse(capped.providerHoldUntil) <= Date.now() + 24 * 60 * 60 * 1000 + 1000, capped.providerHoldUntil);
   // queue-resume ends the wait early.
   const resumed = await queueResume(root, queue);
   assert.ok(resumed.providerHoldCleared, JSON.stringify(resumed));
   assert.equal((await queueStatus(root, queue)).providerHoldUntil ?? null, null);
+  // ...and the task that hit the limit retries from the next tick.
+  const brought = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), 'utf8'));
+  assert.ok(Date.parse(brought.runtimeBlockedRetryAt) <= Date.now(), brought.runtimeBlockedRetryAt);
+  // An operator's requeue starts a fresh usage-limit streak.
+  await writeFile(path.join(root, `runtime/loops/${queue}/failed/${limited.run.taskId}.json`), JSON.stringify({ ...brought, usageLimitWaits: 7 }));
+  await queueRequeue(root, queue, limited.run.taskId);
+  const requeuedTask = JSON.parse(await readFile(path.join(root, `runtime/loops/${queue}/inbox/${limited.run.taskId}.json`), 'utf8'));
+  assert.equal(requeuedTask.usageLimitWaits, 0);
   // Only the Claude worker's structured report starts a hold: plain text from
   // another dispatcher saying "usage limit reached" does not.
   const plainDispatcher = path.join(root, 'plain-limit.mjs');

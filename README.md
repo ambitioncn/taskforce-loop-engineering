@@ -1929,12 +1929,15 @@ rate-limited provider is a runtime interruption (recovered, then retried after
 a cooldown). A reached usage limit waits for its reset: the task retries just
 after it, and the whole queue holds until then so other tasks do not hit the
 same limit (`queue-status` shows `providerHoldUntil`, at most a day ahead;
-`queue-resume` ends the wait early).
+without a reported reset time it waits an hour). `queue-resume` ends the wait
+early, for the queue and the task that hit the limit. After 6 waits in a row
+the task stops for a person; `queue-requeue` starts it afresh.
 
 The doctor checks the queue and manifest agree, the generated dispatcher is
 exactly what the install wrote, and Claude Code answers and is logged in.
 Like the other recorded programs, the Claude program in the manifest (which a
 worker could edit) is only run when it is the `claude` on `PATH` or named with
 `--claude-bin`: pass `--claude-bin` to the doctor and to
+`loop-engineering-openclaw-smoke` and
 `loop-engineering-openclaw-manage --action upgrade` when it is not on `PATH`
 (the doctor prints the upgrade command with it).
