@@ -2221,7 +2221,7 @@ async function routeMessageCommand(args) {
       console.log(`${zh ? '原因' : 'reason'}: ${localized ?? result.reason}`);
     }
     if (result.queuedBehind?.length) console.log(`${zh ? '说明' : 'note'}: ${zh ? `另一个任务正在运行（${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join('、')}），这个请求排在它后面，它结束后才开始。` : `another task is running (${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join(', ')}); this request starts after it.`}`);
-    if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
+    if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? `队列已暂停（${result.queuePaused.reason ?? '通常是在升级'}），任务会在恢复后执行。` : `The queue is paused (${result.queuePaused.reason ?? 'usually for an upgrade'}); the task runs once it is resumed.`}`);
   }
   return 0;
 }
@@ -2467,6 +2467,8 @@ async function queueRequeueCommand(args) {
   if (args.json) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`requeued ${result.taskId}: ${result.file}`);
+    const after = await queueStatus(args.root, options.queue).catch(() => null);
+    if (after?.paused) console.log(`note: the queue is paused${after.pauseReason ? ` (${after.pauseReason})` : ''}; the task runs after queue-resume`);
     if (result.providerHoldCleared) console.log(`also ended the queue's wait for the worker's usage limit (until ${result.providerHoldCleared}) that this task started`);
   }
   return 0;

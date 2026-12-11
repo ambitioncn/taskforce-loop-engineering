@@ -1931,8 +1931,8 @@ after it, and the whole queue holds until then so other tasks do not hit the
 same limit (`queue-status` shows when the wait ends as `providerHoldUntil`, at
 most a day ahead;
 without a reported reset time it waits an hour; a reset further away, such as
-a weekly limit, is checked again each day (up to 8 times, for a reset at most
-8 days away) without using up the waits below; the notice gives the real reset
+a weekly limit, is checked again each day (up to 8 times in a row, for a reset
+at most 8 days away) without using up the waits below; the notice gives the real reset
 time). `queue-resume` ends the wait
 early, for the queue and the task that hit the limit. After 6 waits in a row
 the task stops for a person; `queue-requeue` starts it afresh and ends

@@ -788,7 +788,7 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   assert.equal(weeklyAgain.usageLimitWaits, 1, JSON.stringify(weeklyAgain));
   // A Claude program that cannot start pauses the queue: the other tasks wait.
   const missingDispatcher = path.join(root, 'missing-claude-dispatch.mjs');
-  await writeFile(missingDispatcher, `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\nprocess.exit(await runClaudeWorker({ binary: '/nonexistent/claude', prompt: 'x', cwd: process.cwd() }));\n`);
+  await writeFile(missingDispatcher, `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\nprocess.exitCode = await runClaudeWorker({ binary: '/nonexistent/claude', prompt: 'x', cwd: process.cwd() });\n`);
   await enqueueTask(root, { queue: 'claude-missing', title: 'Missing A', task: 'Perform local fixture validation' });
   await enqueueTask(root, { queue: 'claude-missing', title: 'Missing B', task: 'Perform local fixture validation' });
   const missingDrain = await runQueueDrain(root, { queue: 'claude-missing', dispatcher: `node ${shellQuote(missingDispatcher)}`, maxTasks: 3, retry: { maxAttempts: 1 }, checkpointPollMs: 0, progressHeartbeatMs: 0 });
@@ -796,6 +796,10 @@ console.log('Claude actual queue completion/permission/handoff/overload passed')
   assert.equal(missingDrain.runs[0].status, 'needs_human_input');
   const missingStatus = await queueStatus(root, 'claude-missing');
   assert.ok(missingStatus.paused, JSON.stringify(missingStatus));
+  assert.match(missingStatus.pauseReason ?? '', /Claude Code cannot start \(ENOENT\)/);
+  const missingFailed = path.join(root, 'runtime/loops/claude-missing/failed');
+  const stoppedMissing = JSON.parse(await readFile(path.join(missingFailed, (await readdir(missingFailed)).find((name) => name.endsWith('.json'))), 'utf8'));
+  assert.equal(stoppedMissing.workerUnavailable, 'ENOENT');
   assert.equal(missingStatus.queued, 1);
 }
 console.log('Claude usage limit hold and login handling passed');

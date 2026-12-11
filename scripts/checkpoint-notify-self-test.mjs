@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 test('history checkpoints are not announced again; a new checkpoint and its status change are', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'loop-cp-notify-'));
@@ -62,13 +63,22 @@ await write('ready_for_acceptance', 'parser and tests done');
 await delay(700);`);
   const result = await runQueueOnce(root, { queue: 'q', language: 'en', dispatcher: `node '${worker}'`, checkpointPollMs: 25, progressHeartbeatMs: 100, progressSummaryIntervalMs: 500, progressNotifyCommand: `node '${notifier}'` });
   assert.equal(result.status, 'completed');
+  // A summary sent while the run was ending may still be recording: wait for
+  // the ledger to settle before comparing it with the log.
+  const ledgerFile = path.join(root, 'runtime/loops/q/tasks', task.id, 'progress_summary.json');
+  for (let waited = 0; waited < 5000; waited += 50) {
+    const logged = (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.event.phase === 'summary').length;
+    const recorded = JSON.parse(await readFile(ledgerFile, 'utf8').catch(() => '{}')).sent ?? 0;
+    if (logged === recorded) break;
+    await delay(50);
+  }
   const sent = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   const steps = sent.filter((entry) => entry.event.phase !== 'summary').map((entry) => `${entry.event.phase}:${entry.event.status}`);
   assert.deepEqual(steps, ['queue:activated'], 'no checkpoint, heartbeat or step messages');
   const summaries = sent.filter((entry) => entry.event.phase === 'summary');
   assert.ok(summaries.length >= 1, JSON.stringify(sent));
   assert.match(summaries.map((entry) => entry.message).join('\n'), /Loop progress \(last \d+ min\)[\s\S]*Task: long task[\s\S]*parser/);
-  const ledger = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/tasks', task.id, 'progress_summary.json'), 'utf8'));
+  const ledger = JSON.parse(await readFile(ledgerFile, 'utf8'));
   assert.equal(ledger.sent, summaries.length);
 });
 

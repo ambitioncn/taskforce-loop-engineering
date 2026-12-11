@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
+import { access, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -243,9 +243,12 @@ const reviewTask = await routeLoopMessage(root, {
   sourceTarget: 'user-1'
 });
 let reviewCheckpointWrite = null;
+// The worker exits only once the checkpoint is on disk (a slow CI disk can
+// take longer than a fixed sleep to sync it).
+const reviewWritten = path.join(root, 'review-checkpoint-written');
 const reviewRun = await runQueueOnce(root, {
   queue: reviewQueue,
-  dispatcher: '/bin/sleep 0.1',
+  dispatcher: `sh -c 'i=0; while [ ! -f "$0" ] && [ $i -lt 150 ]; do sleep 0.05; i=$((i+1)); done' '${reviewWritten}'`,
   requiresHumanGate: true,
   timeoutMs: 10_000,
   leaseMs: 20_000,
@@ -263,7 +266,7 @@ const reviewRun = await runQueueOnce(root, {
       blockers: [],
       risks: [],
       next_action: 'human_acceptance'
-    });
+    }).then(() => writeFile(reviewWritten, ''));
   }
 });
 await reviewCheckpointWrite;
