@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.23 - 2026-12-11
 
 - Skill: the "Persistent Changes Require Explicit User Consent" section now states plainly that the skill itself runs nothing, lists what a confirmed install adds for each integration (OpenClaw, Hermes, WorkBuddy) in one table, what the recurring job does, what an install never does (no `sudo`, no system-wide services, no public listener, no stored credentials), the opt-in extras (`--enable-linger`, Tailnet Dashboard, Claude Code worker), and how to pause, stop or uninstall each one.
 
