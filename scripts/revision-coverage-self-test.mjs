@@ -38,7 +38,8 @@ try {
     ['rename', cp => { cp.milestone_id = 'renamed'; }],
     ['different-task', cp => { cp.task_id = 'other'; }],
     ['duplicate-coverage', cp => { cp.revision_coverage.push(cp.revision_coverage[0]); }],
-    ['malformed-coverage', cp => { cp.revision_coverage = {}; }]
+    ['malformed-coverage', cp => { cp.revision_coverage = {}; }],
+    ['prose-coverage', cp => { cp.revision_coverage = 'phase completed'; }]
   ]) {
     const cp = final(); mutate(cp);
     assert.equal((await judge(name, [...history, cp])).outcome, 'needs_revision', name);

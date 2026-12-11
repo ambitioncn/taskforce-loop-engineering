@@ -1539,10 +1539,10 @@ That writes `configs/loops/queues/code-tasks.json` with:
 }
 ```
 
-The dispatcher receives the normal queue environment variables plus:
+The dispatcher receives the normal queue environment variables (which include
+`LOOP_ROOT`, the workspace root, in every mode) plus:
 
 ```text
-LOOP_ROOT
 LOOP_WORKTREE_PATH
 LOOP_WORKTREE_PATH_REL
 LOOP_WORKTREE_BRANCH
@@ -1952,3 +1952,49 @@ set there is used instead of your subscription. A Claude program that is missing
 or not executable stops the task for a person and pauses the queue, so the
 other tasks wait instead of failing one by one: fix it, then `queue-resume`
 and requeue the stopped task.
+
+### Checked context/time-budget handoffs
+
+Both time-budget and context-budget exits use the fixed protocol reason
+`context_budget`. Workers should create a draft containing `checkpoint`,
+`summary`, `completed`, `remaining`, `evidence`, `nextAction`, `authority`,
+`pendingActions: []` and `blockers: []`, then run the command given in the
+worker prompt: `node <installed-package>/scripts/context-handoff.mjs --draft
+<draft.json> --write`, prefixed with this run's IDs and paths so it works where
+the runner's environment is not visible (an OpenClaw agent runs its tools in
+the gateway). Only if the command cannot run at all does the worker write the
+schema directly; the runner validates either way. The checkpoint path is best
+absolute; a relative one resolves from the workspace root (`LOOP_ROOT`, also
+carried by the command), as in the runner. The writer validates checkpoint binding, recorded verification and the 16 KiB bound
+before publishing atomically. `--check` is read-only and never fills or repairs
+missing fields. Conflicting draft identities/reasons are errors, not normalized.
+
+Running local verification belongs in `remaining/evidence/nextAction`, never
+`pendingActions`. Actual uncertain external action receipts must be retained;
+writing them requires `--external-pending` and returns `needs_human_input`.
+Checkpoint or handoff blockers also remain human-gated, and such a handoff
+needs no new verification (as in the runner). Invalid handoffs still
+fail closed, with the precise field/checkpoint error in the final judgement;
+they are not silently repaired or reported as exhausted transport retries.
+
+The existing `scripts/checkpoint-preflight.mjs` also checks `revision_coverage`
+structure for this run's records, with the same validator the single-checkpoint
+reviewer uses (the reviewer turns back only a checkpoint that would otherwise be
+accepted; in-progress and phase records keep their status). When the plan file
+is readable (the prompted command carries its path), it also checks the run's
+task ID, a checkpoint ID that is the assigned one or the record's own file name,
+and a milestone ID that is assigned or planned. Leave that field null/omitted for an ordinary ordered revision; prose
+belongs in summary. Explicit unordered phase closure uses a nonempty array of
+`{checkpoint_id, checkpoint_sha256, resolution, verification}` with verification
+strings bound verbatim to the final checkpoint. Final acceptance still checks
+target identity, unchanged historical bytes, scope, clocks and blockers. A
+structure-only preflight cannot authorize or accept a historical closure.
+
+A scheduler heartbeat also reconciles the head queued task's native last-run
+receipt. An accepted project/batch continuation or validated context handoff
+uses the recorded run end plus `scheduler.minInterval`, even if that run was
+started manually while the scheduler retained a long empty-queue backoff.
+Early heartbeats only shorten a stale later deadline; they never slide this
+absolute deadline forward or delay an already earlier wakeup. Missing/mismatched
+run proof and ordinary runtime exceptions do not get this fast path. Pause,
+provider holds, queue locks and existing FIFO ordering still take precedence.
