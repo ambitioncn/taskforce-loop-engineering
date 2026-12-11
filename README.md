@@ -1963,7 +1963,9 @@ worker prompt: `node <installed-package>/scripts/context-handoff.mjs --draft
 <draft.json> --write`, prefixed with this run's IDs and paths so it works where
 the runner's environment is not visible (an OpenClaw agent runs its tools in
 the gateway). Only if the command cannot run at all does the worker write the
-schema directly; the runner validates either way. The writer validates checkpoint binding, recorded verification and the 16 KiB bound
+schema directly; the runner validates either way. The checkpoint path is best
+absolute; a relative one resolves from the workspace root (`LOOP_ROOT`, also
+carried by the command), as in the runner. The writer validates checkpoint binding, recorded verification and the 16 KiB bound
 before publishing atomically. `--check` is read-only and never fills or repairs
 missing fields. Conflicting draft identities/reasons are errors, not normalized.
 
@@ -1976,8 +1978,12 @@ fail closed, with the precise field/checkpoint error in the final judgement;
 they are not silently repaired or reported as exhausted transport retries.
 
 The existing `scripts/checkpoint-preflight.mjs` also checks `revision_coverage`
-structure for this run's records, with the same validator as the single-checkpoint
-reviewer. Leave that field null/omitted for an ordinary ordered revision; prose
+structure for this run's records, with the same validator the single-checkpoint
+reviewer uses (the reviewer turns back only a checkpoint that would otherwise be
+accepted; in-progress and phase records keep their status). When the plan file
+is readable (the prompted command carries its path), it also checks the run's
+task ID, a checkpoint ID that is the assigned one or the record's own file name,
+and a milestone ID that is assigned or planned. Leave that field null/omitted for an ordinary ordered revision; prose
 belongs in summary. Explicit unordered phase closure uses a nonempty array of
 `{checkpoint_id, checkpoint_sha256, resolution, verification}` with verification
 strings bound verbatim to the final checkpoint. Final acceptance still checks

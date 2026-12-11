@@ -64,8 +64,12 @@ test('stale/outside checkpoint, empty verification, malformed/oversized data fai
   await writeFile(path.join(f.root, 'outside.json'), JSON.stringify(f.cp));
   await assert.rejects(prepareHandoff({ ...f, draft: { ...f.draft, checkpoint: path.join(f.root, 'outside.json') } }), /outside/);
   await assert.rejects(prepareHandoff({ ...f, draft: { ...f.draft, summary: 'x'.repeat(17000) } }), /16 KiB/);
-  // The runner resolves the path from the workspace root, not the writer's cwd.
+  // A relative path resolves from the workspace root (LOOP_ROOT), as in the
+  // runner, not from the writer's cwd; without a known root it must be absolute.
   await assert.rejects(prepareHandoff({ ...f, draft: { ...f.draft, checkpoint: 'checkpoints/cp1.json' } }), /absolute path/);
+  const elsewhere = path.join(f.root, 'checkpoints');
+  assert.equal((await prepareHandoff({ ...f, root: elsewhere, env: { ...f.env, LOOP_ROOT: f.root }, draft: { ...f.draft, checkpoint: 'checkpoints/cp1.json' } })).value.checkpoint, 'checkpoints/cp1.json');
+  await assert.rejects(prepareHandoff({ ...f, root: f.root, env: { ...f.env, LOOP_ROOT: elsewhere }, draft: { ...f.draft, checkpoint: 'checkpoints/cp1.json' } }), /binding mismatch/);
   const input = path.join(f.root, 'bad.json'); await writeFile(input, '{');
   assert.equal(f.cli('--draft', input, '--write').status, 1);
   await assert.rejects(readFile(f.env.LOOP_CONTEXT_HANDOFF_FILE), /ENOENT/);

@@ -60,7 +60,10 @@ test('assigned checkpoint/task/milestone identities cannot be silently renamed',
 test('a project worker may repair or rewrite a planned milestone; the preflight survives a broken plan file', async t => {
   const schema = { task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'cp3' };
   assert.deepEqual(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'cp2' }, schema, ['cp1', 'cp2']), []);
-  assert.deepEqual(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp2', milestone_id: 'cp2' }, schema, ['cp1', 'cp2']), []);
+  // A rewrite in place keeps its own file's ID...
+  assert.deepEqual(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp2', milestone_id: 'cp2' }, schema, ['cp1', 'cp2'], 'cp2'), []);
+  // ...but the assigned file cannot take another planned milestone's ID.
+  assert.match(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp1', milestone_id: 'cp1' }, schema, ['cp1', 'cp2'], 'cp3').join(';'), /checkpoint_id/);
   assert.match(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'invented' }, schema, ['cp1', 'cp2']).join(';'), /milestone_id/);
   assert.match(checkpointBindingErrors({ task_id: 'other', checkpoint_id: 'cp3', milestone_id: 'cp3' }, schema, ['cp3']).join(';'), /task_id/);
   const root = await mkdtemp(path.join(tmpdir(), 'preflight-plan-')); t.after(() => rm(root, { recursive: true, force: true }));
