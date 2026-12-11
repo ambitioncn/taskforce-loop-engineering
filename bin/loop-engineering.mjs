@@ -2221,7 +2221,7 @@ async function routeMessageCommand(args) {
       console.log(`${zh ? '原因' : 'reason'}: ${localized ?? result.reason}`);
     }
     if (result.queuedBehind?.length) console.log(`${zh ? '说明' : 'note'}: ${zh ? `另一个任务正在运行（${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join('、')}），这个请求排在它后面，它结束后才开始。` : `another task is running (${result.queuedBehind.map((entry) => entry.title ?? entry.taskId).join(', ')}); this request starts after it.`}`);
-    if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? '队列已暂停（通常是在升级），任务会在恢复后执行。' : 'The queue is paused (usually for an upgrade); the task runs once it is resumed.'}`);
+    if (result.queuePaused) console.log(`${zh ? '说明' : 'note'}: ${zh ? `队列已暂停（${result.queuePaused.reason ?? '通常是在升级'}），任务会在恢复后执行。` : `The queue is paused (${result.queuePaused.reason ?? 'usually for an upgrade'}); the task runs once it is resumed.`}`);
   }
   return 0;
 }
@@ -2240,6 +2240,8 @@ async function runQueueCommand(args) {
     console.log(`${result.queue}: locked until ${result.lock?.expiresAt ?? 'unknown'}`);
   } else if (result.status === 'paused') {
     console.log(`${result.queue}: paused since ${result.pausedAt ?? 'unknown'}; run queue-resume to continue`);
+  } else if (result.status === 'provider_hold') {
+    console.log(`${result.queue}: waiting for the worker's usage limit until ${result.holdUntil}; no task was taken (queue-resume clears the wait)`);
   } else if (!result.processed) {
     console.log(`${result.queue}: no queued tasks`);
   } else {
@@ -2411,6 +2413,7 @@ async function queueSchedulerTickCommand(args) {
     console.log(`${result.queue}: scheduler ${result.status}`);
     // A paused queue's tick runs nothing and has no progress report.
     if (result.status === 'paused') console.log('  paused: nothing runs until queue-resume');
+    if (result.status === 'provider_hold') console.log(`  waiting: the worker's usage limit, until ${result.nextRunAt} (queue-resume clears the wait)`);
     console.log(`  due: ${result.due ? 'yes' : 'no'}`);
     console.log(`  executed: ${result.executed ? 'yes' : 'no'}`);
     console.log(`  next interval: ${Number.isFinite(result.currentIntervalMs) ? formatDurationApprox(result.currentIntervalMs) : 'unchanged'}`);
@@ -2462,7 +2465,12 @@ async function queueRequeueCommand(args) {
   const options = mergeQueueOptions(config, args);
   const result = await queueRequeue(args.root, options.queue, args.taskId, { from: args.from });
   if (args.json) console.log(JSON.stringify(result, null, 2));
-  else console.log(`requeued ${result.taskId}: ${result.file}`);
+  else {
+    console.log(`requeued ${result.taskId}: ${result.file}`);
+    const after = await queueStatus(args.root, options.queue).catch(() => null);
+    if (after?.paused) console.log(`note: the queue is paused${after.pauseReason ? ` (${after.pauseReason})` : ''}; the task runs after queue-resume`);
+    if (result.providerHoldCleared) console.log(`also ended the queue's wait for the worker's usage limit (until ${result.providerHoldCleared}) that this task started`);
+  }
   return 0;
 }
 
@@ -2491,6 +2499,13 @@ async function queueResumeCommand(args) {
   console.log(zh
     ? `${result.queue}：${result.wasPaused ? '已恢复' : '本来就没有暂停'}；排队中 ${result.queued} 个任务，下一次调度会开始执行。`
     : `${result.queue}: ${result.wasPaused ? 'resumed' : 'was not paused'}; ${result.queued} queued task(s) run from the next scheduler tick.`);
+  // It also ended a wait for the worker's usage limit: say so.
+  if (result.providerHoldCleared) console.log(zh
+    ? `说明：同时取消了等待 worker 额度重置的暂停（原定到 ${result.providerHoldCleared}）；如果额度还没恢复，任务会再次遇到限制。`
+    : `note: this also ended the wait for the worker's usage limit (until ${result.providerHoldCleared}); if the limit has not reset, tasks will hit it again.`);
+  if (String(result.limitedTaskRetry ?? '').startsWith('failed')) console.log(zh
+    ? `注意：撞到额度限制的任务没能提前重试（${result.limitedTaskRetry}），它会在原定时间重试，或用 queue-requeue 重新入队。`
+    : `warning: the task that hit the limit was not brought forward (${result.limitedTaskRetry}); it retries at its scheduled time, or requeue it with queue-requeue.`);
   return 0;
 }
 

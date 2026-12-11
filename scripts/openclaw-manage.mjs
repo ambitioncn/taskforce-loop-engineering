@@ -28,6 +28,7 @@ function parseArgs(argv) {
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--tailscale-bin') out.tailscaleBin = argv[++i];
     else if (arg === '--enable-linger') out.enableLinger = true;
+    else if (arg === '--claude-bin') out.claudeBin = argv[++i];
     else if (arg === '--loginctl-bin') out.loginctlBin = argv[++i];
     else if (arg === '--json') out.json = true;
     else if (arg === '--help' || arg === '-h') out.help = true;
@@ -38,7 +39,7 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--enable-linger] [--loginctl-bin loginctl] [--json]'); return; }
+  if (args.help) { console.log('Usage: loop-engineering-openclaw-manage --action upgrade-plan|upgrade|uninstall-plan|uninstall [--root workspace] [--confirm-upgrade|--confirm-uninstall] [--systemctl-bin systemctl] [--openclaw-bin openclaw] [--tailscale-bin tailscale] [--claude-bin claude] [--enable-linger] [--loginctl-bin loginctl] [--json]'); return; }
   if (!['upgrade-plan', 'upgrade', 'uninstall-plan', 'uninstall'].includes(args.action)) throw new Error('Unsupported action.');
   // Each action takes its own confirmation, so a copied upgrade command
   // cannot confirm an uninstall.
@@ -131,8 +132,10 @@ async function main() {
     const systemctlBin = await trustedBinary({ explicit: args.systemctlBin, recorded: manifest.systemctlBin, defaultName: 'systemctl', flag: '--systemctl-bin' });
     const openclawBin = await trustedBinary({ explicit: args.openclawBin, recorded: manifest.openclawBin, defaultName: 'openclaw', flag: '--openclaw-bin' });
     const tailscaleBin = listen === 'tailscale' ? await trustedBinary({ explicit: args.tailscaleBin, recorded: manifest.dashboard?.tailscaleBin, defaultName: 'tailscale', flag: '--tailscale-bin' }) : 'tailscale';
+    // A Claude Code worker's program, trusted as the others are.
+    const claudeBin = manifest.workerRuntime === 'claude-code' ? await trustedBinary({ explicit: args.claudeBin, recorded: manifest.claudeBin, defaultName: 'claude', flag: '--claude-bin' }) : null;
     const installer = fileURLToPath(new URL('./openclaw-install.mjs', import.meta.url));
-    const result = await run(process.execPath, [installer, '--root', args.root, '--queue', queue, '--worker-agent', workerAgent, '--language', manifest.language === 'zh' ? 'zh' : 'en', '--openclaw-bin', openclawBin, '--systemctl-bin', systemctlBin, '--dashboard-listen', listen, '--tailscale-bin', tailscaleBin, ...(args.enableLinger ? ['--enable-linger'] : []), ...(args.loginctlBin ? ['--loginctl-bin', args.loginctlBin] : []), '--confirm-install', '--force', '--json'], args.root);
+    const result = await run(process.execPath, [installer, '--root', args.root, '--queue', queue, '--worker-agent', workerAgent, ...(claudeBin ? ['--worker-runtime', 'claude-code', '--claude-bin', claudeBin, '--claude-model', typeof manifest.claudeModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:\/\[\]-]{0,99}$/.test(manifest.claudeModel) ? manifest.claudeModel : 'default'] : []), '--language', manifest.language === 'zh' ? 'zh' : 'en', '--openclaw-bin', openclawBin, '--systemctl-bin', systemctlBin, '--dashboard-listen', listen, '--tailscale-bin', tailscaleBin, ...(args.enableLinger ? ['--enable-linger'] : []), ...(args.loginctlBin ? ['--loginctl-bin', args.loginctlBin] : []), '--confirm-install', '--force', '--json'], args.root);
     if (result.code !== 0) throw new Error(`upgrade installer failed: ${result.stderr || result.stdout}`);
     plan.status = 'upgraded'; plan.readOnly = false;
     // The installer's lingering report (its hint when lingering is off).

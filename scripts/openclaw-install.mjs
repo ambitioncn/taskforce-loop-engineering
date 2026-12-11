@@ -1,19 +1,32 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { CHECKPOINT_BATCH_INSTRUCTION, CURRENT_STATE_LABEL } from '../lib/current-state.mjs';
-import { ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+import { trustedBinary, ensureLinger, applyManagedInstructions, dashboardNote, dashboardSettings,installDashboardUnlessShared, integrationQueueConflict, manageCommand, normalizeAllowedHost, schedulerCollision } from './install-shared.mjs';
+
+// A Claude model name or alias, as the CLI's --model takes it.
+const CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\/\[\]-]{0,99}$/;
 
 function parseArgs(argv) {
-  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
+  const out = { root: process.cwd(), queue: 'agent-tasks', workerAgent: null, workerRuntime: null, claudeBin: null, claudeModel: null, openclawBin: 'openclaw', systemctlBin: 'systemctl', dashboardListen: null, allowedHosts: null, tailscaleBin: 'tailscale', language: 'auto', json: false, confirmInstall: false, force: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--root') out.root = path.resolve(argv[++i]);
     else if (arg === '--queue') out.queue = argv[++i];
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
+    else if (arg === '--worker-runtime') { const value = argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for --worker-runtime'); out.workerRuntime = value; }
+    else if (arg === '--claude-bin') { const value = argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for --claude-bin'); out.claudeBin = value; }
+    else if (arg === '--claude-model') {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith('--')) throw new Error('Missing value for --claude-model');
+      // "default" (or "") clears a recorded model: Claude Code picks its own.
+      if (value === '' || value === 'default') out.claudeModel = '';
+      else if (CLAUDE_MODEL.test(value)) out.claudeModel = value;
+      else throw new Error('--claude-model must be a model name or alias (letters, digits, . _ : / - [ ]), or "default".');
+    }
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--systemctl-bin') out.systemctlBin = argv[++i];
     else if (arg === '--enable-linger') out.enableLinger = true;
@@ -127,6 +140,7 @@ function formatConfirmationSummary(summary, language) {
     '安装确认',
     `  目标平台：${summary.targetPlatform}`,
     `  平台 CLI：${summary.platformCli}`,
+    `  Worker：${summary.workerRuntime}${summary.claudeBin ? " · " + summary.claudeBin : ""}${summary.claudeModel ? " · " + summary.claudeModel : ""}`,
     `  工作区：${summary.workspace}`,
     `  队列：${summary.queue}`,
     `  调度器：${summary.scheduler}`,
@@ -138,6 +152,7 @@ function formatConfirmationSummary(summary, language) {
     'Installation confirmation',
     `  target platform: ${summary.targetPlatform}`,
     `  platform CLI: ${summary.platformCli}`,
+    `  worker: ${summary.workerRuntime}${summary.claudeBin ? " · " + summary.claudeBin : ""}${summary.claudeModel ? " · " + summary.claudeModel : ""}`,
     `  workspace: ${summary.workspace}`,
     `  queue: ${summary.queue}`,
     `  scheduler: ${summary.scheduler}`,
@@ -147,7 +162,7 @@ function formatConfirmationSummary(summary, language) {
   ].join('\n');
 }
 
-function dispatcherSource({ workerAgent, openclawBin, language }) {
+export function dispatcherSource({ workerAgent, openclawBin, language, workerRuntime = 'openclaw', claudeBin, claudeModel }) {
   const promptLines = language === 'zh' ? [
     '你收到的是一个已经由 Loop Engineering 管理的任务。',
     '不要再次路由或入队，即使引用的用户请求中包含 loop 触发词。',
@@ -172,9 +187,11 @@ function dispatcherSource({ workerAgent, openclawBin, language }) {
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { contextWorkerInstructions, observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
-const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
+${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\n` : ''}const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const sessionGeneration = Number.parseInt(process.env.LOOP_SESSION_GENERATION || '0', 10) || 0;
-const prompt = [
+const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(language === 'zh'
+    ? '开始实现前先读工作区的 AGENTS.md 和适用的项目说明。保留所有人工、对外、生产和资金方面的把关。保持分配给本轮的检查点 ID 与 output_file 的对应关系；不要用检查点 ID 替换已登记的里程碑标识，也不要仅为复述已完成的批次再写一个检查点。'
+    : 'Read workspace AGENTS.md and applicable project instructions before implementation. Preserve all human, external, production and funds gates. Preserve the assigned checkpoint ID/output_file binding. Do not replace a registered milestone identity with a checkpoint ID, or create another checkpoint merely to restate a finished batch.') + ',' : ''}
   ${promptLines.map((line) => JSON.stringify(line)).join(',\n  ')},
   \`${labels.taskId}: \${task.id}\`,
   \`${labels.taskContract}: \${process.env.LOOP_TASK_CONTRACT_FILE || ${JSON.stringify(labels.missing)}}\`,
@@ -194,13 +211,13 @@ const prompt = [
   ${JSON.stringify(labels.reread)},
   ${JSON.stringify(labels.finish)}
 ].join('\\n');
-const child = spawn(${JSON.stringify(openclawBin)}, [
+${workerRuntime === 'claude-code' ? `// worker-runtime: claude-code\nprocess.exitCode = await runClaudeWorker({ prompt, cwd: process.cwd(), binary: ${JSON.stringify(claudeBin)}, env: { ...process.env, LOOP_CLAUDE_MODEL: ${JSON.stringify(claudeModel || '')} } });` : `const child = spawn(${JSON.stringify(openclawBin)}, [
   'agent', '--agent', ${JSON.stringify(workerAgent)},
   '--session-key', \`agent:\${${JSON.stringify(workerAgent)}}:loop-task-\${task.id}-g\${sessionGeneration}\`,
   // The agent's own limit follows the queue's timeoutMs (LOOP_TURN_TIMEOUT_MS).
   '--message', prompt, '--json', '--timeout', String(Math.max(60, Math.floor((Number(process.env.LOOP_TURN_TIMEOUT_MS) || 1800000) / 1000)))
 ], { cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-process.exitCode = await observeOpenClawWorker(child);
+process.exitCode = await observeOpenClawWorker(child);`}
 `;
 }
 
@@ -426,8 +443,28 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   args.language = resolveLanguage(args.language);
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--enable-linger] [--loginctl-bin loginctl] [--confirm-install] [--force] [--json]');
+    console.log('Usage: loop-engineering-openclaw-install [--root workspace] [--queue agent-tasks] [--worker-agent agent-id] [--worker-runtime openclaw|claude-code] [--claude-bin executable] [--claude-model model] [--dashboard-listen localhost|tailscale] [--allowed-host name[:port]]... [--tailscale-bin tailscale] [--language auto|en|zh] [--openclaw-bin openclaw] [--systemctl-bin systemctl] [--enable-linger] [--loginctl-bin loginctl] [--confirm-install] [--force] [--json]');
     return;
+  }
+  const installedWorker = await readFile(path.join(args.root, 'runtime/loop-engineering-openclaw-install.json'), 'utf8').then(JSON.parse).catch(() => null);
+  // A recorded runtime this version does not know is not the user's choice.
+  args.workerRuntime ??= ['openclaw', 'claude-code'].includes(installedWorker?.workerRuntime) ? installedWorker.workerRuntime : 'openclaw';
+  if (!['openclaw', 'claude-code'].includes(args.workerRuntime)) throw new Error('--worker-runtime must be openclaw or claude-code');
+  if (args.workerRuntime === 'claude-code') {
+    // The install manifest is workspace data a worker can edit: the program
+    // it records runs only when it is the claude on PATH, or when named with
+    // --claude-bin (see trustedBinary).
+    args.claudeBin = await trustedBinary({ explicit: args.claudeBin, recorded: installedWorker?.claudeBin, defaultName: 'claude', flag: '--claude-bin' });
+    // A recorded model is workspace data too: kept only when it is a model name.
+    args.claudeModel ??= typeof installedWorker?.claudeModel === 'string' && CLAUDE_MODEL.test(installedWorker.claudeModel) ? installedWorker.claudeModel : '';
+    const probe = await run(args.claudeBin, ['--version']);
+    if (probe.code !== 0 || !/Claude Code/.test(probe.stdout)) throw new Error('claude binary must identify as Claude Code');
+  } else {
+    // Claude options mean nothing for an OpenClaw worker: refuse rather than
+    // record them unchecked.
+    if (args.claudeBin || args.claudeModel !== null) throw new Error('--claude-bin and --claude-model go with --worker-runtime claude-code.');
+    args.claudeBin = null;
+    args.claudeModel = null;
   }
   safeId(args.queue, 'queue');
   if (args.workerAgent) safeId(args.workerAgent, 'worker agent');
@@ -469,8 +506,8 @@ async function main() {
   const dashboardChoice = await dashboardSettings({ root: args.root, listen: args.dashboardListen, allowedHosts: args.allowedHosts, previousDashboard: previousManifest?.dashboard });
   args.dashboardListen = dashboardChoice.listen;
   const dashboardDescription = `${args.dashboardListen === 'tailscale' ? 'Tailnet address on port 4174 coupled to openclaw-gateway.service' : 'http://127.0.0.1:4174/ coupled to openclaw-gateway.service'}; viewing is open, deciding gates needs an operator token (dashboard-operator-add)${dashboardNote(dashboardChoice)}`;
-  const confirmationSummary = { targetPlatform: 'OpenClaw', platformCli: args.openclawBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${schedulerTimer}`, dashboard: dashboardDescription, humanGate: 'Dashboard + source-bound chat Gate Command bridge', notificationTarget: text(args.language, 'source-bound at runtime (original OpenClaw conversation)', '运行时绑定到原始 OpenClaw 会话'), writesEnabled: args.confirmInstall };
-  const report = { version: 1, platform: 'openclaw', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerSelection: worker.selection, availableAgents: worker.availableAgents, workerValidated: true, createsWorkerAgent: false, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, scheduler: { required: true, unit: schedulerUnit, timer: schedulerTimer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'openclaw-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
+  const confirmationSummary = { workerRuntime: args.workerRuntime, claudeBin: args.claudeBin, claudeModel: args.claudeModel, targetPlatform: 'OpenClaw', platformCli: args.openclawBin, workspace: args.root, queue: args.queue, scheduler: `systemd user timer ${schedulerTimer}`, dashboard: dashboardDescription, humanGate: 'Dashboard + source-bound chat Gate Command bridge', notificationTarget: text(args.language, 'source-bound at runtime (original OpenClaw conversation)', '运行时绑定到原始 OpenClaw 会话'), writesEnabled: args.confirmInstall };
+  const report = { version: 1, platform: 'openclaw', language: args.language, status: args.confirmInstall ? 'installed' : 'plan_only', readOnly: !args.confirmInstall, root: args.root, queue: args.queue, workerAgent: args.workerAgent, workerRuntime: args.workerRuntime, claudeBin: args.claudeBin, claudeModel: args.claudeModel, workerSelection: worker.selection, availableAgents: worker.availableAgents, workerValidated: true, createsWorkerAgent: false, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, scheduler: { required: true, unit: schedulerUnit, timer: schedulerTimer }, dashboardAutostart: { required: true, listen: args.dashboardListen, address: args.dashboardListen === 'localhost' ? 'http://127.0.0.1:4174/' : null, gateway: 'openclaw-gateway.service' }, confirmationSummary, files: Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.relative(args.root, file)])), conflicts };
   report.next = args.confirmInstall ? text(args.language, 'Run loop-engineering-openclaw-doctor, then route a harmless smoke task.', '运行 loop-engineering-openclaw-doctor，然后路由一个无害的冒烟任务。') : text(args.language, 'Review this plan, then rerun with --confirm-install.', '检查此计划，然后使用 --confirm-install 重新运行。');
   if (queueSwitch) report.queueSwitch = queueSwitch;
   report.dashboardAutostart.listenSource = dashboardChoice.source;
@@ -498,7 +535,8 @@ async function main() {
     const queueContent = `${JSON.stringify({
       queue: args.queue,
       language: args.language,
-      description: `OpenClaw conversation queue dispatched to agent ${args.workerAgent}.`,
+      description: args.workerRuntime === 'claude-code' ? 'OpenClaw conversation queue dispatched to Claude Code.' : `OpenClaw conversation queue dispatched to agent ${args.workerAgent}.`,
+      workerRuntime: args.workerRuntime,
       dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs',
       preflightConfig: 'configs/loops/workspace-health.json',
       timeoutMs: 1800000, leaseMs: 1860000, staleActiveMs: 3600000,
@@ -530,7 +568,7 @@ async function main() {
       endMarker: '<!-- loop-engineering:openclaw:end -->'
     });
     const manifest = {
-      version: 5, status: 'installing', queue: args.queue, language: args.language, workerAgent: args.workerAgent, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, installedAt: new Date().toISOString(),
+      version: 5, workerRuntime: args.workerRuntime, claudeBin: args.claudeBin, claudeModel: args.claudeModel, status: 'installing', queue: args.queue, language: args.language, workerAgent: args.workerAgent, openclawBin: args.openclawBin, systemctlBin: args.systemctlBin, installedAt: new Date().toISOString(),
       managedFiles: [
         { path: path.relative(args.root, files.queueConfig), sha256: sha256(queueContent) },
         { path: path.relative(args.root, files.dispatcher), sha256: sha256(dispatcherContent) },
@@ -578,4 +616,6 @@ async function main() {
   console.log(args.json ? JSON.stringify(report, null, 2) : text(args.language, `OpenClaw integration: ${report.status}\n${args.force ? 'replaced' : 'conflicts'}: ${report.conflicts.join(', ') || 'none'}\nnext: ${report.next}`, `OpenClaw 集成：${report.status}\n${args.force ? '已覆盖' : '冲突'}：${report.conflicts.join(', ') || '无'}\n下一步：${report.next}`));
 }
 
-main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
+// Run only as the program (not when the doctor imports dispatcherSource);
+// both sides resolved, so a symlinked bin and --preserve-symlinks-main agree.
+if (process.argv[1] && await realpath(process.argv[1]).catch(() => null) === await realpath(fileURLToPath(import.meta.url)).catch(() => fileURLToPath(import.meta.url))) main().catch((error) => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });

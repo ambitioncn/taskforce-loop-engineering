@@ -370,6 +370,7 @@ export async function manageCommand({ root, platform, manifest, action }) {
   const programs = [['--systemctl-bin', manifest?.systemctlBin, 'systemctl']];
   if (platform === 'openclaw' && action === 'upgrade') {
     programs.push(['--openclaw-bin', manifest?.openclawBin, 'openclaw']);
+    if (manifest?.workerRuntime === 'claude-code') programs.push(['--claude-bin', manifest?.claudeBin, 'claude']);
     if (await recordedListen(root, manifest) === 'tailscale') programs.push(['--tailscale-bin', manifest?.dashboard?.tailscaleBin, 'tailscale']);
   }
   const confirm = action === 'upgrade' ? '--confirm-upgrade' : '--confirm-uninstall';

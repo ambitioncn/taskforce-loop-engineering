@@ -15,6 +15,12 @@ function parseArgs(argv) {
     else if (arg === '--worker-agent') out.workerAgent = argv[++i];
     else if (arg === '--openclaw-bin') out.openclawBin = argv[++i];
     else if (arg === '--loop-bin') out.loopBin = argv[++i];
+    else if (arg === '--claude-bin') {
+      // A Claude Code install: the doctor trusts only the recorded program, or this one.
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) throw new Error('Missing value for --claude-bin');
+      out.claudeBin = value;
+    }
     else if (arg === '--keep-artifacts') out.keepArtifacts = true;
     else if (['--source-channel', '--source-account', '--source-target'].includes(arg)) {
       const key = { '--source-channel': 'sourceChannel', '--source-account': 'sourceAccount', '--source-target': 'sourceTarget' }[arg];
@@ -46,7 +52,7 @@ function safeId(value) { if (!/^[a-zA-Z0-9._-]+$/.test(value)) throw new Error('
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: loop-engineering-openclaw-smoke [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--loop-bin loop-engineering] [--keep-artifacts] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
+    console.log('Usage: loop-engineering-openclaw-smoke [--root workspace] [--queue <installed queue>] [--worker-agent <installed agent>] [--openclaw-bin openclaw] [--loop-bin loop-engineering] [--claude-bin <path>] [--keep-artifacts] [--source-channel channel] [--source-account account] [--source-target dry-run-target] [--json]');
     return;
   }
   // Like the doctor, default to what the workspace installed.
@@ -63,7 +69,7 @@ async function main() {
   const steps = [];
   let taskId = null;
   try {
-    const doctor = await run(process.execPath, [doctorScript, '--root', args.root, '--queue', args.queue, '--worker-agent', args.workerAgent, '--openclaw-bin', args.openclawBin, ...['sourceChannel', 'sourceAccount', 'sourceTarget'].flatMap((key) => args[key] ? [{ sourceChannel: '--source-channel', sourceAccount: '--source-account', sourceTarget: '--source-target' }[key], args[key]] : []), '--json'], { cwd: args.root });
+    const doctor = await run(process.execPath, [doctorScript, '--root', args.root, '--queue', args.queue, '--worker-agent', args.workerAgent, '--openclaw-bin', args.openclawBin, ...(args.claudeBin ? ['--claude-bin', args.claudeBin] : []), ...['sourceChannel', 'sourceAccount', 'sourceTarget'].flatMap((key) => args[key] ? [{ sourceChannel: '--source-channel', sourceAccount: '--source-account', sourceTarget: '--source-target' }[key], args[key]] : []), '--json'], { cwd: args.root });
     steps.push({ id: 'doctor', ok: doctor.code === 0 });
     if (doctor.code !== 0) throw new Error(`doctor failed: ${doctor.stderr || doctor.stdout}`);
     const doctorReport = JSON.parse(doctor.stdout);
