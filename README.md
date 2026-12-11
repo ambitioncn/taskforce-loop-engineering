@@ -1980,3 +1980,12 @@ belongs in summary. Explicit unordered phase closure uses a nonempty array of
 strings bound verbatim to the final checkpoint. Final acceptance still checks
 target identity, unchanged historical bytes, scope, clocks and blockers. A
 structure-only preflight cannot authorize or accept a historical closure.
+
+A scheduler heartbeat also reconciles the head queued task's native last-run
+receipt. An accepted project/batch continuation or validated context handoff
+uses the recorded run end plus `scheduler.minInterval`, even if that run was
+started manually while the scheduler retained a long empty-queue backoff.
+Early heartbeats only shorten a stale later deadline; they never slide this
+absolute deadline forward or delay an already earlier wakeup. Missing/mismatched
+run proof and ordinary runtime exceptions do not get this fast path. Pause,
+provider holds, queue locks and existing FIFO ordering still take precedence.
