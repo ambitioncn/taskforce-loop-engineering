@@ -57,6 +57,33 @@ test('assigned checkpoint/task/milestone identities cannot be silently renamed',
   for (const field of Object.keys(schema)) assert.match(checkpointBindingErrors({ ...schema, [field]: 'wrong' }, schema).join(';'), new RegExp(field));
 });
 
+test('a project worker may repair or rewrite a planned milestone; the preflight survives a broken plan file', async t => {
+  const schema = { task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'cp3' };
+  assert.deepEqual(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'cp2' }, schema, ['cp1', 'cp2']), []);
+  assert.deepEqual(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp2', milestone_id: 'cp2' }, schema, ['cp1', 'cp2']), []);
+  assert.match(checkpointBindingErrors({ task_id: 'task', checkpoint_id: 'cp3', milestone_id: 'invented' }, schema, ['cp1', 'cp2']).join(';'), /milestone_id/);
+  assert.match(checkpointBindingErrors({ task_id: 'other', checkpoint_id: 'cp3', milestone_id: 'cp3' }, schema, ['cp3']).join(';'), /task_id/);
+  const root = await mkdtemp(path.join(tmpdir(), 'preflight-plan-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const { mkdir } = await import('node:fs/promises'); await mkdir(path.join(root, 'checkpoints'));
+  await writeFile(path.join(root, 'checkpoints/cp1.json'), JSON.stringify({ task_id: 'task', checkpoint_id: 'cp1', loop_run_id: 'run', created_at: '2999-01-01T00:00:00.000Z', sequence: 1 }));
+  await writeFile(path.join(root, 'plan.json'), '{');
+  const out = spawnSync(process.execPath, [fileURLToPath(new URL('./checkpoint-preflight.mjs', import.meta.url)), path.join(root, 'checkpoints'), 'run'], { env: { ...process.env, LOOP_DEV_PLAN_FILE: path.join(root, 'plan.json') }, encoding: 'utf8' });
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stdout, /created_at/);
+});
+
+test('prose coverage on an in-progress record keeps it a phase record', async () => {
+  const contract = { task_id: 'task', task_scope: 'project', requires_human_gate: false };
+  const acceptance = { functional_checks: [], regression_checks: [], negative_tests: [], edge_cases: [], manual_review: [], automation: [], rubric: [] };
+  const root = await mkdtemp(path.join(tmpdir(), 'phase-prose-'));
+  const { mkdir } = await import('node:fs/promises'); await mkdir(path.join(root, 'checkpoints'));
+  const cp = { task_id: 'task', checkpoint_id: 'cp1', milestone_id: 'cp1', status: 'in_progress', summary: 'midway', verification: ['unit tests passed'], blockers: [], risks: [], revision_coverage: 'phase completed' };
+  await writeFile(path.join(root, 'checkpoints/cp1.json'), JSON.stringify(cp));
+  const reviews = await writeAcceptanceReviews(root, 'probe', { id: 'task' }, { contract }, { plan: acceptance }, { plan: { checkpoints: [{ id: 'cp1' }] }, checkpointsDir: 'checkpoints', reviewsDir: 'reviews' }, { persist: false });
+  assert.ok(!JSON.stringify(reviews).includes('revision_coverage_structure'), JSON.stringify(reviews));
+  await rm(root, { recursive: true, force: true });
+});
+
 test('a new ordered native revision repairs protocol metadata without editing failed history or claiming project completion', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'coverage-repair-')); t.after(() => rm(root, { recursive: true, force: true }));
   const { mkdir } = await import('node:fs/promises'); await mkdir(path.join(root, 'checkpoints'));

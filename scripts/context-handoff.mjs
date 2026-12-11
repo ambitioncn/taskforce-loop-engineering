@@ -21,6 +21,8 @@ export async function prepareHandoff({ draft, env = process.env, root = process.
   const errors = handoffErrors(value, fixed);
   if (errors.length) throw new Error(errors.join('; '));
   if (value.pendingActions.length && !externalPending) throw new Error('pendingActions requires --external-pending for uncertain EXTERNAL actions. Put running local tests in remaining/evidence/nextAction; never discard a genuine external receipt.');
+  // The runner resolves the path from the workspace root, not this cwd.
+  if (!path.isAbsolute(value.checkpoint)) throw new Error('checkpoint must be an absolute path (the runner does not resolve it from this directory)');
   const proof = await handoffCheckpoint(value, { root, checkpointsDir: env.LOOP_CHECKPOINTS_DIR, taskId: fixed.taskId, runId: fixed.runId });
   if (!proof.valid) throw new Error('Checkpoint missing/outside directory or task/run binding mismatch');
   // A handoff that stops for a person (blockers, uncertain external actions,

@@ -7,9 +7,13 @@ if (!dir || !runId) {
   process.exitCode = 2;
 } else {
   try {
+    // The plan is optional (a worker can edit it): unreadable, the ID check
+    // is skipped and the clock and coverage checks still run.
     const planFile = process.env.LOOP_DEV_PLAN_FILE;
-    const checkpointSchema = planFile ? JSON.parse(await readFile(planFile, 'utf8')).checkpoint_schema : null;
-    const result = await checkCheckpointClocks(dir, runId, { checkpointSchema });
+    const plan = planFile ? await readFile(planFile, 'utf8').then(JSON.parse).catch(() => null) : null;
+    const checkpointSchema = plan && typeof plan === 'object' && plan.checkpoint_schema && typeof plan.checkpoint_schema === 'object' ? plan.checkpoint_schema : null;
+    const plannedIds = Array.isArray(plan?.checkpoints) ? plan.checkpoints.map((entry) => entry?.id) : [];
+    const result = await checkCheckpointClocks(dir, runId, { checkpointSchema, plannedIds });
     console.log(JSON.stringify(result, null, 2));
     // 1: fix your own new records; 3: an earlier record needs human repair.
     process.exitCode = result.needsHuman.length ? 3 : result.ok ? 0 : 1;
