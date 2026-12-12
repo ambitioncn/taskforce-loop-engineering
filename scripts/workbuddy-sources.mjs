@@ -363,6 +363,9 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
     finishedAmended: text(language, 'Added to the last finished task; it runs again within a minute.', '已补充到上一个已结束的任务，一分钟内会重新执行。'),
     itemDecided: text(language, 'Item decision recorded.', '已记录对条目的决定。'),
     itemRefused: text(language, 'Item decision not recorded:', '没有记录对条目的决定：'),
+    itemStarted: text(language, 'Started project item', '已开始项目条目'),
+    projectRunning: text(language, 'The project already has work going; nothing new was queued.', '项目已经在进行，没有新建任务。'),
+    projectNothing: text(language, 'No project item can start automatically now; see the details.', '项目现在没有可以自动开始的条目，详见说明。'),
     amendmentRefused: text(language, 'Not amended: the newest task from this conversation is waiting for an answer, or was canceled or replaced. Answer its question, or send a new request.', '没有补充：这个会话最新的任务正在等待回答，或已被取消或替换。请先回答它的问题，或者发一个新的请求。'),
     notQueued: text(language, 'Not queued: the router did not read this as an explicit Loop Engineering request. If the user did ask for Loop Engineering, run route again with the message starting with "Use Loop Engineering:"; otherwise handle it directly.', '未入队：路由没有把这条消息识别为明确的 Loop Engineering 请求。如果用户确实要求走 loop，请在消息开头加上"走 loop："后重新运行 route；否则直接处理。')
   };
@@ -408,9 +411,12 @@ if (command === 'route') {
   try { result = JSON.parse(routed.stdout); } catch {}
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
   else {
-    if (result.action === 'enqueued' || result.action === 'supersede_requested' || result.action === 'finished_task_amended' || (result.action === 'gate_answered' && result.requeued)) await kick();
+    if (result.action === 'enqueued' || result.action === 'supersede_requested' || result.action === 'finished_task_amended' || result.action === 'project_item_started' || (result.action === 'gate_answered' && result.requeued)) await kick();
     const note = { enqueued: result.queuedBehind?.length ? messages.queuedBehind : messages.queued, supersede_requested: messages.superseded, active_task_amended: messages.amended, finished_task_amended: messages.finishedAmended, handle_directly: messages.notQueued, gate_answered: messages.answered, gate_not_found: messages.notAnswered, gate_reply_refused: messages.notAnswered, amendment_refused: messages.amendmentRefused,
-      item_decided: messages.itemDecided + ' ' + (result.item ?? '') + ': ' + (result.state ?? ''), item_decision_refused: messages.itemRefused + ' ' + (result.reason ?? '') }[result.action];
+      item_decided: messages.itemDecided + ' ' + (result.item ?? '') + ': ' + (result.state ?? ''), item_decision_refused: messages.itemRefused + ' ' + (result.reason ?? ''),
+      project_item_started: messages.itemStarted + ' ' + (result.itemId ?? ''), project_already_running: messages.projectRunning,
+      project_no_startable_item: messages.projectNothing + ' ' + JSON.stringify(result.waiting ?? {}), project_item_not_startable: messages.projectNothing + ' ' + (result.itemId ?? '') + ': ' + (result.reason ?? ''),
+      project_complete: messages.projectNothing, project_all_items_complete: messages.projectNothing, project_item_ambiguous: messages.projectNothing }[result.action];
     if (rest.includes('--json')) console.log(JSON.stringify(note ? { ...result, message: note } : result, null, 2));
     else {
       if (result.action === 'summarize') console.log(JSON.stringify(result.summaries ?? [], null, 2));

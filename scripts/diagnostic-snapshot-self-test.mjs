@@ -46,8 +46,17 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   assert.equal(queue.summary.runs, 3, 'two real runs and one malformed but readable record');
   assert.equal(queue.tasks.length, 2);
   assert.equal(queue.tasks[0].checkpoints, 1);
-  assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).handoffSignal, 'unbound_project_handoffs');
+  // The project's backlog relay does not run on this queue: the unbound
+  // limit does not apply, so no warning.
+  assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).handoffSignal, null);
   assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).contextHandoffCount, 3);
+  // Once it does (autostart), the same task is flagged.
+  const specFile = path.join(root, 'configs/loops/projects/ops.json');
+  await writeFile(specFile, JSON.stringify({ ...JSON.parse(await readFile(specFile, 'utf8')), queues: [{ queue: 'q', kind: 'standard', autostart: true }] }));
+  const relayOut = path.join(root, 'snap-relay.json');
+  execFileSync(process.execPath, [cli, 'diagnostic-snapshot', '--root', root, '--output', relayOut], { encoding: 'utf8' });
+  const relayQueue = JSON.parse(await readFile(relayOut, 'utf8')).queues.find((entry) => entry.queue === 'q');
+  assert.equal(relayQueue.tasks.find((entry) => entry.taskId === taskIds[0]).handoffSignal, 'unbound_project_handoffs');
   for (const phase of ['total', 'beforeWorker', 'worker', 'afterWorker']) assert.ok(queue.summary.phasesSec[phase], phase);
   assert.ok(queue.summary.idleGapsSec, 'gap between the two runs');
   assert.ok(queue.summary.share && queue.summary.share.worker + queue.summary.share.runnerOverhead + queue.summary.share.likelyProgressNotifications + queue.summary.share.idleBetweenRuns >= 98);

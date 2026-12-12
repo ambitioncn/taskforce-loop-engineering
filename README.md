@@ -775,7 +775,19 @@ overrides the default; bound tasks and projects without auto-relay keep their
 existing behavior. `diagnostic-snapshot` reports per-task
 `contextHandoffCount`, `contextHandoffLimit`,
 `unboundProjectHandoffLimit`, and `handoffSignal` without reading checkpoint
-bodies. A warning does not accept work or authorize external action.
+bodies (the unbound warning only for projects whose relay runs on the queue).
+A warning does not accept work or authorize external action.
+
+Such broad tasks usually came from a conversation saying "continue the
+project". In a project whose relay runs on the queue, that request now starts
+a backlog item instead: the next item relay would start, or the item the
+message names (by id or title), as a task bound to it, so it relays on when
+accepted. If the project already has work going, nothing new is queued; if no
+item can start, the reply lists why, item by item (`needs_person`,
+`dependencies_pending`, `not_ready`, `has_task`, …). A message that also
+describes new work ("continue app, and add an export") is routed as before.
+Without a project name, the queue's one relay project is meant when the message
+says "project" or names an item.
 
 ## Observability
 
