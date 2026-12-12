@@ -763,6 +763,20 @@ the backlog changes after reconciliation reads it, the write is abandoned
 (`conflict: true`) instead of overwriting the newer version. It does not change the project acceptance ledger or requirement matrix. Do
 not enable it on an immutable or generated authoritative backlog source.
 
+An auto-relay project task with `projectId` but no `backlogItemId` cannot
+advance an accepted backlog item. After three validated context handoffs by
+default, the fourth stops as `handoff_scope_required`, before the generic
+handoff cap. This is a scope diagnosis, not proof of no code changes: preserve
+its checkpoints, bind a bounded successor to a real item, and require
+independent item review. Do not requeue the broad task or raise the cap as a
+substitute for acceptance. A positive integer
+`retry.maxUnboundProjectHandoffs` in the queue config or its `.local.json`
+overrides the default; bound tasks and projects without auto-relay keep their
+existing behavior. `diagnostic-snapshot` reports per-task
+`contextHandoffCount`, `contextHandoffLimit`,
+`unboundProjectHandoffLimit`, and `handoffSignal` without reading checkpoint
+bodies. A warning does not accept work or authorize external action.
+
 ## Observability
 
 Use `doctor` for a read-only health view of the loop workspace:

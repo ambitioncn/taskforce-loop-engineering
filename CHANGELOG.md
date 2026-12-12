@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Project auto-relay now recovers a narrowly verified `needs_revision` task when its independent local item review is accepted, its accepted evidence hashes still match, a substantive checkpoint passed, and only the known doctor/submission auxiliary JSON files were mistakenly reviewed as checkpoints. Real failed checkpoints, canceled tasks, human gates and unaccepted items still stop the chain. The bundled skill instructs workers to keep auxiliary JSON outside `checkpoints/`.
+- Auto-relay project tasks that repeatedly hand off without a backlog item binding now stop early with an actionable `handoff_scope_required` reason (three allowed handoffs by default). Bound tasks and projects without auto-relay are unchanged; no item is automatically accepted. Queue-local configuration can set `retry.maxUnboundProjectHandoffs`, and diagnostic snapshots report handoff counts and structural warnings. The bundled skill explains bounded item review, source-pinned verification and safe recovery.
+
 ## 0.16.25 - 2026-12-12
 
 - Continuation progress is measured by content, not modification times: in a git checkout, HEAD plus the content of changed and untracked files; with operator-configured `progress.paths` (queue config or `<queue>.local.json`), a bounded snapshot of those paths; elsewhere a small bounded snapshot used for claimed files. Touching a file or re-recording evidence is not progress; a newly accepted, previously observed milestone is. An observation that cannot complete is unknown and the run goes ahead; a claimed file it cannot see (ignored output, another or nested repository) counts as before when modified during the run. Configured paths that cannot be observed make the queue take no task (`progress_unobservable`, reported to the scheduler as a failure with its reason) instead of failing tasks; with worktrees, the first task whose paths exceed their limits fails and pauses the queue, and its notice says so. The worker sees the observed folder as `LOOP_WORK_ROOT` (`LOOP_ROOT` stays the workspace root).

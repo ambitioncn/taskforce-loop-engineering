@@ -26,8 +26,11 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   await mkdir(path.join(root, 'state'), { recursive: true });
   await writeFile(path.join(root, 'configs/loops/projects/ops.json'), JSON.stringify({ schemaVersion: 1, project: 'ops', type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard' }], backlogSource: 'state/backlog.json' }));
   await writeFile(path.join(root, 'state/backlog.json'), JSON.stringify({ items: [{ id: 'A', title: 'Small one', status: 'done', task: 'x' }, { id: 'B', title: 'Another', status: 'ready', autoRun: true, scope: 'local_only', task: 'y' }] }));
-  for (const title of ['one', 'two']) await enqueueTask(root, { queue: 'q', title, task: `Inspect a local file (${title}), then verify.` });
+  const taskIds = [];
+  for (const title of ['one', 'two']) taskIds.push((await enqueueTask(root, { queue: 'q', title, task: `Inspect a local file (${title}), then verify.` })).task.id);
   for (let i = 0; i < 2; i += 1) await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
+  const doneFile = path.join(root, 'runtime/loops/q/done', `${taskIds[0]}.json`);
+  await writeFile(doneFile, JSON.stringify({ ...JSON.parse(await readFile(doneFile, 'utf8')), projectId: 'ops', contextHandoffCount: 3 }));
   // Malformed records do not stop the snapshot.
   await writeFile(path.join(root, 'runtime/loops/q/runs/2026-01-01T00-00-00-000Z_bad.json'), JSON.stringify({ taskId: 42, progress: [null, 'x'], startedAt: 'nope' }));
   await writeFile(path.join(root, 'runtime/loops/q/runs/2026-01-01T00-00-00-001Z_worse.json'), '[1,2');
@@ -43,6 +46,8 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   assert.equal(queue.summary.runs, 3, 'two real runs and one malformed but readable record');
   assert.equal(queue.tasks.length, 2);
   assert.equal(queue.tasks[0].checkpoints, 1);
+  assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).handoffSignal, 'unbound_project_handoffs');
+  assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).contextHandoffCount, 3);
   for (const phase of ['total', 'beforeWorker', 'worker', 'afterWorker']) assert.ok(queue.summary.phasesSec[phase], phase);
   assert.ok(queue.summary.idleGapsSec, 'gap between the two runs');
   assert.ok(queue.summary.share && queue.summary.share.worker + queue.summary.share.runnerOverhead + queue.summary.share.likelyProgressNotifications + queue.summary.share.idleBetweenRuns >= 98);
