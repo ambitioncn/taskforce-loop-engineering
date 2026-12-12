@@ -2029,7 +2029,9 @@ Relative paths must stay inside the work root; explicit operator-owned absolute 
 128 MiB maximum) and ignores `.git`, `node_modules`, `runtime`, `dist`, `.next`,
 `.cache` and `evidence` directories. Incomplete observation of registered
 roots never proves a change: the queue takes no task (status
-`progress_unobservable`, tasks stay queued) until the paths or limits are fixed. Without registered roots, declared changes are compared against the
+`progress_unobservable`, tasks stay queued, the scheduler reports the reason as
+a failure) until the paths or limits are fixed. With worktrees the check runs on
+the task's fresh checkout at dispatch instead. Without registered roots, declared changes are compared against the
 runner's before/after content observations. Touching a file, reprinting logs
 or adding checkpoint metadata is not progress. Independently reviewed, newly
 accepted **bound milestone IDs** of previously observed unaccepted phases also count, so an evidence-only closure does

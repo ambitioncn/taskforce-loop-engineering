@@ -178,3 +178,25 @@ test("a run launched by startSupervisedVerification can be waited on while its i
   await writeFile(path.join(root, "app/source.js"), "changed");
   assert.equal((await supervisedStatus(root, "launched")).wait_verified, false, "changed inputs end the wait");
 });
+test("a build step that rewrites built inputs does not end the wait; a source change does", async (t) => {
+  const { chmod, rm } = await import("node:fs/promises");
+  const { startSupervisedVerification } = await import("../lib/supervised-verification.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "owned-build-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const d of ["configs/loops/verifications", "app/src", "app/dist", "bin"]) await mkdir(path.join(root, d), { recursive: true });
+  await writeFile(path.join(root, "app/src/a.js"), "source");
+  await writeFile(path.join(root, "app/dist/a.js"), "old build");
+  await writeFile(path.join(root, "app/check.mjs"), "process.exit(0)");
+  const config = { task_id: "built", cwd: "app", argv: ["$NODE", "check.mjs"], prepare_argv: ["$NODE", "check.mjs"], script: "app/check.mjs", script_sha256: sha(await readFile(path.join(root, "app/check.mjs"))), inputs: ["app/src", "app/dist"], source_inputs: ["app/src"], batches: ["flow"], criteria: ["suite.full"], timeout_ms: 60000 };
+  await writeFile(path.join(root, "configs/loops/verifications/built.json"), JSON.stringify(config));
+  await writeFile(path.join(root, "bin/systemd-run"), "#!/bin/sh\nexit 0\n");
+  await writeFile(path.join(root, "bin/systemctl"), "#!/bin/sh\necho active\nexit 0\n");
+  await chmod(path.join(root, "bin/systemd-run"), 0o755); await chmod(path.join(root, "bin/systemctl"), 0o755);
+  const previous = process.env.PATH; process.env.PATH = path.join(root, "bin") + path.delimiter + previous;
+  t.after(() => { process.env.PATH = previous; });
+  await startSupervisedVerification(root, "built");
+  await writeFile(path.join(root, "app/dist/a.js"), "new build");
+  assert.equal((await supervisedStatus(root, "built")).wait_verified, true, "the build rewriting dist keeps the wait");
+  await writeFile(path.join(root, "app/src/a.js"), "edited source");
+  assert.equal((await supervisedStatus(root, "built")).wait_verified, false);
+});

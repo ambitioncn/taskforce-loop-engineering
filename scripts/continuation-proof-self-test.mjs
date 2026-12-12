@@ -212,3 +212,28 @@ test('deleting a clean tracked file is a proven deletion in git', async t => {
   assert.deepEqual(await filesChangedErrors({ files_changed: ['old.js'] }, { root, before }), []);
   assert.equal((await filesChangedErrors({ files_changed: ['never.js'] }, { root, before })).length, 1);
 });
+
+test('a workspace reached through a symlink still judges touched files by content', async t => {
+  const { symlink } = await import('node:fs/promises');
+  const { observeWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const real = await mkdtemp(path.join(tmpdir(), 'proof-real-')); t.after(() => rm(real, { recursive: true, force: true }));
+  const link = real + '-link'; await symlink(real, link); t.after(() => rm(link, { force: true }));
+  const git = (...args) => spawnSync('git', ['-C', real, ...args]);
+  git('init', '-q'); await writeFile(path.join(real, 'a.js'), 'x'); git('add', 'a.js'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'i');
+  const before = await observeWork(link);
+  await utimes(path.join(link, 'a.js'), new Date(), new Date());
+  const after = await observeWork(link);
+  assert.deepEqual(await claimedChanges(link, ['a.js'], before, after, { runStartedMs: 0 }), [], 'a touch is not a change');
+  await writeFile(path.join(link, 'a.js'), 'y');
+  assert.deepEqual(await claimedChanges(link, ['a.js'], before, await observeWork(link), { runStartedMs: 0 }), ['a.js']);
+});
+
+test('the scheduler reports why no task was taken for unobservable configured paths', async t => {
+  const { queueSchedulerTick } = await import('../lib/core.mjs');
+  const { root, options } = await fixture(t, `const fields={status:'in_progress',files_changed:[]};`);
+  await mkdir(path.join(root, 'src')); await writeFile(path.join(root, 'src/large.js'), 'too large');
+  const tick = await queueSchedulerTick(root, { ...options, progress: { paths: ['src'], maxBytes: 1 }, forceDue: true });
+  assert.equal(tick.run?.status, 'progress_unobservable');
+  assert.equal(tick.outcomeGroup ?? tick.decision?.group ?? 'failure', 'failure');
+  assert.match(JSON.stringify(tick), /progress\.paths cannot be observed/);
+});
