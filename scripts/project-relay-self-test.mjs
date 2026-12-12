@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, unlink } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { ensureQueueDirs, projectRelayNext, projectRelayReconcile, projectRelayResume, queueSchedulerTick, queueStatus } from '../lib/core.mjs';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'loop-project-relay-'));
@@ -248,5 +249,50 @@ for (const stop of ['canceled', 'failed', 'tied']) {
   assert.deepEqual(tick.projectRelay, [], `a ${stop} relay task stops the relay chain`);
   assert.equal((await queueStatus(root, queue)).queued, 0);
   await rm(root, { recursive: true, force: true });
+}
+// A failed worker result does not normally relay. The exception is an already
+// independently accepted local item with a passed substantive checkpoint and
+// only known auxiliary JSON mistaken for checkpoints (as in TECH-01202).
+{
+  const recoveryRoot = await mkdtemp(path.join(os.tmpdir(), 'loop-project-relay-recovery-'));
+  const queueDir = path.join(recoveryRoot, 'runtime/loops', queue);
+  const taskDir = path.join(queueDir, 'tasks', 'failed-local');
+  await ensureQueueDirs(recoveryRoot, queue);
+  await writeJson(path.join(recoveryRoot, 'configs/loops/projects', `${project}.json`), spec);
+  await writeJson(path.join(recoveryRoot, 'project/ledger.json'), { status: 'in_progress' });
+  const evidence = 'source-bound local proof';
+  const digest = createHash('sha256').update(evidence).digest('hex');
+  await writeFile(path.join(recoveryRoot, 'proof.txt'), evidence);
+  const accepted = { ...predecessor, scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false,
+    loopAcceptance: { submission: 1, decidedBy: { reviewerTaskId: 'independent-review' },
+      evidence: [{ path: 'proof.txt', sha256: digest }] } };
+  await writeJson(path.join(recoveryRoot, 'project/backlog.json'), { items: [accepted, item] });
+  const failed = { ...task, id: 'failed-local', status: 'needs_revision', enqueuedAt: '2026-10-01T00:00:00.000Z' };
+  await writeJson(path.join(queueDir, 'failed', `${failed.id}.json`), failed);
+  await writeJson(path.join(taskDir, 'final_judgement.json'), { outcome: 'needs_revision', requires_human_gate: false });
+  const reviewState = { version: 1, project, item: predecessor.id, state: 'accepted',
+    submissions: [{ sequence: 1, tier: 'auto', evidence: accepted.loopAcceptance.evidence,
+      decisions: [{ decision: 'accept', by: { reviewerTaskId: 'independent-review' } }] }],
+    receipts: [{ submission: 1, decision: 'accept' }] };
+  const itemReviewFile = path.join(recoveryRoot, 'runtime/loops/projects', project, 'item-reviews', 'local-0.json');
+  await writeJson(itemReviewFile, reviewState);
+  await writeJson(path.join(taskDir, 'checkpoints/cp1.json'), { checkpoint_id: 'cp1', status: 'ready_for_acceptance',
+    verification: ['local protected path passed'] });
+  await writeJson(path.join(taskDir, 'reviews/cp1.json'), { checkpoint_id: 'cp1', status: 'accepted' });
+  for (const name of ['loop-doctor', 'project-item-submission']) {
+    await writeJson(path.join(taskDir, 'checkpoints', `${name}.json`), { result: 'auxiliary' });
+    await writeJson(path.join(taskDir, 'reviews', `${name}.json`), { checkpoint_id: 'missing', status: 'revise', blocked: [] });
+  }
+  assert.equal((await projectRelayResume(recoveryRoot, { queue, project }))?.itemId, item.id,
+    'independently accepted item recovers only auxiliary-checkpoint revision');
+  assert.equal(await projectRelayResume(recoveryRoot, { queue, project }), null, 'recovery is idempotent');
+  await rm(path.join(queueDir, 'inbox'), { recursive: true, force: true });
+  await mkdir(path.join(queueDir, 'inbox'));
+  await writeFile(path.join(recoveryRoot, 'proof.txt'), 'changed proof');
+  assert.equal(await projectRelayResume(recoveryRoot, { queue, project }), null, 'changed accepted evidence stops recovery');
+  await writeFile(path.join(recoveryRoot, 'proof.txt'), evidence);
+  await writeJson(path.join(taskDir, 'reviews/real-failure.json'), { checkpoint_id: 'cp2', status: 'revise' });
+  assert.equal(await projectRelayResume(recoveryRoot, { queue, project }), null, 'a substantive failed checkpoint stops recovery');
+  await rm(recoveryRoot, { recursive: true, force: true });
 }
 console.log('project relay self-test passed');
