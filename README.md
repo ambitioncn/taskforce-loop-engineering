@@ -1998,3 +1998,59 @@ Early heartbeats only shorten a stale later deadline; they never slide this
 absolute deadline forward or delay an already earlier wakeup. Missing/mismatched
 run proof and ordinary runtime exceptions do not get this fast path. Pause,
 provider holds, queue locks and existing FIFO ordering still take precedence.
+
+
+### Continuation proof and exact checkpoint paths
+
+`files_changed` contains exact file paths, never annotations or digests; use
+`summary` and `verification` for prose. The current-run clock/protocol preflight
+asks the worker to fix any path that does not resolve to a file (paths resolve
+from the observed work folder, `LOOP_WORK_ROOT`). The post-dispatch reviewer
+fails malformed entries and annotated paths (`app.js (new)`); a plain path that
+does not resolve is not counted as a change but does not fail the review (it
+may be relative to a project folder). Only current
+submissions are checked: historical bytes are not normalized or retroactively
+rejected. Deleted files need a runner-observed prior file. A preflight is not
+business acceptance.
+
+Continuation progress uses content, not mtimes. In a git checkout the runner
+hashes HEAD plus the content of each changed or untracked file (up to 5,000
+files / 128 MiB; ignored folders such as a virtualenv are not read). Elsewhere it
+takes a small bounded snapshot (5,000 files / 32 MiB) used only for the files a
+checkpoint claims. An observation that cannot complete is unknown: the run goes
+ahead and claimed files are judged as before. A claimed file the observation
+cannot see (output git ignores, another repository, a nested repository, a
+skipped folder) also counts as before, when it was modified during the run; a
+claimed file the observation covers counts only when its content changed. In
+git, deleting a clean tracked file is a proven deletion. Non-Git queues can register
+operator-owned `progress: {"paths":["src","tests"]}` in their queue config or
+`<queue>.local.json`; those roots are frozen before dispatch and compared after.
+Relative paths must stay inside the work root; explicit operator-owned absolute roots may register an external repository. Observation is bounded (20,000 files /
+128 MiB maximum) and ignores `.git`, `node_modules`, `runtime`, `dist`, `.next`,
+`.cache` and `evidence` directories. Incomplete observation of registered
+roots never proves a change: the queue takes no task (status
+`progress_unobservable`, tasks stay queued, the scheduler reports the reason as
+a failure) until the paths or limits are fixed. With worktrees the check runs on
+the task's fresh checkout at dispatch instead: if the paths exceed their
+limits there, that task fails and the queue pauses with the reason (shown in
+the task's notice and the scheduler report), so the other tasks stay queued
+(fix the paths, `queue-resume`, then requeue that task). A passing observation
+error fails only that task. Files a fresh worktree checkout wrote are not
+counted as the worker's changes. Without registered roots, declared changes are compared against the
+runner's before/after content observations. Touching a file, reprinting logs
+or adding checkpoint metadata is not progress. Independently reviewed, newly
+accepted **bound milestone IDs** of previously observed unaccepted phases also count, so an evidence-only closure does
+not become idle; inventing new IDs for repeated evidence is not progress, and existing scope/identity/coverage checks remain mandatory.
+
+For an **already registered native supervised verification**, an unfinished
+checkpoint may declare `verification_wait: {"receipt":"<exact receipt path>"}`.
+The runner checks the task, policy and current input identity, an actually
+active unit and the original finite receipt deadline. While these remain
+valid, scheduler ticks inspect the receipt without starting another worker,
+leaving other queued tasks runnable. Terminal, stale, changed or expired
+receipts wake the same task for reconciliation; waiting never passes a check
+or renews a deadline. Self-reported processes/deadlines and unregistered
+systemd units do not qualify. Do not write protected suite registrations to
+obtain an exemption; collect those jobs in the current bounded turn or use a
+validated native context handoff. Pause, provider holds, batch/total caps and
+human/production gates are unchanged.

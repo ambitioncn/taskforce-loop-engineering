@@ -13,7 +13,9 @@ if (!dir || !runId) {
     const plan = planFile ? await readFile(planFile, 'utf8').then(JSON.parse).catch(() => null) : null;
     const checkpointSchema = plan && typeof plan === 'object' && plan.checkpoint_schema && typeof plan.checkpoint_schema === 'object' ? plan.checkpoint_schema : null;
     const plannedIds = Array.isArray(plan?.checkpoints) ? plan.checkpoints.map((entry) => entry?.id) : [];
-    const result = await checkCheckpointClocks(dir, runId, { checkpointSchema, plannedIds });
+    // Optional too: without the runner's snapshot, deletions are not proven.
+    const before = process.env.LOOP_WORK_SNAPSHOT_FILE ? await readFile(process.env.LOOP_WORK_SNAPSHOT_FILE, 'utf8').then(JSON.parse).catch(() => null) : null;
+    const result = await checkCheckpointClocks(dir, runId, { checkpointSchema, plannedIds, before });
     console.log(JSON.stringify(result, null, 2));
     // 1: fix your own new records; 3: an earlier record needs human repair.
     process.exitCode = result.needsHuman.length ? 3 : result.ok ? 0 : 1;

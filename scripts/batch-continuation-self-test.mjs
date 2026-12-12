@@ -38,6 +38,7 @@ test('an unfinished batch continues; a finished one completes; no progress stops
   const idle = await workspace('loop-batch-idle-', '');
   await writeFile(idle.options.dispatcher.match(/'(.*)'/)[1], batchWorker(idle.root));
   await writeFile(path.join(idle.root, 'touch.txt'), 'no');
+  await writeFile(path.join(idle.root, 'work.txt'), 'existing unchanged file');
   await enqueueTask(idle.root, { queue: 'q', title: 'Idle', task: 'Add a small local feature' });
   const statuses = [];
   for (let i = 0; i < 6; i += 1) statuses.push((await runQueueOnce(idle.root, idle.options)).status);

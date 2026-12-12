@@ -1,0 +1,302 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { inputDigest } from '../lib/business-outcomes.mjs';
+import { checkCheckpointClocks } from '../lib/checkpoint-clocks.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, mkdir, utimes, rm, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
+import { snapshotWork, filesChangedErrors, changedClaimedFiles, verifiedWait } from '../lib/continuation-progress.mjs';
+
+async function fixture(t, body) {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-proof-')); t.after(() => rm(root, { recursive:true, force:true }));
+  const worker = path.join(root,'worker.mjs');
+  await writeFile(worker, `import {readFile,writeFile,mkdir,utimes,unlink} from 'node:fs/promises';
+const s=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')).checkpoint_schema;
+${body}
+await writeFile(process.env.LOOP_CHECKPOINTS_DIR+'/'+s.checkpoint_id+'.json',JSON.stringify({...s,loop_run_id:process.env.LOOP_RUN_ID,sequence:Number(s.checkpoint_id.slice(2)),created_at:new Date().toISOString(),summary:'verified stage',verification:['stage-specific evidence '+s.checkpoint_id],blockers:[],risks:[],...fields}));`);
+  await enqueueTask(root,{queue:'q',title:'local stages',task:'Implement local stages',taskScope:'scoped_task'});
+  return {root,options:{queue:'q',dispatcher:`node '${worker}'`,checkpointPollMs:0,progressHeartbeatMs:0}};
+}
+
+test('annotated paths are rejected in the current run, not silently counted as idle',async t=>{
+  const {root,options}=await fixture(t,`await writeFile('work.txt','real new content');const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['work.txt (new content)']};`);
+  const r=await runQueueOnce(root,options);
+  assert.equal(r.status,'needs_revision');
+  assert.match(JSON.stringify(r.run.acceptanceReviews),/files_changed|exact file path/);
+});
+test('new bound milestone acceptance is progress even without source edits',async t=>{
+  const {root,options}=await fixture(t,`const fields={status:Number(s.checkpoint_id.slice(2))%2 ? 'in_progress':'ready_for_acceptance',project_completion:'in_progress',files_changed:[]};`);
+  for(let i=0;i<4;i++){
+    const r=await runQueueOnce(root,options);
+    assert.equal(r.status,'project_in_progress',JSON.stringify(r.run?.finalJudgement));
+  }
+});
+test('touch-only claimed files still stop after the idle budget',async t=>{
+  const {root,options}=await fixture(t,`await utimes('work.txt',new Date(),new Date());const fields={status:'in_progress',files_changed:['work.txt']};`);
+  await writeFile(path.join(root,'work.txt'),'unchanged');
+  const statuses=[];for(let i=0;i<3;i++)statuses.push((await runQueueOnce(root,options)).status);
+  assert.equal(statuses.at(-1),'ready_for_human_review',JSON.stringify(statuses));
+});
+test('configured non-git source observation proves real changes without worker claims',async t=>{
+  const {root,options}=await fixture(t,`await mkdir('src',{recursive:true});await writeFile('src/code.js',s.checkpoint_id);const fields={status:'in_progress',files_changed:[]};`);
+  options.progress={paths:['src']};
+  for(let i=0;i<4;i++)assert.equal((await runQueueOnce(root,options)).status,'project_in_progress');
+});
+test('content observation ignores mtimes, detects deletion, and bounds incomplete input',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'proof-bytes-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'source.txt'),'before');
+  const before=await snapshotWork(root);
+  await utimes(path.join(root,'source.txt'),new Date(),new Date());
+  assert.equal((await snapshotWork(root)).digest,before.digest);
+  await rm(path.join(root,'source.txt'));
+  const after=await snapshotWork(root);
+  assert.deepEqual(changedClaimedFiles(root,['source.txt'],before,after),['source.txt']);
+  assert.deepEqual(await filesChangedErrors({files_changed:['source.txt']},{root,before}),[]);
+  assert.ok((await filesChangedErrors({files_changed:['source.txt (removed)']},{root,before})).length);
+  await writeFile(path.join(root,'large.txt'),'12345');
+  assert.equal((await snapshotWork(root,{maxBytes:2})).complete,false);
+});
+test('a wait is bound to the native receipt and finite deadline, never a self-reported process',()=>{
+  const ticket={receipt:'runtime/proof.json'},status={status:'running',wait_verified:true,receipt:ticket.receipt,deadline_at:new Date(2000).toISOString(),policy_sha256:'a'};
+  assert.ok(verifiedWait(ticket,status,1000));
+  for(const bad of [{...status,wait_verified:false},{...status,receipt:'other'},{...status,status:'passed'},{...status,deadline_at:'bad'},{...status,deadline_at:new Date(999).toISOString()}])assert.equal(verifiedWait(ticket,bad,1000),null);
+  assert.equal(verifiedWait({...ticket,deadline_at:new Date(999999).toISOString()},status,1000),null);
+});
+
+
+test('path preflight rejects prose, accepts real space/unicode names, and preserves legacy bytes',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'proof-paths-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=path.join(root,'cp');await mkdir(dir);
+  const old=JSON.stringify({task_id:'t',checkpoint_id:'cp1',loop_run_id:'old',sequence:1,created_at:'2025-01-01T00:00:00Z',files_changed:['old.ts （description）']});
+  await writeFile(path.join(dir,'cp1.json'),old);await writeFile(path.join(root,'新 file (copy).ts'),'x');
+  const now={task_id:'t',checkpoint_id:'cp2',loop_run_id:'new',sequence:2,created_at:new Date().toISOString(),files_changed:['新 file (copy).ts （explanation）']};
+  await writeFile(path.join(dir,'cp2.json'),JSON.stringify(now));
+  assert.equal((await checkCheckpointClocks(dir,'new',{root})).ok,false);
+  now.files_changed=['新 file (copy).ts'];await writeFile(path.join(dir,'cp2.json'),JSON.stringify(now));
+  assert.equal((await checkCheckpointClocks(dir,'new',{root})).ok,true);
+  assert.equal(await readFile(path.join(dir,'cp1.json'),'utf8'),old);
+});
+test('git content fingerprints do not count touching a tracked file',async t=>{
+  const {root,options}=await fixture(t,`await utimes('work.txt',new Date(),new Date());const fields={status:'in_progress',files_changed:['work.txt']};`);
+  assert.equal(spawnSync('git',['init','-q',root]).status,0);
+  await writeFile(path.join(root,'work.txt'),'unchanged');assert.equal(spawnSync('git',['-C',root,'add','work.txt']).status,0);
+  const statuses=[];for(let i=0;i<3;i++)statuses.push((await runQueueOnce(root,options)).status);
+  assert.equal(statuses.at(-1),'ready_for_human_review',JSON.stringify(statuses));
+});
+test('a native registered wait polls without a worker, permits other work, and wakes on failure/expiry',async t=>{
+  const {root,options}=await fixture(t,`
+await writeFile('calls',String(Number(await readFile('calls','utf8').catch(()=>0))+1));
+const target=(await readFile('wait-target','utf8')).trim();
+const ticket=JSON.parse(await readFile('ticket.json','utf8'));
+const fields=process.env.LOOP_TASK_ID===target?{status:'in_progress',files_changed:[],verification_wait:ticket}:{status:'ready_for_acceptance',files_changed:[]};`);
+  const entry=JSON.parse(await readFile(path.join(root,'runtime/loops/q/inbox',(await (await import('node:fs/promises')).readdir(path.join(root,'runtime/loops/q/inbox')))[0]),'utf8'));
+  await writeFile(path.join(root,'wait-target'),entry.id);
+  const bin=path.join(root,'bin');await mkdir(bin);await writeFile(path.join(bin,'systemctl'),'#!/bin/sh\nprintf "active\\n"\n');await chmod(path.join(bin,'systemctl'),0o700);
+  const previous=process.env.PATH;process.env.PATH=bin+path.delimiter+previous;t.after(()=>{process.env.PATH=previous;});
+  await writeFile(path.join(root,'suite.mjs'),'// registered validator');await writeFile(path.join(root,'source.txt'),'fixed input');
+  const config={task_id:entry.id,argv:['node','suite.mjs'],cwd:'.',script:'suite.mjs',script_sha256:createHash('sha256').update('// registered validator').digest('hex'),batches:['unit'],inputs:['source.txt'],criteria:['result'],timeout_ms:60000};
+  const configBytes=JSON.stringify(config);await mkdir(path.join(root,'configs/loops/verifications'),{recursive:true});await writeFile(path.join(root,'configs/loops/verifications',entry.id+'.json'),configBytes);
+  const receiptPath='runtime/loops/verifications/'+entry.id+'/receipt.json';await mkdir(path.dirname(path.join(root,receiptPath)),{recursive:true});
+  const receipt={task_id:entry.id,config_sha256:createHash('sha256').update(configBytes).digest('hex'),config,input_digest:await inputDigest(root,['source.txt','suite.mjs']),status:'running',unit:'loop-verify-test',started_at:new Date().toISOString(),deadline_at:new Date(Date.now()+60000).toISOString()};
+  await writeFile(path.join(root,receiptPath),JSON.stringify(receipt));await writeFile(path.join(root,path.dirname(receiptPath),'latest.json'),JSON.stringify({receipt:receiptPath}));await writeFile(path.join(root,'ticket.json'),JSON.stringify({receipt:receiptPath}));
+  const first=await runQueueOnce(root,options);assert.equal(first.status,'project_in_progress',JSON.stringify(first));
+  await queuePause(root,'q');assert.equal((await runQueueOnce(root,options)).status,'paused');await queueResume(root,'q');
+  for(let i=0;i<3;i++)assert.equal((await runQueueOnce(root,options)).status,'verification_wait');
+  assert.equal(await readFile(path.join(root,'calls'),'utf8'),'1','no paid worker while the same receipt runs');
+  const {supervisedStatus}=await import('../lib/supervised-verification.mjs');
+  await writeFile(path.join(root,'source.txt'),'changed input');
+  assert.equal((await supervisedStatus(root,entry.id)).wait_verified,false,'input changes revoke the wait proof');
+  await writeFile(path.join(root,'source.txt'),'fixed input');
+  await writeFile(path.join(root,'configs/loops/verifications',entry.id+'.json'),JSON.stringify({...config,timeout_ms:61000}));
+  assert.equal((await supervisedStatus(root,entry.id)).wait_verified,false,'policy changes revoke the wait proof');
+  await writeFile(path.join(root,'configs/loops/verifications',entry.id+'.json'),configBytes);
+  assert.equal((await supervisedStatus(root,entry.id)).wait_verified,true);
+
+  await enqueueTask(root,{queue:'q',title:'other',task:'Inspect another local item'});
+  assert.equal((await runQueueOnce(root,options)).status,'completed','waiting head does not starve unrelated queued work');
+  assert.equal(await readFile(path.join(root,'calls'),'utf8'),'2');
+  const pending=JSON.parse(await readFile(path.join(root,'runtime/loops/q/inbox',entry.id+'.json'),'utf8'));
+  assert.equal(pending.verificationWait.deadline_at,receipt.deadline_at,'ticks never extend the deadline');
+  receipt.deadline_at=new Date(Date.now()-1).toISOString();await writeFile(path.join(root,receiptPath),JSON.stringify(receipt));
+  await runQueueOnce(root,options);assert.equal(await readFile(path.join(root,'calls'),'utf8'),'3','expired receipt wakes worker without relaunching verification');
+  assert.equal((await queueStatus(root,'q')).done,1,'expiry is not business acceptance');
+});
+
+test('omitting the run id cannot bypass current-file path validation',async t=>{
+  const {root,options}=await fixture(t,`await writeFile('work.txt','new');const fields={loop_run_id:undefined,status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['work.txt （description）']};`);
+  assert.equal((await runQueueOnce(root,options)).status,'needs_revision');
+});
+test('operator observation roots survive local config merging; invalid budgets fail before dispatch',async t=>{
+  const {loadQueueConfig}=await import('../lib/core.mjs');
+  const root=await mkdtemp(path.join(tmpdir(),'proof-config-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(path.join(root,'q.json'),JSON.stringify({queue:'q'}));
+  await writeFile(path.join(root,'q.local.json'),JSON.stringify({progress:{paths:['src'],maxFiles:100}}));
+  assert.deepEqual((await loadQueueConfig(root,'q.json')).progress,{paths:['src'],maxFiles:100});
+  await writeFile(path.join(root,'q.local.json'),JSON.stringify({progress:{paths:['src'],maxFiles:0}}));
+  await assert.rejects(loadQueueConfig(root,'q.json'),/invalid bounded progress.maxFiles/);
+});
+
+test('incomplete registered observation stops before starting a worker instead of inventing an empty diff',async t=>{
+  const {root,options}=await fixture(t,`await writeFile('was-run','yes');const fields={status:'in_progress',files_changed:[]};`);
+  await mkdir(path.join(root,'src'));await writeFile(path.join(root,'src/large.js'),'too large');
+  options.progress={paths:['src'],maxBytes:1};
+  const r=await runQueueOnce(root,options);
+  assert.equal(r.status,'progress_unobservable',JSON.stringify(r));
+  await assert.rejects(readFile(path.join(root,'was-run')),e=>e.code==='ENOENT');
+  // No task is taken (or failed): it waits in the inbox until the config is fixed.
+  assert.equal((await queueStatus(root,'q')).queued,1);
+  assert.equal((await queueStatus(root,'q')).failed??0,0);
+});
+
+test('without configured paths, a large workspace still dispatches: git looks only at changed files, elsewhere unknown is not failure', async t => {
+  const { truncate, readdir } = await import('node:fs/promises');
+  // git: a big ignored folder (a virtualenv) is not read at all.
+  {
+    const { root, options } = await fixture(t, `await writeFile('was-run','yes');const fields={status:'in_progress',files_changed:[]};`);
+    assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+    await mkdir(path.join(root, '.venv')); await writeFile(path.join(root, '.gitignore'), '.venv\n');
+    await writeFile(path.join(root, '.venv/big.bin'), ''); await truncate(path.join(root, '.venv/big.bin'), 140 * 1024 * 1024);
+    const r = await runQueueOnce(root, options);
+    assert.notEqual(r.status, 'runtime_error', JSON.stringify(r.error ?? r.status));
+    assert.equal(await readFile(path.join(root, 'was-run'), 'utf8'), 'yes');
+  }
+  // Not git and too large to observe: the run goes ahead; the snapshot is unknown.
+  {
+    const { root, options } = await fixture(t, `await writeFile('was-run','yes');const fields={status:'in_progress',files_changed:[]};`);
+    await writeFile(path.join(root, 'big.bin'), ''); await truncate(path.join(root, 'big.bin'), 40 * 1024 * 1024);
+    const r = await runQueueOnce(root, options);
+    assert.notEqual(r.status, 'runtime_error', JSON.stringify(r.error ?? r.status));
+    assert.equal(await readFile(path.join(root, 'was-run'), 'utf8'), 'yes');
+    // The before-snapshot is removed when the run ends.
+    const taskDirs = await readdir(path.join(root, 'runtime/loops/q/tasks'));
+    for (const dir of taskDirs) assert.ok(!(await readdir(path.join(root, 'runtime/loops/q/tasks', dir))).some((name) => name.endsWith('.work-before.json')));
+  }
+});
+
+test('LOOP_ROOT stays the workspace root; the observed folder is LOOP_WORK_ROOT', async t => {
+  const { root, options } = await fixture(t, `await writeFile('env.json',JSON.stringify({root:process.env.LOOP_ROOT,work:process.env.LOOP_WORK_ROOT,snap:process.env.LOOP_WORK_SNAPSHOT_FILE}));const fields={status:'in_progress',files_changed:[]};`);
+  await runQueueOnce(root, options);
+  const env = JSON.parse(await readFile(path.join(root, 'env.json'), 'utf8'));
+  assert.equal(env.root, root);
+  assert.equal(env.work, root);
+  assert.ok(env.snap);
+});
+
+test('acceptance review fails annotated paths but only notes a plain path that does not resolve', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-lenient-')); t.after(() => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['src/app.js'] }, { root, strict: false }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['src/app.js'] }, { root })).length, 1, 'the worker preflight still asks for exact paths');
+  assert.equal((await filesChangedErrors({ files_changed: ['src/app.js (new)'] }, { root, strict: false })).length, 1);
+  assert.equal((await filesChangedErrors({ files_changed: 'src/app.js' }, { root, strict: false })).length, 1);
+});
+
+test('claims the observation cannot see count as before: ignored output, another repository', async t => {
+  const elsewhere = await mkdtemp(path.join(tmpdir(), 'proof-elsewhere-')); t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const { root, options } = await fixture(t, `await mkdir('dist',{recursive:true});await writeFile('dist/out.js',s.checkpoint_id);await writeFile(${JSON.stringify(elsewhere)}+'/part.js',s.checkpoint_id);const fields={status:'in_progress',files_changed:['dist/out.js',${JSON.stringify(elsewhere)}+'/part.js']};`);
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  await writeFile(path.join(root, '.gitignore'), 'dist\nworker.mjs\n');
+  for (let i = 0; i < 4; i++) assert.equal((await runQueueOnce(root, options)).status, 'project_in_progress');
+});
+
+test('deleting a clean tracked file is a proven deletion in git', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-delete-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => spawnSync('git', ['-C', root, ...args]);
+  git('init', '-q'); await writeFile(path.join(root, 'old.js'), 'x');
+  git('add', 'old.js'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'init');
+  const { observeWork } = await import('../lib/continuation-progress.mjs');
+  const before = await observeWork(root);
+  await rm(path.join(root, 'old.js'));
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['old.js'] }, { root, before }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['never.js'] }, { root, before })).length, 1);
+});
+
+test('a workspace reached through a symlink still judges touched files by content', async t => {
+  const { symlink } = await import('node:fs/promises');
+  const { observeWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const real = await mkdtemp(path.join(tmpdir(), 'proof-real-')); t.after(() => rm(real, { recursive: true, force: true }));
+  const link = real + '-link'; await symlink(real, link); t.after(() => rm(link, { force: true }));
+  const git = (...args) => spawnSync('git', ['-C', real, ...args]);
+  git('init', '-q'); await writeFile(path.join(real, 'a.js'), 'x'); git('add', 'a.js'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'i');
+  const before = await observeWork(link);
+  await utimes(path.join(link, 'a.js'), new Date(), new Date());
+  const after = await observeWork(link);
+  assert.deepEqual(await claimedChanges(link, ['a.js'], before, after, { runStartedMs: 0 }), [], 'a touch is not a change');
+  await writeFile(path.join(link, 'a.js'), 'y');
+  assert.deepEqual(await claimedChanges(link, ['a.js'], before, await observeWork(link), { runStartedMs: 0 }), ['a.js']);
+});
+
+test('the scheduler reports why no task was taken for unobservable configured paths', async t => {
+  const { queueSchedulerTick } = await import('../lib/core.mjs');
+  const { root, options } = await fixture(t, `const fields={status:'in_progress',files_changed:[]};`);
+  await mkdir(path.join(root, 'src')); await writeFile(path.join(root, 'src/large.js'), 'too large');
+  const tick = await queueSchedulerTick(root, { ...options, progress: { paths: ['src'], maxBytes: 1 }, forceDue: true });
+  assert.equal(tick.run?.status, 'progress_unobservable');
+  assert.equal(tick.outcomeGroup ?? tick.decision?.group ?? 'failure', 'failure');
+  assert.match(JSON.stringify(tick), /progress\.paths cannot be observed/);
+});
+
+test('with worktrees, unobservable configured paths pause the queue after one task, keeping the rest queued', async t => {
+  const { realpath } = await import('node:fs/promises');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-wt-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  const g = (...a) => spawnSync('git', ['-C', root, '-c', 'user.email=a@b', '-c', 'user.name=a', ...a]);
+  await mkdir(path.join(root, 'src')); await writeFile(path.join(root, 'src/a.js'), 'tracked content that is too big');
+  await writeFile(path.join(root, 'worker.mjs'), 'process.exit(0)'); await writeFile(path.join(root, '.gitignore'), 'runtime/\n');
+  g('init', '-q'); g('add', '.'); g('commit', '-qm', 'i');
+  for (const n of [1, 2, 3]) await enqueueTask(root, { queue: 'q', title: 't' + n, task: 'do ' + n, taskScope: 'scoped_task' });
+  const options = { queue: 'q', dispatcher: `node '${root}/worker.mjs'`, checkpointPollMs: 0, progressHeartbeatMs: 0, worktree: { enabled: true }, progress: { paths: ['src'], maxBytes: 1 } };
+  for (let i = 0; i < 3; i++) await runQueueOnce(root, options);
+  const status = await queueStatus(root, 'q');
+  assert.equal(status.failed, 1); assert.equal(status.queued, 2); assert.ok(status.paused);
+  assert.match(status.pauseReason ?? '', /progress\.paths cannot be observed/);
+  // The failed task's notice says the queue is paused and what to do.
+  const failedFile = (await (await import('node:fs/promises')).readdir(path.join(root, 'runtime/loops/q/failed'))).find((n) => n.endsWith('.json'));
+  const failedTask = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/failed', failedFile), 'utf8'));
+  assert.match(failedTask.queuePausedReason ?? '', /progress\.paths cannot be observed/);
+  // The scheduler's paused tick carries the reason.
+  const { queueSchedulerTick } = await import('../lib/core.mjs');
+  assert.match(JSON.stringify((await queueSchedulerTick(root, { ...options, forceDue: true })).reasons), /progress\.paths cannot be observed/);
+});
+
+test('symlinked operator paths and deleted folders resolve like claims', async t => {
+  const { symlink, realpath } = await import('node:fs/promises');
+  const { snapshotWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const real = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-linkws-'))); t.after(() => rm(real, { recursive: true, force: true }));
+  const link = real + '-l'; await symlink(real, link); t.after(() => rm(link, { force: true }));
+  await mkdir(path.join(real, 'src/sub'), { recursive: true });
+  await writeFile(path.join(real, 'src/a.js'), 'a'); await writeFile(path.join(real, 'src/sub/x.js'), 'x');
+  const opts = { paths: [path.join(link, 'src')] };
+  const before = await snapshotWork(link, opts);
+  await utimes(path.join(real, 'src/a.js'), new Date(), new Date());
+  await rm(path.join(real, 'src/sub'), { recursive: true });
+  const after = await snapshotWork(link, opts);
+  assert.deepEqual(await claimedChanges(link, ['src/a.js', 'src/sub/x.js'], before, after, { runStartedMs: 0 }), ['src/sub/x.js'], 'a touch is not a change; a deleted folder is');
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['src/sub/x.js'] }, { root: link, before }), []);
+});
+
+test('in a worktree under runtime/, claimed files are work (the loop runtime itself is not)', async t => {
+  const { claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-wtclaim-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const work = path.join(root, 'runtime/loops/q/worktrees/t1');
+  await mkdir(path.join(work, 'dist'), { recursive: true }); await writeFile(path.join(work, 'dist/out.js'), 'new');
+  await mkdir(path.join(root, 'runtime/loops/q/tasks'), { recursive: true }); await writeFile(path.join(root, 'runtime/loops/q/tasks/cp.json'), '{}');
+  const changed = await claimedChanges(work, ['dist/out.js', path.join(root, 'runtime/loops/q/tasks/cp.json')], null, null, { runStartedMs: 0, runtimeDir: path.join(root, 'runtime'), workRoot: work });
+  assert.deepEqual(changed, ['dist/out.js']);
+});
+
+test('a fresh worktree checkout is not the worker\'s change; a relative symlinked progress path matches claims', async t => {
+  const { symlink, realpath } = await import('node:fs/promises');
+  const { claimedChanges, snapshotWork } = await import('../lib/continuation-progress.mjs');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-fresh-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'README.md'), 'checked out');
+  const observedFromMs = Date.now() + 5000; // the worktree was ready after the checkout
+  assert.deepEqual(await claimedChanges(root, ['README.md'], null, null, { runStartedMs: observedFromMs }), []);
+  await mkdir(path.join(root, 'pkg/src'), { recursive: true }); await writeFile(path.join(root, 'pkg/src/a.js'), 'a');
+  await symlink(path.join(root, 'pkg'), path.join(root, 'app'));
+  const before = await snapshotWork(root, { paths: ['app/src'] });
+  await utimes(path.join(root, 'pkg/src/a.js'), new Date(), new Date());
+  const after = await snapshotWork(root, { paths: ['app/src'] });
+  assert.deepEqual(await claimedChanges(root, ['app/src/a.js'], before, after, { runStartedMs: 0 }), [], 'a touch is not a change');
+});

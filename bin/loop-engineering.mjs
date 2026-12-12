@@ -2242,6 +2242,10 @@ async function runQueueCommand(args) {
     console.log(`${result.queue}: paused since ${result.pausedAt ?? 'unknown'}; run queue-resume to continue`);
   } else if (result.status === 'provider_hold') {
     console.log(`${result.queue}: waiting for the worker's usage limit until ${result.holdUntil}; no task was taken (queue-resume clears the wait)`);
+  } else if (result.status === 'verification_wait') {
+    console.log(`${result.queue}: queued tasks are waiting for their registered local verification; no worker was started`);
+  } else if (result.status === 'progress_unobservable') {
+    console.log(`${result.queue}: ${result.reason}; no task was taken`);
   } else if (!result.processed) {
     console.log(`${result.queue}: no queued tasks`);
   } else {
