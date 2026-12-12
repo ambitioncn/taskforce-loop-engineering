@@ -104,10 +104,10 @@ test('short new work, refusals and questions are not taken for "continue"', asyn
   const { continueProjectRequest } = await import('../lib/core.mjs');
   const spec = { project: 'app' };
   const list = [...items, { id: 'on', title: 'x' }, { id: 'a', title: 'y' }];
-  for (const message of ['走 loop：继续项目，部署', '继续项目，停下', '继续项目吗', '继续 app 项目，跑测试', 'continue the app project, no', '继续项目，上线', 'continue app and deploy it', '继续项目？']) {
+  for (const message of ['走 loop：继续项目，部署', '继续项目，停下', '继续项目吗', '继续 app 项目，跑测试', 'continue the app project, no', '继续项目，上线', 'continue app and deploy it', '继续项目？', '继续项目 ❌', 'continue the project 🛑', '🤔 继续项目']) {
     assert.equal(continueProjectRequest(message, spec, list), null, message);
   }
-  for (const message of ['走 loop：继续项目 app', '走 loop 继续项目 app', '走 loop，继续项目', '请走 loop：继续 app', 'Use Loop Engineering to continue the app project', 'Use Loop Engineering: keep going on app', 'continue with the login page please', '继续做 Order list', '好的，继续项目', 'ok, continue the project', 'continue the project, thanks', '继续项目 👍', 'carry on with the project', 'go ahead and continue the project', '继续完成项目']) {
+  for (const message of ['走 loop：继续项目 app', '走 loop 继续项目 app', '走 loop，继续项目', '请走 loop：继续 app', 'Use Loop Engineering to continue the app project', 'Use Loop Engineering: keep going on app', 'continue with the login page please', '继续做 Order list', '好的，继续项目', 'ok, continue the project', 'continue the project, thanks', '继续项目 👍', 'carry on with the project', 'go ahead and continue the project', '继续完成项目', '谢谢，继续项目', 'thanks, continue the project']) {
     assert.ok(continueProjectRequest(message, spec, list), message);
   }
   assert.equal(continueProjectRequest('keep going on app', spec, list).named, null, 'a filler-word id is not a name');
@@ -168,4 +168,31 @@ test('concurrent "continue" requests start an item once', async (t) => {
   const results = await Promise.all([1, 2, 3, 4].map((n) => route('走 loop：继续项目 app', { sourceMessageId: 'm' + n })));
   assert.equal(results.filter((r) => r.action === 'project_item_started').length, 1, JSON.stringify(results.map((r) => r.action)));
   assert.equal((await inbox()).length, 1);
+});
+
+test('a replaced task\'s notice says the item took over; without --supersede-active nothing is replaced; own waiting questions are pointed to', async (t) => {
+  const { enqueueTask, notifyTerminalTasks } = await import('../lib/core.mjs');
+  const { root, route } = await workspace(t, items);
+  const broad = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  // Routed without --supersede-active: the broad task stays, nothing new starts.
+  const kept = await route('走 loop：继续项目 app', { supersedeActive: false });
+  assert.equal(kept.action, 'project_already_running');
+  const started = await route('走 loop：继续项目 app');
+  assert.equal(started.action, 'project_item_started');
+  assert.deepEqual(started.replacedTaskIds, [broad.task.id]);
+  const canceled = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/canceled', path.basename(broad.file)), 'utf8'));
+  assert.equal(canceled.replacedBy.itemId, 'login');
+  const notices = await notifyTerminalTasks(root, { queue: 'q', dryRun: true, language: 'zh' });
+  const message = notices.results.map((entry) => entry.message ?? '').join('\n');
+  assert.match(message, /由项目条目接手/);
+  assert.doesNotMatch(message, /重新入队：/);
+  // This conversation's own broad task waiting for an answer is not replaced.
+  const { root: root2, route: route2 } = await workspace(t, items);
+  const asking = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  await mkdir(path.join(root2, 'runtime/loops/q/waiting'), { recursive: true });
+  await writeFile(path.join(root2, 'runtime/loops/q/waiting', path.basename(asking.file)), JSON.stringify({ ...asking.task, waitingGateId: 'g2', status: 'needs_human_input' }));
+  await rm(path.join(root2, 'runtime/loops/q/inbox', path.basename(asking.file)));
+  const answer = await route2('走 loop：继续项目 app');
+  assert.equal(answer.action, 'project_waiting_for_answer');
+  assert.equal(answer.gateId, 'g2');
 });

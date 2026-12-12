@@ -30,7 +30,7 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   for (const title of ['one', 'two']) taskIds.push((await enqueueTask(root, { queue: 'q', title, task: `Inspect a local file (${title}), then verify.` })).task.id);
   for (let i = 0; i < 2; i += 1) await runQueueOnce(root, { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const doneFile = path.join(root, 'runtime/loops/q/done', `${taskIds[0]}.json`);
-  await writeFile(doneFile, JSON.stringify({ ...JSON.parse(await readFile(doneFile, 'utf8')), projectId: 'ops', contextHandoffCount: 3 }));
+  await writeFile(doneFile, JSON.stringify({ ...JSON.parse(await readFile(doneFile, 'utf8')), projectId: 'ops', contextHandoffCount: 3, source: { channel: 'feishu', target: 'chat:1', account: 'main', message_id: 'm1' } }));
   // Malformed records do not stop the snapshot.
   await writeFile(path.join(root, 'runtime/loops/q/runs/2026-01-01T00-00-00-000Z_bad.json'), JSON.stringify({ taskId: 42, progress: [null, 'x'], startedAt: 'nope' }));
   await writeFile(path.join(root, 'runtime/loops/q/runs/2026-01-01T00-00-00-001Z_worse.json'), '[1,2');

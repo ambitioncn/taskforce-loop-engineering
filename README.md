@@ -764,7 +764,8 @@ the backlog changes after reconciliation reads it, the write is abandoned
 not enable it on an immutable or generated authoritative backlog source.
 
 An auto-relay project task (relay can carry the project on: autostart, a
-backlog file and an in-progress acceptance ledger) with `projectId` but no
+backlog file and an in-progress acceptance ledger) from a full conversation
+source (channel, target, account and message id) with `projectId` but no
 `backlogItemId` cannot advance an accepted backlog item. After three validated context handoffs by
 default, the fourth stops as `handoff_scope_required`, before the generic
 handoff cap. This is a scope diagnosis, not proof of no code changes: preserve
@@ -785,9 +786,9 @@ full conversation source) now starts a backlog item instead: the next item
 relay would start, or the item the message names (by id or title), as a task
 bound to it, so it relays on when accepted. If only this conversation's own
 broad tasks for the project are going (queued, running or waiting to retry),
-they are stopped and the item takes over; if other work of the project is
-going, nothing new is queued (a task waiting for an answer is
-pointed to); if no item can start, the reply lists why, item by item
+they are stopped and the item takes over (their notice says so; do not
+requeue them); if other work of the project is going, nothing new is queued,
+and a task waiting for an answer is pointed to; if no item can start, the reply lists why, item by item
 (`needs_person`, `dependencies_pending`, `not_ready`, `has_task`, …). Only the
 request itself counts: anything more ("continue app, and deploy", "继续项目，停下",
 a question) is routed as before. Without a project name, the queue's one relay

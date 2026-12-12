@@ -152,7 +152,8 @@ const checkpoint = e.LOOP_CHECKPOINTS_DIR + '/' + e.LOOP_RUN_ID + '.json';
 await writeFile(checkpoint, JSON.stringify({ task_id:e.LOOP_TASK_ID, loop_run_id:e.LOOP_RUN_ID, checkpoint_id:e.LOOP_RUN_ID, status:'in_progress', summary:'local step', blockers:[], verification:['check ' + e.LOOP_SESSION_GENERATION] }));
 await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify({ version:1, taskId:e.LOOP_TASK_ID, runId:e.LOOP_RUN_ID, generation:Number(e.LOOP_SESSION_GENERATION), attempt:Number(e.LOOP_ATTEMPT), reason:'context_budget', checkpoint, summary:'next step', completed:['local check'], remaining:['more work'], evidence:[checkpoint], nextAction:'continue local work', authority:'local only', pendingActions:[], blockers:[] }));`);
     const options = { queue: 'test', dispatcher: `node '${worker}'`, retry: { maxContextHandoffs: 10 }, checkpointPollMs: 0, progressHeartbeatMs: 0 };
-    await enqueueTask(root, { queue: 'test', title: 'unbound', task: 'Continue local project work', projectId: 'p' });
+    const chat = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main', sourceMessageId: 'm1' };
+    await enqueueTask(root, { queue: 'test', title: 'unbound', task: 'Continue local project work', projectId: 'p', ...chat });
     for (let i = 0; i < 3; i++) assert.equal((await runQueueOnce(root, options)).status, 'runtime_interrupted');
     const blocked = await runQueueOnce(root, options);
     assert.equal(blocked.status, 'runtime_blocked');
@@ -165,11 +166,17 @@ await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify({ version:1, taskId:
     await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'planned' }));
     const { readdir } = await import('node:fs/promises');
     for (const file of await readdir(path.join(root, 'runtime/loops/test/inbox'))) await queueCancel(root, 'test', file.replace(/\.json$/, ''));
-    await enqueueTask(root, { queue: 'test', title: 'unbound again', task: 'Continue local project work', projectId: 'p' });
+    await enqueueTask(root, { queue: 'test', title: 'unbound again', task: 'Continue local project work', projectId: 'p', ...chat });
     for (let i = 0; i < 4; i++) {
       const result = await runQueueOnce(root, options);
       assert.equal(result.status, 'runtime_interrupted', JSON.stringify(result.run?.dispatchFailureClassification));
     }
+    // A task from the CLI (no conversation source) is not limited either: no
+    // bound item could be started from its conversation.
+    await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'in_progress' }));
+    for (const file of await readdir(path.join(root, 'runtime/loops/test/inbox'))) await queueCancel(root, 'test', file.replace(/\.json$/, ''));
+    await enqueueTask(root, { queue: 'test', title: 'cli', task: 'Continue local project work', projectId: 'p' });
+    for (let i = 0; i < 4; i++) assert.equal((await runQueueOnce(root, options)).status, 'runtime_interrupted');
     // An item review task is the system's own, never limited as unbound.
     assert.equal(unboundProjectHandoffLimit({ projectId: 'p', itemReview: { project: 'p', item: 'A' }, contextHandoffCount: 9 }, relaySpec, 'test'), null);
   }
