@@ -3,7 +3,7 @@
 // changed), never the task's history; each run records where its time went.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce } from '../lib/core.mjs';
@@ -63,14 +63,20 @@ await write('ready_for_acceptance', 'parser and tests done');
 await delay(700);`);
   const result = await runQueueOnce(root, { queue: 'q', language: 'en', dispatcher: `node '${worker}'`, checkpointPollMs: 25, progressHeartbeatMs: 100, progressSummaryIntervalMs: 500, progressNotifyCommand: `node '${notifier}'` });
   assert.equal(result.status, 'completed');
-  // A summary sent while the run was ending may still be recording: wait for
-  // the ledger to settle before comparing it with the log.
+  // A summary send that started before the run returned is not awaited (by
+  // design): it may log and record after this point. Wait until no send
+  // holds the summary lock and the log and ledger have agreed for a full
+  // second, so a send that was still on its way is counted too.
   const ledgerFile = path.join(root, 'runtime/loops/q/tasks', task.id, 'progress_summary.json');
-  for (let waited = 0; waited < 5000; waited += 50) {
+  let quietSince = null;
+  for (const deadline = Date.now() + 15000; Date.now() < deadline; await delay(50)) {
     const logged = (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.event.phase === 'summary').length;
     const recorded = JSON.parse(await readFile(ledgerFile, 'utf8').catch(() => '{}')).sent ?? 0;
-    if (logged === recorded) break;
-    await delay(50);
+    const sending = await access(ledgerFile + '.lock').then(() => true, () => false);
+    const state = `${logged}:${recorded}`;
+    if (sending || logged !== recorded) { quietSince = null; continue; }
+    if (!quietSince || quietSince.state !== state) quietSince = { state, at: Date.now() };
+    else if (Date.now() - quietSince.at >= 1000) break;
   }
   const sent = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   const steps = sent.filter((entry) => entry.event.phase !== 'summary').map((entry) => `${entry.event.phase}:${entry.event.status}`);
