@@ -154,3 +154,30 @@ process.exit(1);
   assert.match(err.join('\n'), /denied a tool permission: Bash\(git push origin main\)/);
   assert.equal(JSON.parse(out[2]).loopProviderResetAt, new Date(1900000000 * 1000).toISOString());
 });
+
+
+test('a generic 403 is access rejection, not proof of an expired login; an explicit login request stays gated', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'loop-claude-403-'));
+  const binary = path.join(dir, 'mock.mjs');
+  await writeFile(binary, `#!/usr/bin/env node
+for await (const _ of process.stdin) {}
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 403, permission_denials: [], result: process.env.MODE === 'explicit-login' ? 'Please run /login' : 'Failed to authenticate. API Error: 403 Request not allowed' }));
+process.exit(1);
+`);
+  await chmod(binary, 0o700);
+  const out = []; const err = [];
+  const [log, error] = [console.log, console.error];
+  console.log = line => out.push(String(line)); console.error = line => err.push(String(line));
+  try {
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'generic' } }), 1);
+    assert.equal(JSON.parse(out.at(-1)).apiAccessRejected, true);
+    assert.equal(JSON.parse(out.at(-1)).apiErrorStatus, 403);
+    assert.equal(JSON.parse(out.at(-1)).loopProviderInterruption, undefined);
+    assert.match(err.join(' '), /requires human: Claude Code API access was rejected/);
+    assert.doesNotMatch(err.join(' '), /is not logged in or its login expired/);
+    err.length = 0;
+    assert.equal(await runClaudeWorker({ binary, prompt: 'x', cwd: dir, env: { ...process.env, MODE: 'explicit-login' } }), 1);
+    assert.match(err.join(' '), /requires human: Claude Code is not logged in/);
+    assert.equal(JSON.parse(out.at(-1)).apiAccessRejected, undefined);
+  } finally { console.log = log; console.error = error; }
+});
