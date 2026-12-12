@@ -237,3 +237,44 @@ test('the scheduler reports why no task was taken for unobservable configured pa
   assert.equal(tick.outcomeGroup ?? tick.decision?.group ?? 'failure', 'failure');
   assert.match(JSON.stringify(tick), /progress\.paths cannot be observed/);
 });
+
+test('with worktrees, unobservable configured paths pause the queue after one task, keeping the rest queued', async t => {
+  const { realpath } = await import('node:fs/promises');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-wt-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  const g = (...a) => spawnSync('git', ['-C', root, '-c', 'user.email=a@b', '-c', 'user.name=a', ...a]);
+  await mkdir(path.join(root, 'src')); await writeFile(path.join(root, 'src/a.js'), 'tracked content that is too big');
+  await writeFile(path.join(root, 'worker.mjs'), 'process.exit(0)'); await writeFile(path.join(root, '.gitignore'), 'runtime/\n');
+  g('init', '-q'); g('add', '.'); g('commit', '-qm', 'i');
+  for (const n of [1, 2, 3]) await enqueueTask(root, { queue: 'q', title: 't' + n, task: 'do ' + n, taskScope: 'scoped_task' });
+  const options = { queue: 'q', dispatcher: `node '${root}/worker.mjs'`, checkpointPollMs: 0, progressHeartbeatMs: 0, worktree: { enabled: true }, progress: { paths: ['src'], maxBytes: 1 } };
+  for (let i = 0; i < 3; i++) await runQueueOnce(root, options);
+  const status = await queueStatus(root, 'q');
+  assert.equal(status.failed, 1); assert.equal(status.queued, 2); assert.ok(status.paused);
+  assert.match(status.pauseReason ?? '', /progress\.paths cannot be observed/);
+});
+
+test('symlinked operator paths and deleted folders resolve like claims', async t => {
+  const { symlink, realpath } = await import('node:fs/promises');
+  const { snapshotWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const real = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-linkws-'))); t.after(() => rm(real, { recursive: true, force: true }));
+  const link = real + '-l'; await symlink(real, link); t.after(() => rm(link, { force: true }));
+  await mkdir(path.join(real, 'src/sub'), { recursive: true });
+  await writeFile(path.join(real, 'src/a.js'), 'a'); await writeFile(path.join(real, 'src/sub/x.js'), 'x');
+  const opts = { paths: [path.join(link, 'src')] };
+  const before = await snapshotWork(link, opts);
+  await utimes(path.join(real, 'src/a.js'), new Date(), new Date());
+  await rm(path.join(real, 'src/sub'), { recursive: true });
+  const after = await snapshotWork(link, opts);
+  assert.deepEqual(await claimedChanges(link, ['src/a.js', 'src/sub/x.js'], before, after, { runStartedMs: 0 }), ['src/sub/x.js'], 'a touch is not a change; a deleted folder is');
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['src/sub/x.js'] }, { root: link, before }), []);
+});
+
+test('in a worktree under runtime/, claimed files are work (the loop runtime itself is not)', async t => {
+  const { claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-wtclaim-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const work = path.join(root, 'runtime/loops/q/worktrees/t1');
+  await mkdir(path.join(work, 'dist'), { recursive: true }); await writeFile(path.join(work, 'dist/out.js'), 'new');
+  await mkdir(path.join(root, 'runtime/loops/q/tasks'), { recursive: true }); await writeFile(path.join(root, 'runtime/loops/q/tasks/cp.json'), '{}');
+  const changed = await claimedChanges(work, ['dist/out.js', path.join(root, 'runtime/loops/q/tasks/cp.json')], null, null, { runStartedMs: 0, runtimeDir: path.join(root, 'runtime'), workRoot: work });
+  assert.deepEqual(changed, ['dist/out.js']);
+});
