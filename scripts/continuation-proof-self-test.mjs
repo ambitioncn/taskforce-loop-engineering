@@ -148,3 +148,45 @@ test('incomplete registered observation stops before starting a worker instead o
   await assert.rejects(readFile(path.join(root,'was-run')),e=>e.code==='ENOENT');
   assert.notEqual(r.status,'project_in_progress');
 });
+
+test('without configured paths, a large workspace still dispatches: git looks only at changed files, elsewhere unknown is not failure', async t => {
+  const { truncate, readdir } = await import('node:fs/promises');
+  // git: a big ignored folder (a virtualenv) is not read at all.
+  {
+    const { root, options } = await fixture(t, `await writeFile('was-run','yes');const fields={status:'in_progress',files_changed:[]};`);
+    assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+    await mkdir(path.join(root, '.venv')); await writeFile(path.join(root, '.gitignore'), '.venv\n');
+    await writeFile(path.join(root, '.venv/big.bin'), ''); await truncate(path.join(root, '.venv/big.bin'), 140 * 1024 * 1024);
+    const r = await runQueueOnce(root, options);
+    assert.notEqual(r.status, 'runtime_error', JSON.stringify(r.error ?? r.status));
+    assert.equal(await readFile(path.join(root, 'was-run'), 'utf8'), 'yes');
+  }
+  // Not git and too large to observe: the run goes ahead; the snapshot is unknown.
+  {
+    const { root, options } = await fixture(t, `await writeFile('was-run','yes');const fields={status:'in_progress',files_changed:[]};`);
+    await writeFile(path.join(root, 'big.bin'), ''); await truncate(path.join(root, 'big.bin'), 40 * 1024 * 1024);
+    const r = await runQueueOnce(root, options);
+    assert.notEqual(r.status, 'runtime_error', JSON.stringify(r.error ?? r.status));
+    assert.equal(await readFile(path.join(root, 'was-run'), 'utf8'), 'yes');
+    // The before-snapshot is removed when the run ends.
+    const taskDirs = await readdir(path.join(root, 'runtime/loops/q/tasks'));
+    for (const dir of taskDirs) assert.ok(!(await readdir(path.join(root, 'runtime/loops/q/tasks', dir))).some((name) => name.endsWith('.work-before.json')));
+  }
+});
+
+test('LOOP_ROOT stays the workspace root; the observed folder is LOOP_WORK_ROOT', async t => {
+  const { root, options } = await fixture(t, `await writeFile('env.json',JSON.stringify({root:process.env.LOOP_ROOT,work:process.env.LOOP_WORK_ROOT,snap:process.env.LOOP_WORK_SNAPSHOT_FILE}));const fields={status:'in_progress',files_changed:[]};`);
+  await runQueueOnce(root, options);
+  const env = JSON.parse(await readFile(path.join(root, 'env.json'), 'utf8'));
+  assert.equal(env.root, root);
+  assert.equal(env.work, root);
+  assert.ok(env.snap);
+});
+
+test('acceptance review fails annotated paths but only notes a plain path that does not resolve', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-lenient-')); t.after(() => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['src/app.js'] }, { root, strict: false }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['src/app.js'] }, { root })).length, 1, 'the worker preflight still asks for exact paths');
+  assert.equal((await filesChangedErrors({ files_changed: ['src/app.js (new)'] }, { root, strict: false })).length, 1);
+  assert.equal((await filesChangedErrors({ files_changed: 'src/app.js' }, { root, strict: false })).length, 1);
+});

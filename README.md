@@ -2004,19 +2004,27 @@ provider holds, queue locks and existing FIFO ordering still take precedence.
 
 `files_changed` contains exact file paths, never annotations or digests; use
 `summary` and `verification` for prose. The current-run clock/protocol preflight
-and post-dispatch reviewer both reject unresolved paths. Only current
+asks the worker to fix any path that does not resolve to a file (paths resolve
+from the observed work folder, `LOOP_WORK_ROOT`). The post-dispatch reviewer
+fails malformed entries and annotated paths (`app.js (new)`); a plain path that
+does not resolve is not counted as a change but does not fail the review (it
+may be relative to a project folder). Only current
 submissions are checked: historical bytes are not normalized or retroactively
 rejected. Deleted files need a runner-observed prior file. A preflight is not
 business acceptance.
 
-Continuation progress uses content, not mtimes. Git fingerprints hash file
-content/mode rather than status timestamps. Non-Git queues can register
+Continuation progress uses content, not mtimes. In a git checkout the runner
+hashes HEAD plus the content of each changed or untracked file (up to 5,000
+files / 128 MiB; ignored folders such as a virtualenv are not read). Elsewhere it
+takes a small bounded snapshot (5,000 files / 32 MiB) used only for the files a
+checkpoint claims. An observation that cannot complete is unknown: the run goes
+ahead and claimed files are judged as before. Non-Git queues can register
 operator-owned `progress: {"paths":["src","tests"]}` in their queue config or
 `<queue>.local.json`; those roots are frozen before dispatch and compared after.
 Relative paths must stay inside the work root; explicit operator-owned absolute roots may register an external repository. Observation is bounded (20,000 files /
 128 MiB maximum) and ignores `.git`, `node_modules`, `runtime`, `dist`, `.next`,
-`.cache` and `evidence` directories. Incomplete observation never proves a
-change. Without registered roots, declared changes are compared against the
+`.cache` and `evidence` directories. Incomplete observation of registered
+roots never proves a change and stops before a paid run. Without registered roots, declared changes are compared against the
 runner's before/after content observations. Touching a file, reprinting logs
 or adding checkpoint metadata is not progress. Independently reviewed, newly
 accepted **bound milestone IDs** of previously observed unaccepted phases also count, so an evidence-only closure does

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Continuation progress is measured by content, not modification times: in a git checkout, HEAD plus the content of changed and untracked files; with operator-configured `progress.paths` (queue config or `<queue>.local.json`), a bounded snapshot of those paths; elsewhere a small bounded snapshot used for claimed files. Touching a file or re-recording evidence is not progress; a newly accepted, previously observed milestone is. An observation that cannot complete is unknown and the run goes ahead, except for configured paths, which stop before a paid run. The worker sees the observed folder as `LOOP_WORK_ROOT` (`LOOP_ROOT` stays the workspace root).
+- `files_changed`: the worker's preflight asks for exact existing file paths (or deletions the runner observed); acceptance review fails malformed entries and annotated paths, and does not count a plain path that does not resolve.
+- Registered native supervised verification: an unfinished checkpoint may declare `verification_wait: {receipt}`; while the receipt is running with its original deadline, unchanged inputs and an active unit, the task waits without starting a worker and other tasks run. It never counts as acceptance or extends a deadline.
+- Claude Code worker: a 403 from the API is reported as rejected access (a person checks the account), not as an expired login.
+
 ## 0.16.24 - 2026-12-11
 
 - Context handoffs: workers write the handoff with a checked writer (`scripts/context-handoff.mjs --draft <draft.json> --write`) that fills the fixed identity fields and `reason: context_budget`, verifies the checkpoint binding (a relative checkpoint path resolves from the workspace root, as in the runner, not from the worker's directory; dispatchers now receive `LOOP_ROOT` in every mode, not only with worktrees), verification and the 16 KiB bound, and publishes atomically; `--check` is read-only. The prompt's command carries the run's IDs and paths, so it also works for an OpenClaw agent (whose tools do not see the runner's environment); if it cannot run at all, the worker writes the schema directly and the runner validates it as before. A handoff that stops for a person (blockers, uncertain external actions via `--external-pending`, a blocked checkpoint) needs no new verification. Running local tests belong in `remaining`/`evidence`/`nextAction`, never `pendingActions`.

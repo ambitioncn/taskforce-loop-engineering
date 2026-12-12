@@ -207,7 +207,7 @@ test('idle is measured, not claimed: in git a run that changes nothing is idle w
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
   const statuses = [];
   for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['needs_revision', 'empty', 'empty'], 'nonexistent files_changed entries are now rejected immediately, rather than silently becoming idle');
+  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], 'a plain nonexistent entry is not a change (the preflight flags it; review does not fail it)');
 });
 
 test('a task stopped while waiting on an authorization raises its gate', async () => {
