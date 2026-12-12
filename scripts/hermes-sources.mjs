@@ -79,6 +79,8 @@ if (command === 'route') {
   // Hermes has one account per platform: without it a question the task asks
   // could not become a gate (gates need a complete source binding).
   const account = rest.includes('--source-account') ? [] : ['--source-account', 'hermes'];
+  // A message id completes the source (relay needs it to carry a project on).
+  if (!rest.includes('--source-message-id')) account.push('--source-message-id', 'hermes-' + Date.now() + '-' + process.pid);
   const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
