@@ -251,6 +251,13 @@ test('with worktrees, unobservable configured paths pause the queue after one ta
   const status = await queueStatus(root, 'q');
   assert.equal(status.failed, 1); assert.equal(status.queued, 2); assert.ok(status.paused);
   assert.match(status.pauseReason ?? '', /progress\.paths cannot be observed/);
+  // The failed task's notice says the queue is paused and what to do.
+  const failedFile = (await (await import('node:fs/promises')).readdir(path.join(root, 'runtime/loops/q/failed'))).find((n) => n.endsWith('.json'));
+  const failedTask = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/failed', failedFile), 'utf8'));
+  assert.match(failedTask.queuePausedReason ?? '', /progress\.paths cannot be observed/);
+  // The scheduler's paused tick carries the reason.
+  const { queueSchedulerTick } = await import('../lib/core.mjs');
+  assert.match(JSON.stringify((await queueSchedulerTick(root, { ...options, forceDue: true })).reasons), /progress\.paths cannot be observed/);
 });
 
 test('symlinked operator paths and deleted folders resolve like claims', async t => {
@@ -277,4 +284,19 @@ test('in a worktree under runtime/, claimed files are work (the loop runtime its
   await mkdir(path.join(root, 'runtime/loops/q/tasks'), { recursive: true }); await writeFile(path.join(root, 'runtime/loops/q/tasks/cp.json'), '{}');
   const changed = await claimedChanges(work, ['dist/out.js', path.join(root, 'runtime/loops/q/tasks/cp.json')], null, null, { runStartedMs: 0, runtimeDir: path.join(root, 'runtime'), workRoot: work });
   assert.deepEqual(changed, ['dist/out.js']);
+});
+
+test('a fresh worktree checkout is not the worker\'s change; a relative symlinked progress path matches claims', async t => {
+  const { symlink, realpath } = await import('node:fs/promises');
+  const { claimedChanges, snapshotWork } = await import('../lib/continuation-progress.mjs');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'proof-fresh-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'README.md'), 'checked out');
+  const observedFromMs = Date.now() + 5000; // the worktree was ready after the checkout
+  assert.deepEqual(await claimedChanges(root, ['README.md'], null, null, { runStartedMs: observedFromMs }), []);
+  await mkdir(path.join(root, 'pkg/src'), { recursive: true }); await writeFile(path.join(root, 'pkg/src/a.js'), 'a');
+  await symlink(path.join(root, 'pkg'), path.join(root, 'app'));
+  const before = await snapshotWork(root, { paths: ['app/src'] });
+  await utimes(path.join(root, 'pkg/src/a.js'), new Date(), new Date());
+  const after = await snapshotWork(root, { paths: ['app/src'] });
+  assert.deepEqual(await claimedChanges(root, ['app/src/a.js'], before, after, { runStartedMs: 0 }), [], 'a touch is not a change');
 });
