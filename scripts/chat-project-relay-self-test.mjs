@@ -10,15 +10,16 @@ import { routeLoopMessage } from '../lib/core.mjs';
 const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main', sourceMessageId: 'm1' };
 const ready = { status: 'ready', autoRun: true, scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false };
 
-async function workspace(t, items, { autostart = true, projects = ['app'] } = {}) {
+async function workspace(t, items, { autostart = true, projects = ['app'], ledger = { status: 'in_progress' } } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'chat-relay-')); t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
   await mkdir(path.join(root, 'state'), { recursive: true });
   for (const project of projects) {
-    await writeFile(path.join(root, `configs/loops/projects/${project}.json`), JSON.stringify({ schemaVersion: 1, project, type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard', ...(autostart ? { autostart: true } : {}) }], backlogSource: `state/${project}-backlog.json` }));
+    await writeFile(path.join(root, `configs/loops/projects/${project}.json`), JSON.stringify({ schemaVersion: 1, project, type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard', ...(autostart ? { autostart: true } : {}) }], backlogSource: `state/${project}-backlog.json`, acceptanceLedger: `state/${project}-ledger.json` }));
+    if (ledger) await writeFile(path.join(root, `state/${project}-ledger.json`), JSON.stringify(ledger));
     await writeFile(path.join(root, `state/${project}-backlog.json`), JSON.stringify({ items }));
   }
-  const route = (message) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source });
+  const route = (message, extra = {}) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source, ...extra });
   const inbox = async () => Promise.all((await readdir(path.join(root, 'runtime/loops/q/inbox')).catch(() => [])).map(async (f) => JSON.parse(await readFile(path.join(root, 'runtime/loops/q/inbox', f), 'utf8'))));
   return { root, route, inbox };
 }
@@ -85,4 +86,66 @@ test('projects whose relay does not run on the queue are routed as before', asyn
   const { route, inbox } = await workspace(t, items, { autostart: false });
   assert.equal((await route('走 loop：继续项目 app')).action, 'enqueued');
   assert.equal((await inbox())[0].backlogItemId, undefined);
+});
+
+test('relay must be able to carry the item on: an in-progress ledger and a full source, else routed as before', async (t) => {
+  for (const ledger of [null, { status: 'planned' }]) {
+    const { route, inbox } = await workspace(t, items, { ledger });
+    assert.equal((await route('走 loop：继续项目 app')).action, 'enqueued', JSON.stringify(ledger));
+    assert.equal((await inbox())[0].backlogItemId, undefined);
+  }
+  const { route } = await workspace(t, items);
+  assert.equal((await route('走 loop：继续项目 app', { sourceMessageId: undefined })).action, 'enqueued', 'no message id');
+  const done = await workspace(t, items, { ledger: { status: 'accepted' } });
+  assert.equal((await done.route('走 loop：继续项目 app')).action, 'project_complete');
+});
+
+test('short new work, refusals and questions are not taken for "continue"', async () => {
+  const { continueProjectRequest } = await import('../lib/core.mjs');
+  const spec = { project: 'app' };
+  const list = [...items, { id: 'on', title: 'x' }, { id: 'a', title: 'y' }];
+  for (const message of ['走 loop：继续项目，部署', '继续项目，停下', '继续项目吗', '继续 app 项目，跑测试', 'continue the app project, no', '继续项目，上线', 'continue app and deploy it', '继续项目？']) {
+    assert.equal(continueProjectRequest(message, spec, list), null, message);
+  }
+  for (const message of ['走 loop：继续项目 app', '走 loop 继续项目 app', '走 loop，继续项目', '请走 loop：继续 app', 'Use Loop Engineering to continue the app project', 'Use Loop Engineering: keep going on app', 'continue with the login page please', '继续做 Order list']) {
+    assert.ok(continueProjectRequest(message, spec, list), message);
+  }
+  assert.equal(continueProjectRequest('keep going on app', spec, list).named, null, 'a filler-word id is not a name');
+  assert.equal(continueProjectRequest('continue a project', spec, list), null, '"a" is not an item and not the project');
+});
+
+test('"continue" replaces this conversation\'s broad task with the item; a waiting question is pointed to', async (t) => {
+  const { root, route, inbox } = await workspace(t, items);
+  // This conversation's broad project task, queued between runs.
+  const { enqueueTask } = await import('../lib/core.mjs');
+  const broad = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  const inboxDir = path.join(root, 'runtime/loops/q/inbox');
+  const broadFile = path.join(inboxDir, path.basename(broad.file));
+  await writeFile(broadFile, JSON.stringify({ ...JSON.parse(await readFile(broadFile, 'utf8')), projectContinuedAt: 'x', status: 'queued', transitions: [{ type: 'project_continued' }] }));
+  await mkdir(path.join(root, 'runtime/loops/q/active'), { recursive: true });
+  await rename(broadFile, path.join(root, 'runtime/loops/q/active', path.basename(broad.file)));
+  const replaced = await route('走 loop：继续项目 app');
+  assert.equal(replaced.action, 'supersede_requested', JSON.stringify(replaced));
+  assert.equal(replaced.itemStarted, 'login');
+  assert.equal((await inbox()).find((task) => task.backlogItemId === 'login')?.supersedesTaskId, broad.task.id);
+  // Another conversation's running project task is left alone.
+  const other = await route('走 loop：继续项目 app', { sourceTarget: 'chat:2' });
+  assert.equal(other.action, 'project_already_running');
+  // A task waiting for an answer: point to the question.
+  const { root: root2, route: route2 } = await workspace(t, items);
+  const waiting = await enqueueTask(root2, { queue: 'q', title: 'item', task: '[project-relay:app/login]\nx', projectId: 'app', backlogItemId: 'login', ...source });
+  await mkdir(path.join(root2, 'runtime/loops/q/waiting'), { recursive: true });
+  const waitingFile = path.join(root2, 'runtime/loops/q/waiting', path.basename(waiting.file));
+  await writeFile(waitingFile, JSON.stringify({ ...waiting.task, waitingGateId: 'g1', status: 'needs_human_input' }));
+  await rm(path.join(root2, 'runtime/loops/q/inbox', path.basename(waiting.file)));
+  const asked = await route2('走 loop：继续项目 app');
+  assert.equal(asked.action, 'project_waiting_for_answer');
+  assert.equal(asked.gateId, 'g1');
+});
+
+test('concurrent "continue" requests start an item once', async (t) => {
+  const { route, inbox } = await workspace(t, items);
+  const results = await Promise.all([1, 2, 3, 4].map((n) => route('走 loop：继续项目 app', { sourceMessageId: 'm' + n })));
+  assert.equal(results.filter((r) => r.action === 'project_item_started').length, 1, JSON.stringify(results.map((r) => r.action)));
+  assert.equal((await inbox()).length, 1);
 });

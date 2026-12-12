@@ -365,7 +365,10 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
     itemRefused: text(language, 'Item decision not recorded:', '没有记录对条目的决定：'),
     itemStarted: text(language, 'Started project item', '已开始项目条目'),
     projectRunning: text(language, 'The project already has work going; nothing new was queued.', '项目已经在进行，没有新建任务。'),
-    projectNothing: text(language, 'No project item can start automatically now; see the details.', '项目现在没有可以自动开始的条目，详见说明。'),
+    projectNothing: text(language, 'No project item can start automatically now:', '项目现在没有可以自动开始的条目：'),
+    projectComplete: text(language, 'The project is already complete; nothing was queued.', '项目已经完成，没有新建任务。'),
+    projectAmbiguous: text(language, 'The message names more than one backlog item; name one.', '消息里提到了不止一个条目，请只说一个。'),
+    projectWaiting: text(language, 'A project task is waiting for your answer; answer it to continue.', '项目有任务在等你回答问题，回答后会继续。'),
     amendmentRefused: text(language, 'Not amended: the newest task from this conversation is waiting for an answer, or was canceled or replaced. Answer its question, or send a new request.', '没有补充：这个会话最新的任务正在等待回答，或已被取消或替换。请先回答它的问题，或者发一个新的请求。'),
     notQueued: text(language, 'Not queued: the router did not read this as an explicit Loop Engineering request. If the user did ask for Loop Engineering, run route again with the message starting with "Use Loop Engineering:"; otherwise handle it directly.', '未入队：路由没有把这条消息识别为明确的 Loop Engineering 请求。如果用户确实要求走 loop，请在消息开头加上"走 loop："后重新运行 route；否则直接处理。')
   };
@@ -406,7 +409,7 @@ if (command === 'route') {
   const messageIndex = rest.indexOf('--message'); const message = messageIndex >= 0 ? String(rest[messageIndex + 1] || '') : '';
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
   // Report what the router did: it queues only explicit loop requests.
-  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', '--message', message, '--json'], true);
+  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', '--source-message-id', 'workbuddy-' + Date.now() + '-' + process.pid, '--message', message, '--json'], true);
   let result = null;
   try { result = JSON.parse(routed.stdout); } catch {}
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
@@ -416,7 +419,7 @@ if (command === 'route') {
       item_decided: messages.itemDecided + ' ' + (result.item ?? '') + ': ' + (result.state ?? ''), item_decision_refused: messages.itemRefused + ' ' + (result.reason ?? ''),
       project_item_started: messages.itemStarted + ' ' + (result.itemId ?? ''), project_already_running: messages.projectRunning,
       project_no_startable_item: messages.projectNothing + ' ' + JSON.stringify(result.waiting ?? {}), project_item_not_startable: messages.projectNothing + ' ' + (result.itemId ?? '') + ': ' + (result.reason ?? ''),
-      project_complete: messages.projectNothing, project_all_items_complete: messages.projectNothing, project_item_ambiguous: messages.projectNothing }[result.action];
+      project_complete: messages.projectComplete, project_all_items_complete: messages.projectComplete, project_item_ambiguous: messages.projectAmbiguous, project_waiting_for_answer: messages.projectWaiting + ' ' + (result.gateId ?? '') }[result.action];
     if (rest.includes('--json')) console.log(JSON.stringify(note ? { ...result, message: note } : result, null, 2));
     else {
       if (result.action === 'summarize') console.log(JSON.stringify(result.summaries ?? [], null, 2));

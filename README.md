@@ -763,8 +763,9 @@ the backlog changes after reconciliation reads it, the write is abandoned
 (`conflict: true`) instead of overwriting the newer version. It does not change the project acceptance ledger or requirement matrix. Do
 not enable it on an immutable or generated authoritative backlog source.
 
-An auto-relay project task with `projectId` but no `backlogItemId` cannot
-advance an accepted backlog item. After three validated context handoffs by
+An auto-relay project task (relay can carry the project on: autostart, a
+backlog file and an in-progress acceptance ledger) with `projectId` but no
+`backlogItemId` cannot advance an accepted backlog item. After three validated context handoffs by
 default, the fourth stops as `handoff_scope_required`, before the generic
 handoff cap. This is a scope diagnosis, not proof of no code changes: preserve
 its checkpoints, bind a bounded successor to a real item, and require
@@ -779,15 +780,17 @@ bodies (the unbound warning only for projects whose relay runs on the queue).
 A warning does not accept work or authorize external action.
 
 Such broad tasks usually came from a conversation saying "continue the
-project". In a project whose relay runs on the queue, that request now starts
-a backlog item instead: the next item relay would start, or the item the
-message names (by id or title), as a task bound to it, so it relays on when
-accepted. If the project already has work going, nothing new is queued; if no
-item can start, the reply lists why, item by item (`needs_person`,
-`dependencies_pending`, `not_ready`, `has_task`, …). A message that also
-describes new work ("continue app, and add an export") is routed as before.
-Without a project name, the queue's one relay project is meant when the message
-says "project" or names an item.
+project". In a project whose relay runs on the queue, that request (with a
+full conversation source) now starts a backlog item instead: the next item
+relay would start, or the item the message names (by id or title), as a task
+bound to it, so it relays on when accepted. If this conversation's own broad
+task for the project is running, the item replaces it; if other work of the
+project is going, nothing new is queued (a task waiting for an answer is
+pointed to); if no item can start, the reply lists why, item by item
+(`needs_person`, `dependencies_pending`, `not_ready`, `has_task`, …). Only the
+request itself counts: anything more ("continue app, and deploy", "继续项目，停下",
+a question) is routed as before. Without a project name, the queue's one relay
+project is meant when the message says "project" or names an item.
 
 ## Observability
 
