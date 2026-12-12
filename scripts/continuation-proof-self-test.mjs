@@ -144,9 +144,11 @@ test('incomplete registered observation stops before starting a worker instead o
   await mkdir(path.join(root,'src'));await writeFile(path.join(root,'src/large.js'),'too large');
   options.progress={paths:['src'],maxBytes:1};
   const r=await runQueueOnce(root,options);
-  assert.equal(r.run.dispatchAttempts.length,0);
+  assert.equal(r.status,'progress_unobservable',JSON.stringify(r));
   await assert.rejects(readFile(path.join(root,'was-run')),e=>e.code==='ENOENT');
-  assert.notEqual(r.status,'project_in_progress');
+  // No task is taken (or failed): it waits in the inbox until the config is fixed.
+  assert.equal((await queueStatus(root,'q')).queued,1);
+  assert.equal((await queueStatus(root,'q')).failed??0,0);
 });
 
 test('without configured paths, a large workspace still dispatches: git looks only at changed files, elsewhere unknown is not failure', async t => {
@@ -189,4 +191,24 @@ test('acceptance review fails annotated paths but only notes a plain path that d
   assert.equal((await filesChangedErrors({ files_changed: ['src/app.js'] }, { root })).length, 1, 'the worker preflight still asks for exact paths');
   assert.equal((await filesChangedErrors({ files_changed: ['src/app.js (new)'] }, { root, strict: false })).length, 1);
   assert.equal((await filesChangedErrors({ files_changed: 'src/app.js' }, { root, strict: false })).length, 1);
+});
+
+test('claims the observation cannot see count as before: ignored output, another repository', async t => {
+  const elsewhere = await mkdtemp(path.join(tmpdir(), 'proof-elsewhere-')); t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const { root, options } = await fixture(t, `await mkdir('dist',{recursive:true});await writeFile('dist/out.js',s.checkpoint_id);await writeFile(${JSON.stringify(elsewhere)}+'/part.js',s.checkpoint_id);const fields={status:'in_progress',files_changed:['dist/out.js',${JSON.stringify(elsewhere)}+'/part.js']};`);
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  await writeFile(path.join(root, '.gitignore'), 'dist\nworker.mjs\n');
+  for (let i = 0; i < 4; i++) assert.equal((await runQueueOnce(root, options)).status, 'project_in_progress');
+});
+
+test('deleting a clean tracked file is a proven deletion in git', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'proof-delete-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => spawnSync('git', ['-C', root, ...args]);
+  git('init', '-q'); await writeFile(path.join(root, 'old.js'), 'x');
+  git('add', 'old.js'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-qm', 'init');
+  const { observeWork } = await import('../lib/continuation-progress.mjs');
+  const before = await observeWork(root);
+  await rm(path.join(root, 'old.js'));
+  assert.deepEqual(await filesChangedErrors({ files_changed: ['old.js'] }, { root, before }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['never.js'] }, { root, before })).length, 1);
 });

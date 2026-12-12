@@ -253,8 +253,12 @@ test('registered work outside the workspace counts by content rather than a clai
   await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
   const statuses = [];
-  for (let i = 0; i < 4; i += 1) statuses.push((await box.run({ progress: { paths: [elsewhere] } })).status);
+  for (let i = 0; i < 4; i += 1) statuses.push((await box.run()).status);
   assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
+  // With the other repository registered, its content decides.
+  const registered = [];
+  for (let i = 0; i < 2; i += 1) registered.push((await box.run({ progress: { paths: [elsewhere] } })).status);
+  assert.deepEqual(registered, ['project_in_progress', 'project_in_progress']);
 });
 
 test('a stopped runner leaves the task for the next run: no failure, no retry, no surviving worker', { skip: process.platform === 'win32' }, async () => {

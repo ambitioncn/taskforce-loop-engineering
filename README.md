@@ -2018,13 +2018,18 @@ hashes HEAD plus the content of each changed or untracked file (up to 5,000
 files / 128 MiB; ignored folders such as a virtualenv are not read). Elsewhere it
 takes a small bounded snapshot (5,000 files / 32 MiB) used only for the files a
 checkpoint claims. An observation that cannot complete is unknown: the run goes
-ahead and claimed files are judged as before. Non-Git queues can register
+ahead and claimed files are judged as before. A claimed file the observation
+cannot see (output git ignores, another repository, a nested repository, a
+skipped folder) also counts as before, when it was modified during the run; a
+claimed file the observation covers counts only when its content changed. In
+git, deleting a clean tracked file is a proven deletion. Non-Git queues can register
 operator-owned `progress: {"paths":["src","tests"]}` in their queue config or
 `<queue>.local.json`; those roots are frozen before dispatch and compared after.
 Relative paths must stay inside the work root; explicit operator-owned absolute roots may register an external repository. Observation is bounded (20,000 files /
 128 MiB maximum) and ignores `.git`, `node_modules`, `runtime`, `dist`, `.next`,
 `.cache` and `evidence` directories. Incomplete observation of registered
-roots never proves a change and stops before a paid run. Without registered roots, declared changes are compared against the
+roots never proves a change: the queue takes no task (status
+`progress_unobservable`, tasks stay queued) until the paths or limits are fixed. Without registered roots, declared changes are compared against the
 runner's before/after content observations. Touching a file, reprinting logs
 or adding checkpoint metadata is not progress. Independently reviewed, newly
 accepted **bound milestone IDs** of previously observed unaccepted phases also count, so an evidence-only closure does
