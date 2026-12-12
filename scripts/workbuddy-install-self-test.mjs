@@ -485,7 +485,8 @@ for (const how of ['signal', 'uninstall']) test(`a running worker is stopped whe
   // Like launchd: the tick runs as the leader of its own process group.
   const tick = spawn(process.execPath, [path.join(box.root, 'scripts/loops/workbuddy-loop.mjs'), 'scheduler-tick', '--json', '--force-due'], { cwd: box.root, env: { ...process.env, ...box.env, MOCK_SLOW_PID_FILE: pidFile }, detached: true, stdio: 'ignore' });
   const closed = new Promise((resolve) => tick.on('close', resolve));
-  assert.ok(await waitFor(() => exists(pidFile)), 'the worker started');
+  // The pid file can exist before its content is written: wait for a pid.
+  assert.ok(await waitFor(async () => Number(await readFile(pidFile, 'utf8').catch(() => '')) > 0), 'the worker started');
   const worker = Number(await readFile(pidFile, 'utf8'));
   assert.ok(alive(worker));
   if (how === 'signal') process.kill(-tick.pid, 'SIGTERM');

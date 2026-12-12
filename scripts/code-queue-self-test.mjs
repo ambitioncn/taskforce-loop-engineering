@@ -54,9 +54,11 @@ async function runTask(root, options, dispatcher) {
   return runQueueOnce(root, { ...options, dispatcher, checkpointPollMs: 0, progressHeartbeatMs: 0 });
 }
 
+// Waits until the file exists and has content: a writer creates the file
+// before it writes, so an empty read can be seen in between.
 async function waitFor(file, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
-  while (!(await present(file))) {
+  while (!(await readFile(file, 'utf8').catch(() => ''))) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${file}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
