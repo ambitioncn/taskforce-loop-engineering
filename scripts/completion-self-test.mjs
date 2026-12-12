@@ -36,7 +36,7 @@ const { mkdir } = await import('node:fs/promises');
 for (const file of ((${fields})(tick) ?? {}).files_changed ?? []) { await mkdir(path.dirname(path.resolve(file)), { recursive: true }); await writeFile(path.resolve(file), 'tick ' + tick); }
 `);
   const options = { queue: 'cq', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0, retry };
-  const run = async () => runQueueOnce(root, options);
+  const run = async (extra = {}) => runQueueOnce(root, { ...options, ...extra });
   const where = async (taskId) => {
     const found = [];
     for (const dir of ['inbox', 'active', 'done', 'failed']) {
@@ -207,7 +207,7 @@ test('idle is measured, not claimed: in git a run that changes nothing is idle w
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
   const statuses = [];
   for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review']);
+  assert.deepEqual(statuses, ['needs_revision', 'empty', 'empty'], 'nonexistent files_changed entries are now rejected immediately, rather than silently becoming idle');
 });
 
 test('a task stopped while waiting on an authorization raises its gate', async () => {
@@ -244,7 +244,7 @@ test('a checkpoint asking for a human review stops the task for review instead o
   }
 });
 
-test('work outside the workspace counts: a claimed file the run modified is progress even in git', async () => {
+test('registered work outside the workspace counts by content rather than a claimed mtime', async () => {
   const { execFileSync } = await import('node:child_process');
   const elsewhere = await mkdtemp(path.join(tmpdir(), 'loop-elsewhere-'));
   const box = await setup(`(tick) => ({ files_changed: [${JSON.stringify(elsewhere)} + '/part' + tick + '.js'], project_completion: { status: 'in_progress' } })`);
@@ -253,7 +253,7 @@ test('work outside the workspace counts: a claimed file the run modified is prog
   await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
   const statuses = [];
-  for (let i = 0; i < 4; i += 1) statuses.push((await box.run()).status);
+  for (let i = 0; i < 4; i += 1) statuses.push((await box.run({ progress: { paths: [elsewhere] } })).status);
   assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
 });
 

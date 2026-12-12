@@ -45,7 +45,9 @@ async function fixture(exit = 0) {
     JSON.stringify({
       root,
       task_id: "fixture",
-      unit: "fixture-not-started",
+      unit: null, // No live unit is claimed by this non-launching fixture.
+      started_at: new Date().toISOString(),
+      deadline_at: new Date(Date.now() + 60000).toISOString(),
       config,
       config_sha256: sha(await readFile(cfg)),
       dir: path.dirname(receipt),
@@ -63,6 +65,7 @@ test("missing/running is never success; unrelated tasks opt out", async () => {
   const { root } = await fixture();
   assert.equal((await supervisedStatus(root, "fixture")).ok, false);
   assert.equal((await supervisedStatus(root, "fixture")).status, "running");
+  assert.equal((await supervisedStatus(root, "fixture")).wait_verified, false, "unknown process state never grants a continuation wait exemption");
   assert.equal((await supervisedStatus(root, "other")).enabled, false);
 });
 test("actual nonzero exit defeats printed green output", async () => {

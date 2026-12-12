@@ -1998,3 +1998,39 @@ Early heartbeats only shorten a stale later deadline; they never slide this
 absolute deadline forward or delay an already earlier wakeup. Missing/mismatched
 run proof and ordinary runtime exceptions do not get this fast path. Pause,
 provider holds, queue locks and existing FIFO ordering still take precedence.
+
+
+### Continuation proof and exact checkpoint paths
+
+`files_changed` contains exact file paths, never annotations or digests; use
+`summary` and `verification` for prose. The current-run clock/protocol preflight
+and post-dispatch reviewer both reject unresolved paths. Only current
+submissions are checked: historical bytes are not normalized or retroactively
+rejected. Deleted files need a runner-observed prior file. A preflight is not
+business acceptance.
+
+Continuation progress uses content, not mtimes. Git fingerprints hash file
+content/mode rather than status timestamps. Non-Git queues can register
+operator-owned `progress: {"paths":["src","tests"]}` in their queue config or
+`<queue>.local.json`; those roots are frozen before dispatch and compared after.
+Relative paths must stay inside the work root; explicit operator-owned absolute roots may register an external repository. Observation is bounded (20,000 files /
+128 MiB maximum) and ignores `.git`, `node_modules`, `runtime`, `dist`, `.next`,
+`.cache` and `evidence` directories. Incomplete observation never proves a
+change. Without registered roots, declared changes are compared against the
+runner's before/after content observations. Touching a file, reprinting logs
+or adding checkpoint metadata is not progress. Independently reviewed, newly
+accepted **bound milestone IDs** of previously observed unaccepted phases also count, so an evidence-only closure does
+not become idle; inventing new IDs for repeated evidence is not progress, and existing scope/identity/coverage checks remain mandatory.
+
+For an **already registered native supervised verification**, an unfinished
+checkpoint may declare `verification_wait: {"receipt":"<exact receipt path>"}`.
+The runner checks the task, policy and current input identity, an actually
+active unit and the original finite receipt deadline. While these remain
+valid, scheduler ticks inspect the receipt without starting another worker,
+leaving other queued tasks runnable. Terminal, stale, changed or expired
+receipts wake the same task for reconciliation; waiting never passes a check
+or renews a deadline. Self-reported processes/deadlines and unregistered
+systemd units do not qualify. Do not write protected suite registrations to
+obtain an exemption; collect those jobs in the current bounded turn or use a
+validated native context handoff. Pause, provider holds, batch/total caps and
+human/production gates are unchanged.
