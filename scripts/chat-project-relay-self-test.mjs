@@ -196,3 +196,21 @@ test('a replaced task\'s notice says the item took over; without --supersede-act
   assert.equal(answer.action, 'project_waiting_for_answer');
   assert.equal(answer.gateId, 'g2');
 });
+
+test('a dangling task file does not break "continue"; a stopped broad task\'s record names the item that took over', async (t) => {
+  const { symlink } = await import('node:fs/promises');
+  const { root, route } = await workspace(t, items);
+  await mkdir(path.join(root, 'runtime/loops/q/done'), { recursive: true });
+  await symlink(path.join(root, 'nowhere.json'), path.join(root, 'runtime/loops/q/done/stale.json'));
+  const started = await route('走 loop：继续项目 app');
+  assert.equal(started.action, 'project_item_started', JSON.stringify(started));
+  const { enqueueTask } = await import('../lib/core.mjs');
+  const { root: root2, route: route2 } = await workspace(t, items);
+  const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
+  await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
+  const replaced = await route2('走 loop：继续项目 app');
+  const stop = JSON.parse(await readFile(path.join(root2, 'runtime/loops/q/tasks', broad.task.id, 'supersede_request.json'), 'utf8'));
+  assert.equal(stop.kind, 'replaced');
+  assert.equal(stop.replacementTaskId, replaced.taskId);
+});
