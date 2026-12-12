@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Project auto-relay now recovers a narrowly verified `needs_revision` task when its independent local item review is accepted, its accepted evidence hashes still match, a substantive checkpoint passed, and only the known doctor/submission auxiliary JSON files were mistakenly reviewed as checkpoints. Real failed checkpoints, canceled tasks, human gates and unaccepted items still stop the chain. The bundled skill instructs workers to keep auxiliary JSON outside `checkpoints/`.
 - Auto-relay project tasks that repeatedly hand off without a backlog item binding now stop early with an actionable `handoff_scope_required` reason (three allowed handoffs by default). Bound tasks and projects without auto-relay are unchanged; no item is automatically accepted. Queue-local configuration can set `retry.maxUnboundProjectHandoffs`, and diagnostic snapshots report handoff counts and structural warnings. The bundled skill explains bounded item review, source-pinned verification and safe recovery.
 
 ## 0.16.25 - 2026-12-12
