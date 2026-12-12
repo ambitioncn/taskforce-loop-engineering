@@ -107,40 +107,60 @@ test('short new work, refusals and questions are not taken for "continue"', asyn
   for (const message of ['走 loop：继续项目，部署', '继续项目，停下', '继续项目吗', '继续 app 项目，跑测试', 'continue the app project, no', '继续项目，上线', 'continue app and deploy it', '继续项目？']) {
     assert.equal(continueProjectRequest(message, spec, list), null, message);
   }
-  for (const message of ['走 loop：继续项目 app', '走 loop 继续项目 app', '走 loop，继续项目', '请走 loop：继续 app', 'Use Loop Engineering to continue the app project', 'Use Loop Engineering: keep going on app', 'continue with the login page please', '继续做 Order list']) {
+  for (const message of ['走 loop：继续项目 app', '走 loop 继续项目 app', '走 loop，继续项目', '请走 loop：继续 app', 'Use Loop Engineering to continue the app project', 'Use Loop Engineering: keep going on app', 'continue with the login page please', '继续做 Order list', '好的，继续项目', 'ok, continue the project', 'continue the project, thanks', '继续项目 👍', 'carry on with the project', 'go ahead and continue the project', '继续完成项目']) {
     assert.ok(continueProjectRequest(message, spec, list), message);
   }
   assert.equal(continueProjectRequest('keep going on app', spec, list).named, null, 'a filler-word id is not a name');
   assert.equal(continueProjectRequest('continue a project', spec, list), null, '"a" is not an item and not the project');
 });
 
-test('"continue" replaces this conversation\'s broad task with the item; a waiting question is pointed to', async (t) => {
-  const { root, route, inbox } = await workspace(t, items);
-  // This conversation's broad project task, queued between runs.
+test('"continue" replaces this conversation\'s broad tasks with the item; others are left alone; a waiting question is pointed to', async (t) => {
   const { enqueueTask } = await import('../lib/core.mjs');
-  const broad = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
-  const inboxDir = path.join(root, 'runtime/loops/q/inbox');
-  const broadFile = path.join(inboxDir, path.basename(broad.file));
-  await writeFile(broadFile, JSON.stringify({ ...JSON.parse(await readFile(broadFile, 'utf8')), projectContinuedAt: 'x', status: 'queued', transitions: [{ type: 'project_continued' }] }));
+  const { root, route, inbox } = await workspace(t, items);
+  // This conversation's broad project tasks: one running, one queued that never ran.
+  const running = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
   await mkdir(path.join(root, 'runtime/loops/q/active'), { recursive: true });
-  await rename(broadFile, path.join(root, 'runtime/loops/q/active', path.basename(broad.file)));
-  const replaced = await route('走 loop：继续项目 app');
-  assert.equal(replaced.action, 'supersede_requested', JSON.stringify(replaced));
-  assert.equal(replaced.itemStarted, 'login');
-  assert.equal((await inbox()).find((task) => task.backlogItemId === 'login')?.supersedesTaskId, broad.task.id);
-  // Another conversation's running project task is left alone.
+  await rename(path.join(root, 'runtime/loops/q/inbox', path.basename(running.file)), path.join(root, 'runtime/loops/q/active', path.basename(running.file)));
+  const queued = await enqueueTask(root, { queue: 'q', title: 'broad 2', task: 'more on app', projectId: 'app', ...source });
+  // An unrelated task of the same conversation (another project, nothing).
+  const unrelated = await enqueueTask(root, { queue: 'q', title: 'essay', task: 'write an essay', ...source });
+  const replaced = await route('走 loop：继续项目');
+  assert.equal(replaced.action, 'project_item_started', JSON.stringify(replaced));
+  assert.equal(replaced.itemId, 'login');
+  assert.deepEqual(new Set(replaced.replacedTaskIds), new Set([running.task.id, queued.task.id]));
+  const left = await inbox();
+  assert.ok(left.some((task) => task.id === unrelated.task.id), 'the unrelated task is untouched');
+  assert.equal(left.find((task) => task.backlogItemId === 'login')?.supersedesTaskId !== undefined, true);
+  // Another conversation's project task is left alone.
   const other = await route('走 loop：继续项目 app', { sourceTarget: 'chat:2' });
   assert.equal(other.action, 'project_already_running');
   // A task waiting for an answer: point to the question.
   const { root: root2, route: route2 } = await workspace(t, items);
   const waiting = await enqueueTask(root2, { queue: 'q', title: 'item', task: '[project-relay:app/login]\nx', projectId: 'app', backlogItemId: 'login', ...source });
   await mkdir(path.join(root2, 'runtime/loops/q/waiting'), { recursive: true });
-  const waitingFile = path.join(root2, 'runtime/loops/q/waiting', path.basename(waiting.file));
-  await writeFile(waitingFile, JSON.stringify({ ...waiting.task, waitingGateId: 'g1', status: 'needs_human_input' }));
+  await writeFile(path.join(root2, 'runtime/loops/q/waiting', path.basename(waiting.file)), JSON.stringify({ ...waiting.task, waitingGateId: 'g1', status: 'needs_human_input' }));
   await rm(path.join(root2, 'runtime/loops/q/inbox', path.basename(waiting.file)));
   const asked = await route2('走 loop：继续项目 app');
   assert.equal(asked.action, 'project_waiting_for_answer');
   assert.equal(asked.gateId, 'g1');
+});
+
+test('an unreadable task file does not break routing; concurrent continues over a running broad task start the item once', async (t) => {
+  const { enqueueTask } = await import('../lib/core.mjs');
+  const { root, route, inbox } = await workspace(t, items);
+  await mkdir(path.join(root, 'runtime/loops/q/done'), { recursive: true });
+  await writeFile(path.join(root, 'runtime/loops/q/done/old.json'), '{broken');
+  assert.equal((await route('走 loop：修一下 app 的登录 bug')).action, 'enqueued', 'an ordinary message still routes');
+  const { root: root2, route: route2, inbox: inbox2 } = await workspace(t, items);
+  const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
+  await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
+  const results = await Promise.all([1, 2, 3].map((n) => route2('走 loop：继续项目 app', { sourceMessageId: 'c' + n })));
+  assert.equal(results.filter((r) => r.action === 'project_item_started').length, 1, JSON.stringify(results.map((r) => r.action)));
+  const queued = await inbox2();
+  assert.equal(queued.filter((task) => task.backlogItemId === 'login').length, 1);
+  const canceled = await readdir(path.join(root2, 'runtime/loops/q/canceled'));
+  for (const file of canceled) assert.notEqual(JSON.parse(await readFile(path.join(root2, 'runtime/loops/q/canceled', file), 'utf8')).backlogItemId, 'login', 'the item task is never canceled');
 });
 
 test('concurrent "continue" requests start an item once', async (t) => {

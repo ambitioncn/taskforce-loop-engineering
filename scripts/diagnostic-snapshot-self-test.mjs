@@ -52,7 +52,8 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   assert.equal(queue.tasks.find((entry) => entry.taskId === taskIds[0]).contextHandoffCount, 3);
   // Once it does (autostart), the same task is flagged.
   const specFile = path.join(root, 'configs/loops/projects/ops.json');
-  await writeFile(specFile, JSON.stringify({ ...JSON.parse(await readFile(specFile, 'utf8')), queues: [{ queue: 'q', kind: 'standard', autostart: true }] }));
+  await writeFile(specFile, JSON.stringify({ ...JSON.parse(await readFile(specFile, 'utf8')), queues: [{ queue: 'q', kind: 'standard', autostart: true }], acceptanceLedger: 'state/ledger.json' }));
+  await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'in_progress' }));
   const relayOut = path.join(root, 'snap-relay.json');
   execFileSync(process.execPath, [cli, 'diagnostic-snapshot', '--root', root, '--output', relayOut], { encoding: 'utf8' });
   const relayQueue = JSON.parse(await readFile(relayOut, 'utf8')).queues.find((entry) => entry.queue === 'q');

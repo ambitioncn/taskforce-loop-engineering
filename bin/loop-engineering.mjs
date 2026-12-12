@@ -2187,15 +2187,14 @@ async function routeMessageCommand(args) {
     const zh = language === 'zh';
     const notes = {
       enqueued: zh ? '已入队。' : 'Queued.',
-      supersede_requested: result.itemStarted
-        ? (zh ? `已开始项目条目 ${result.itemStarted}，替换了这个会话原来那个没有绑定条目的任务。` : `Started project item ${result.itemStarted}, replacing this conversation's task that had no item.`)
-        : (zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.'),
+      supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
       active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
       item_decided: zh ? '已记录对条目的决定。' : 'Item decision recorded.',
       item_decision_refused: zh ? '没有记录这个决定（原因见下）。' : 'The item decision was not recorded (reason below).',
       finished_task_amended: zh ? '已补充到上一个已结束的任务，并重新排队执行。' : 'Added to the last finished task as an amendment; it is queued to run again.',
       summarize: zh ? '这是状态查询，没有入队。' : 'A status question: nothing was queued.',
-      project_item_started: zh ? `已开始项目 ${result.project} 的条目 ${result.itemId}（${result.task?.title ?? ''}）；做完验收后会自动接下一个条目。` : `Started item ${result.itemId} (${result.task?.title ?? ''}) of project ${result.project}; the next item follows on its own once it is accepted.`,
+      project_item_started: (zh ? `已开始项目 ${result.project} 的条目 ${result.itemId}（${result.task?.title ?? ''}）；做完验收后会自动接下一个条目。` : `Started item ${result.itemId} (${result.task?.title ?? ''}) of project ${result.project}; the next item follows on its own once it is accepted.`)
+        + (result.replacedTaskIds?.length ? (zh ? `这个会话原来没有绑定条目的任务（${result.replacedTaskIds.join('、')}）已停止，由这个条目接手。` : ` This conversation's tasks without an item (${result.replacedTaskIds.join(', ')}) were stopped; the item takes over.`) : ''),
       project_already_running: zh ? `项目 ${result.project} 已经在进行${result.itemId ? `（条目 ${result.itemId}）` : ''}${result.retryAt ? `，会在 ${result.retryAt} 重试` : ''}，没有新建任务。` : `Project ${result.project} already has work going${result.itemId ? ` (item ${result.itemId})` : ''}${result.retryAt ? `; it retries at ${result.retryAt}` : ''}; nothing new was queued.`,
       project_waiting_for_answer: zh ? `项目 ${result.project} 有任务在等你回答问题（${result.gateId}），回答后会继续；没有新建任务。` : `Project ${result.project} has a task waiting for your answer (${result.gateId}); it continues once answered. Nothing new was queued.`,
       project_complete: zh ? `项目 ${result.project} 已经验收完成，没有新建任务。` : `Project ${result.project} is already accepted; nothing was queued.`,

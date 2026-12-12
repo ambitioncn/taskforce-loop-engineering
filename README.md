@@ -783,9 +783,10 @@ Such broad tasks usually came from a conversation saying "continue the
 project". In a project whose relay runs on the queue, that request (with a
 full conversation source) now starts a backlog item instead: the next item
 relay would start, or the item the message names (by id or title), as a task
-bound to it, so it relays on when accepted. If this conversation's own broad
-task for the project is running, the item replaces it; if other work of the
-project is going, nothing new is queued (a task waiting for an answer is
+bound to it, so it relays on when accepted. If only this conversation's own
+broad tasks for the project are going (queued, running or waiting to retry),
+they are stopped and the item takes over; if other work of the project is
+going, nothing new is queued (a task waiting for an answer is
 pointed to); if no item can start, the reply lists why, item by item
 (`needs_person`, `dependencies_pending`, `not_ready`, `has_task`, …). Only the
 request itself counts: anything more ("continue app, and deploy", "继续项目，停下",
