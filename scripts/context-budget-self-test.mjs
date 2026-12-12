@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { contextPolicy, contextRotation, openClawContextUsage, readBoundedJson } from '../lib/context-budget.mjs';
-import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel } from '../lib/core.mjs';
+import { contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
+import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel, loadQueueConfig } from '../lib/core.mjs';
 
 const policy = contextPolicy();
 assert.equal(contextRotation(null, 2, policy).rotate, false);
@@ -21,6 +21,11 @@ assert.equal(usage.usedTokens, 60, 'cache reads count once; writes are not added
 assert.equal(dispatchFailureClassification({ exitCode: 0, stdout: 'Implemented context_length_exceeded handling' }).category, 'ok');
 assert.equal(dispatchFailureClassification({ exitCode: 1, stderr: 'context_length_exceeded' }).category, 'context_overflow');
 assert.equal(dispatchFailureClassification({ exitCode: 1, stderr: 'Permission denied; context_length_exceeded' }).requiresHumanAction, true);
+const relaySpec = { backlogSource: 'state/backlog.json', queues: [{ queue: 'test', autostart: true }] };
+assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 2 }, relaySpec, 'test'), null);
+assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 3 }, relaySpec, 'test'), 3);
+assert.equal(unboundProjectHandoffLimit({ projectId: 'p', backlogItemId: 'A', contextHandoffCount: 9 }, relaySpec, 'test'), null);
+assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 9 }, { ...relaySpec, queues: [{ queue: 'test', autostart: false }] }, 'test'), null);
 
 const roots = [];
 try {
@@ -121,6 +126,59 @@ if (original !== scenario) { console.error(original.endsWith('-human-error') ? '
     }
     if (scenario !== 'terminal') assert.notEqual(first.status, 'completed');
     if (scenario === 'oversized') assert.equal(await readBoundedJson(path.join(root, 'nonexistent')), null);
+  }
+  // An auto-relay project task with no item binding cannot advance the backlog.
+  // Stop it before the generic cap, while a bound task keeps its normal budget.
+  {
+    const root = await mkdtemp(path.join(tmpdir(), 'loop-unbound-handoff-'));
+    roots.push(root);
+    await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+    // Relay runs (an in-progress acceptance ledger): the unbound limit applies.
+    await writeFile(path.join(root, 'configs/loops/projects/p.json'), JSON.stringify({ project: 'p', ...relaySpec, acceptanceLedger: 'state/ledger.json' }));
+    await mkdir(path.join(root, 'state'), { recursive: true });
+    await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'in_progress' }));
+    await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+    await writeFile(path.join(root, 'configs/loops/queues/test.json'), JSON.stringify({ queue: 'test', retry: { maxUnboundProjectHandoffs: 4 } }));
+    const localConfig = path.join(root, 'configs/loops/queues/test.local.json');
+    await writeFile(localConfig, JSON.stringify({ retry: { maxUnboundProjectHandoffs: 2 } }));
+    assert.equal((await loadQueueConfig(root, 'configs/loops/queues/test.json')).retry.maxUnboundProjectHandoffs, 2);
+    await writeFile(localConfig, JSON.stringify({ retry: { maxUnboundProjectHandoffs: 0 } }));
+    await assert.rejects(loadQueueConfig(root, 'configs/loops/queues/test.json'), /positive integer/);
+    await writeFile(localConfig, JSON.stringify({ retry: { maxUnboundProjectHandoffs: 2 } }));
+    const worker = path.join(root, 'worker.mjs');
+    await writeFile(worker, `import { writeFile } from 'node:fs/promises';
+const e = process.env;
+const checkpoint = e.LOOP_CHECKPOINTS_DIR + '/' + e.LOOP_RUN_ID + '.json';
+await writeFile(checkpoint, JSON.stringify({ task_id:e.LOOP_TASK_ID, loop_run_id:e.LOOP_RUN_ID, checkpoint_id:e.LOOP_RUN_ID, status:'in_progress', summary:'local step', blockers:[], verification:['check ' + e.LOOP_SESSION_GENERATION] }));
+await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE, JSON.stringify({ version:1, taskId:e.LOOP_TASK_ID, runId:e.LOOP_RUN_ID, generation:Number(e.LOOP_SESSION_GENERATION), attempt:Number(e.LOOP_ATTEMPT), reason:'context_budget', checkpoint, summary:'next step', completed:['local check'], remaining:['more work'], evidence:[checkpoint], nextAction:'continue local work', authority:'local only', pendingActions:[], blockers:[] }));`);
+    const options = { queue: 'test', dispatcher: `node '${worker}'`, retry: { maxContextHandoffs: 10 }, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+    const chat = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main', sourceMessageId: 'm1' };
+    await enqueueTask(root, { queue: 'test', title: 'unbound', task: 'Continue local project work', projectId: 'p', ...chat });
+    for (let i = 0; i < 3; i++) assert.equal((await runQueueOnce(root, options)).status, 'runtime_interrupted');
+    const blocked = await runQueueOnce(root, options);
+    assert.equal(blocked.status, 'runtime_blocked');
+    assert.equal(blocked.run.dispatchFailureClassification.category, 'handoff_scope_required');
+    assert.match(blocked.run.finalJudgement.reasons.join(' '), /backlog item binding/);
+    await enqueueTask(root, { queue: 'test', title: 'bound', task: 'Continue bounded item', projectId: 'p', backlogItemId: 'A' });
+    for (let i = 0; i < 4; i++) assert.equal((await runQueueOnce(root, options)).status, 'runtime_interrupted');
+    // Without an in-progress ledger relay cannot carry the project on (no bound
+    // task could either): the generic budget applies, as before.
+    await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'planned' }));
+    const { readdir } = await import('node:fs/promises');
+    for (const file of await readdir(path.join(root, 'runtime/loops/test/inbox'))) await queueCancel(root, 'test', file.replace(/\.json$/, ''));
+    await enqueueTask(root, { queue: 'test', title: 'unbound again', task: 'Continue local project work', projectId: 'p', ...chat });
+    for (let i = 0; i < 4; i++) {
+      const result = await runQueueOnce(root, options);
+      assert.equal(result.status, 'runtime_interrupted', JSON.stringify(result.run?.dispatchFailureClassification));
+    }
+    // A task from the CLI (no conversation source) is not limited either: no
+    // bound item could be started from its conversation.
+    await writeFile(path.join(root, 'state/ledger.json'), JSON.stringify({ status: 'in_progress' }));
+    for (const file of await readdir(path.join(root, 'runtime/loops/test/inbox'))) await queueCancel(root, 'test', file.replace(/\.json$/, ''));
+    await enqueueTask(root, { queue: 'test', title: 'cli', task: 'Continue local project work', projectId: 'p' });
+    for (let i = 0; i < 4; i++) assert.equal((await runQueueOnce(root, options)).status, 'runtime_interrupted');
+    // An item review task is the system's own, never limited as unbound.
+    assert.equal(unboundProjectHandoffLimit({ projectId: 'p', itemReview: { project: 'p', item: 'A' }, contextHandoffCount: 9 }, relaySpec, 'test'), null);
   }
   // A durable blocker must survive the window before handoff creation.
   for (const chronology of ['single', 'arbitrary-id', 'id-restart', 'missing', 'conflict', 'terminal']) {
