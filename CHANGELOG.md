@@ -8,7 +8,11 @@
   - which items relay could start now and why each other one waits;
   - the project's queued or running tasks that no item is bound to.
 
-  It does not change an existing acceptance record: one that is not in progress (or says the project is accepted) is reported as a problem and nothing is written. A project with several queues needs `--queue`. When no item can start (a backlog not written for relay), it prints a message asking the loop to draft a relay backlog next to the old one, for a person to review and pass with `--backlog`. With `--apply` it backs the project config up before writing; a rerun with nothing to change writes nothing.
+  It does not change an existing acceptance record: one that is not in progress (or says the project is accepted) is reported as a problem and nothing is written. A project with several queues needs `--queue`. With `--apply` it backs the project config up before writing; a rerun with nothing to change writes nothing.
+- Drafting a relay backlog from one that was not written for relay:
+  - `project-relay-setup --draft-backlog --apply` queues one task that reads the current backlog and the drafting rules (written to `runtime/loops/projects/<name>/relay-draft-rules.md`) and writes `relay-backlog.draft.json` in its own runtime folder, changing no project file. It is announced in the conversation given by the `--source-*` flags, and runs one at a time per project.
+  - `--use-draft` shows which drafted items could start. With `--apply` it copies the draft next to the current backlog as `relay-backlog.json` and switches to it, keeping the old backlog as `historyBacklog`; a differing existing copy is replaced only with `--force`.
+  - A person reviews the draft between the two steps; nothing switches on its own.
 - `doctor` and `queue-status` warn about projects that do not advance item by item:
   - `relay_off`: the project has no relay set up (projects planned with `--no-relay` are left alone);
   - `unbound_project_task`: tasks bound to no backlog item are working on the project.

@@ -95,7 +95,8 @@ its items are ready for relay, its acceptance ledger is in progress and its
 queue autostarts; `走 loop：继续项目 <project>` in the project's conversation
 starts the first item (`project-intake --no-relay` plans the previous way).
 `project-relay-setup` switches an existing project to relay (a dry run unless
-`--apply`), and `doctor` / `queue-status` warn about projects that do not
+`--apply`; `--draft-backlog` has the loop draft a relay backlog for review and
+`--use-draft` switches to it), and `doctor` / `queue-status` warn about projects that do not
 advance item by item. `project-status` aggregates the project queues without
 changing queue state.
 

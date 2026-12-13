@@ -163,6 +163,8 @@ function parseArgs(argv) {
     else if (a === '--no-change') args.noChange = true;
     else if (a === '--no-relay') args.relay = false;
     else if (a === '--apply') args.apply = true;
+    else if (a === '--draft-backlog') args.draftBacklog = true;
+    else if (a === '--use-draft') args.useDraft = true;
     else if (a === '--backlog') args.backlog = value();
     else if (a === '--id') args.id = value();
     else if (a === '--name') args.name = value();
@@ -1722,7 +1724,8 @@ Advanced compatibility commands:
   loop-engineering project-intake --name project --brief "Project brief" [--type auto|web_app|code_project|research|content|ops|qa|knowledge_base|infra_audit|assistant_workflow] [--queue name] [--check "npm test"] [--no-relay] [--root <workspace>] [--json]
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
-  loop-engineering project-relay-setup --project project [--queue name] [--backlog file] [--apply] [--root <workspace>] [--json]   (switch a project to item-by-item relay; dry run without --apply)
+  loop-engineering project-relay-setup --project project [--queue name] [--backlog file | --use-draft] [--apply] [--force] [--root <workspace>] [--json]   (switch a project to item-by-item relay; dry run without --apply)
+  loop-engineering project-relay-setup --project project --draft-backlog [--queue name] [--source-channel c --source-target t --source-account a --source-message-id m] [--apply] [--root <workspace>] [--json]   (queue a task that drafts a relay backlog for review)
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
   loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--review-token <token>] [--root <workspace>] [--json]   (the review task's own run only)
@@ -2109,6 +2112,16 @@ async function projectRelaySetupCommand(args) {
     return result.ok ? 0 : 1;
   }
   console.log(`project relay setup: ${result.project} (queue ${result.queue ?? '?'})${result.applied ? ' - applied' : result.apply ? ' - NOT applied' : ' - dry run'}`);
+  if (result.mode === 'draft_backlog') {
+    for (const change of result.changes) console.log(`  change: ${change}`);
+    for (const problem of result.problems) console.log(`  problem: ${problem.detail}`);
+    console.log(`  rules: ${result.rules}`);
+    console.log(`  task: ${result.task.title}${result.taskId ? ` (${result.taskId})` : ''}`);
+    for (const line of result.task.body.split('\n')) console.log(`    ${line}`);
+    if (result.draftFile) console.log(`  draft: ${result.draftFile}`);
+    for (const step of result.nextSteps) console.log(`  next: ${step}`);
+    return result.ok ? 0 : 1;
+  }
   for (const change of result.changes) console.log(`  change: ${change}`);
   if (!result.changes.length) console.log('  change: none (already set up)');
   if (result.backup) console.log(`  backup: ${result.backup}`);
@@ -2118,7 +2131,7 @@ async function projectRelaySetupCommand(args) {
     for (const [reason, ids] of Object.entries(result.waiting)) console.log(`    waiting (${reason}): ${ids.join(', ')}`);
   }
   for (const task of result.unboundTasks) console.log(`  task bound to no item: ${task.taskId} (${task.subdir})`);
-  if (result.draft) console.log(`  draft message:\n    ${result.draft.message}`);
+  if (result.draftTask) console.log(`  draft task: ${result.draftTask.taskId} (${result.draftTask.subdir})${result.draftTask.written ? `, draft ${result.draftTask.file}` : ''}`);
   for (const step of result.nextSteps) console.log(`  next: ${step}`);
   return result.ok ? 0 : 1;
 }

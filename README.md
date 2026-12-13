@@ -655,7 +655,27 @@ Without `--apply` the command changes nothing. It reports:
 
 It never changes an existing acceptance record. If that record is not in progress, the command reports a problem and writes nothing. A project with several queues needs `--queue`.
 
-When no item can start, the backlog was not written for relay. The command then prints a message asking the loop to draft a relay backlog next to the old one. Send it, review the draft, and pass it with `--backlog <file>`; the old backlog is kept as `historyBacklog`.
+When no item can start, the backlog was not written for relay. Have the loop draft one, then review the draft before switching:
+
+```bash
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --draft-backlog
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --draft-backlog --apply
+```
+
+The first command shows the task it would queue. The second queues it. The task reads the current backlog and the drafting rules, which are written to `runtime/loops/projects/<name>/relay-draft-rules.md`, and writes `relay-backlog.draft.json` in its own runtime folder; it changes no project file.
+
+Pass the conversation's `--source-*` flags (a chat agent does) and the result is announced there; without them, follow the task with `queue-status`. Only one draft task runs at a time.
+
+After reviewing the draft:
+
+```bash
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --use-draft
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --use-draft --apply
+```
+
+The first command shows which drafted items could start. The second copies the draft to `relay-backlog.json` next to the current backlog and makes that copy the backlog; the old backlog is kept as `historyBacklog`. An existing `relay-backlog.json` that differs from the draft is replaced only with `--force`.
+
+Any other reviewed file can be passed with `--backlog <file>` instead.
 
 `--apply` backs up the project config first. Then say `走 loop：继续项目 <name>` in the project's conversation; that also replaces any of that conversation's tasks that no item is bound to.
 
