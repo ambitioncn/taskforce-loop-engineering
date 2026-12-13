@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.27 - 2026-12-13
 
 - Optional worker temporary-storage preflight: `scripts/worker-temp-health.py` (Python 3 with `sqlite3`) writes and fsyncs 1 MiB, commits and reads back a SQLite WAL transaction in the temp directory and removes only its own probe directory, failing on `EDQUOT`, `ENOSPC`, fsync or SQLite errors, so a per-user tmpfs quota that `df` does not show stops a run before a worker session is paid for. Use it as a command check in the queue's existing `preflightConfig`, with a first-failure breaker (see the README); nothing enables it automatically. When the worker runs in another process (an OpenClaw agent runs in its gateway), point `--temp-root` at that process's temp directory. `npm run check` now also needs Python 3.
 
