@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- New projects advance item by item by default. `project-plan` now writes the backlog as the project's backlog file (`runtime/loops/projects/<project>/backlog/initial.json`, named by `backlogSource`, with no embedded copy to drift from it) with each template item ready for relay (local only, `autoRun`, each depending on the one before), an in-progress acceptance ledger (`runtime/loops/projects/<project>/acceptance-ledger.json`), an autostart project queue and `relayStatusReconciliation`. It prints the message that starts the first item from the conversation that should hear about the project (`走 loop：继续项目 <project>`). A rerun with `--force` keeps an existing backlog file and ledger, since they hold the project's progress. `project-intake --no-relay` plans the previous way.
+- `loop-engineering project-relay-setup --project <name> [--queue <name>] [--backlog <file>] [--apply]` switches an existing project to relay. Without `--apply` it only reports:
+  - what it would change: the backlog file (an embedded backlog is exported to the project's backlog file; `--backlog` switches to another and keeps the previous one as `historyBacklog`), an acceptance ledger when the project has no acceptance record, autostart on the queue, and status reconciliation;
+  - which items relay could start now and why each other one waits;
+  - the project's queued or running tasks that no item is bound to.
+
+  It does not change an existing acceptance record: one that is not in progress (or says the project is accepted) is reported as a problem and nothing is written. A project with several queues needs `--queue`. When no item can start (a backlog not written for relay), it prints a message asking the loop to draft a relay backlog next to the old one, for a person to review and pass with `--backlog`. With `--apply` it backs the project config up before writing; a rerun with nothing to change writes nothing.
+- `doctor` and `queue-status` warn about projects that do not advance item by item:
+  - `relay_off`: the project has no relay set up (projects planned with `--no-relay` are left alone);
+  - `unbound_project_task`: tasks bound to no backlog item are working on the project.
+
+  Each warning gives the command or the chat message that fixes it. Accepted projects are not reported.
+
+### Upgrading
+
+- Nothing changes for existing projects until `project-relay-setup --apply` is run for them. After upgrading each machine, run `loop-engineering doctor` (or `project-relay-setup` without `--apply`) to see which projects are not set up yet.
+
 ## 0.16.27 - 2026-12-13
 
 - Optional worker temporary-storage preflight: `scripts/worker-temp-health.py` (Python 3 with `sqlite3`) writes and fsyncs 1 MiB, commits and reads back a SQLite WAL transaction in the temp directory and removes only its own probe directory, failing on `EDQUOT`, `ENOSPC`, fsync or SQLite errors, so a per-user tmpfs quota that `df` does not show stops a run before a worker session is paid for. Use it as a command check in the queue's existing `preflightConfig`, with a first-failure breaker (see the README); nothing enables it automatically. When the worker runs in another process (an OpenClaw agent runs in its gateway), point `--temp-root` at that process's temp directory. `npm run check` now also needs Python 3.
