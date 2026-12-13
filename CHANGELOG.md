@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Human gates name the backlog items they are about more precisely:
+  - Items are now also found in a project's backlog file (`backlogSource`), not only in a backlog embedded in the project config. A gate of a backlog-file project used to name no items, so it was closed only by its own checks and never because its item left the backlog.
+  - Only the checkpoint's listed ids, its blockers, its deferred gates and its milestone name gated items. An item named only in `next_action` is where the work goes next: counting it as gated could stop a project for a future authorization while that item was the safe next step.
+  - Ids found this way belong to the gate's own project. Another project's item named in passing is not attached, so the gate is not closed as out of scope.
+  - The project is still recognised from any item the checkpoint mentions, `next_action` included. The gate's contract stays the project config as written.
+
 ## 0.16.27 - 2026-12-13
 
 - Optional worker temporary-storage preflight: `scripts/worker-temp-health.py` (Python 3 with `sqlite3`) writes and fsyncs 1 MiB, commits and reads back a SQLite WAL transaction in the temp directory and removes only its own probe directory, failing on `EDQUOT`, `ENOSPC`, fsync or SQLite errors, so a per-user tmpfs quota that `df` does not show stops a run before a worker session is paid for. Use it as a command check in the queue's existing `preflightConfig`, with a first-failure breaker (see the README); nothing enables it automatically. When the worker runs in another process (an OpenClaw agent runs in its gateway), point `--temp-root` at that process's temp directory. `npm run check` now also needs Python 3.
