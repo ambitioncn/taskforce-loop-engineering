@@ -2098,7 +2098,12 @@ and removes only its own probe directory. It uses `TMPDIR`, `TMP`, `TEMP`,
 or `/tmp`, in that order, with no fallback to a different filesystem.
 It emits JSON and exits nonzero on errors including `EDQUOT`, `ENOSPC`,
 failed fsync or an unavailable SQLite transaction. `--temp-root` overrides
-that selection for an explicitly configured worker directory.
+that selection for an explicitly configured worker directory. The preflight
+runs in the scheduler's environment: when the worker runs in another process
+with its own temp directory (an OpenClaw agent runs in the OpenClaw gateway,
+whose service may have a different `TMPDIR` or a private `/tmp`), pass
+`--temp-root` with that process's temp directory, or the probe checks storage
+the worker never uses.
 
 Use the existing native command-check preflight, with the helper's actual
 absolute package path (do not copy the placeholder literally):
