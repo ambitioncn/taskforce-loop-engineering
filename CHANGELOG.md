@@ -2,20 +2,26 @@
 
 ## Unreleased
 
-- New projects advance item by item by default. `project-plan` now writes the backlog as the project's backlog file (`runtime/loops/projects/<project>/backlog/initial.json`, named by `backlogSource`, with no embedded copy to drift from it) with each template item ready for relay (local only, `autoRun`, each depending on the one before), an in-progress acceptance ledger (`runtime/loops/projects/<project>/acceptance-ledger.json`), an autostart project queue and `relayStatusReconciliation`. It prints the message that starts the first item from the conversation that should hear about the project (`走 loop：继续项目 <project>`). A rerun with `--force` keeps an existing backlog file and ledger, since they hold the project's progress. `project-intake --no-relay` plans the previous way.
+- New projects advance item by item by default. `project-plan` now writes the backlog as the project's backlog file (`runtime/loops/projects/<project>/backlog/initial.json`, named by `backlogSource`, with no embedded copy to drift from it) with each template item ready for relay (local only, `autoRun`, each depending on the one before), an in-progress acceptance ledger (`runtime/loops/projects/<project>/acceptance-ledger.json`), an autostart project queue and `relayStatusReconciliation`. It prints the message that starts the first item from the conversation that should hear about the project (`走 loop：继续项目 <project>`). A rerun with `--force` keeps what the project relies on: the backlog file, history and acceptance record its config names (and the files themselves, which hold its progress), and relay itself for a project that relays, even with an intake made before relay planning. If no item of a kept backlog can start, it says so instead of printing the start message. `project-intake --no-relay` plans the previous way.
 - `loop-engineering project-relay-setup --project <name> [--queue <name>] [--backlog <file>] [--apply]` switches an existing project to relay. Without `--apply` it only reports:
   - what it would change: the backlog file (an embedded backlog is exported to the project's backlog file; `--backlog` switches to another and keeps the previous one as `historyBacklog`), an acceptance ledger when the project has no acceptance record, autostart on the queue, and status reconciliation;
   - which items relay could start now and why each other one waits;
   - the project's queued or running tasks that no item is bound to.
 
   It does not change an existing acceptance record: one that is not in progress (or says the project is accepted) is reported as a problem and nothing is written. A project with several queues needs `--queue`. With `--apply` it backs the project config up before writing; a rerun with nothing to change writes nothing.
+  - A project whose embedded backlog differs from the file `project-plan` wrote is not switched until a person decides which is right.
 - Drafting a relay backlog from one that was not written for relay:
-  - `project-relay-setup --draft-backlog --apply` queues one task that reads the current backlog and the drafting rules (written to `runtime/loops/projects/<name>/relay-draft-rules.md`) and writes `relay-backlog.draft.json` in its own runtime folder, changing no project file. It is announced in the conversation given by the `--source-*` flags, and runs one at a time per project.
-  - `--use-draft` shows which drafted items could start. With `--apply` it copies the draft next to the current backlog as `relay-backlog.json` and switches to it, keeping the old backlog as `historyBacklog`; a differing existing copy is replaced only with `--force`.
+  - `project-relay-setup --draft-backlog --apply` queues one task that reads the current backlog and the drafting rules (written to `runtime/loops/projects/<name>/relay-draft-rules.md`) and writes `relay-backlog.draft.json` in its own runtime folder, changing no project file. It is announced in the conversation given by the `--source-*` flags.
+  - The task is registered for the project (`runtime/loops/projects/<name>/relay-draft.json`). Only the registered task, matched by id and text, gets its low-risk contract, whatever words the project's name or paths contain. One draft task runs per project at a time, on any queue.
+  - `--use-draft` shows which drafted items could start. With `--apply` it copies the draft next to the current backlog as `relay-backlog.json` and switches to it, keeping the old backlog as `historyBacklog`.
+  - A draft is switched to once. A differing existing copy (such as the backlog relay already records progress in) is replaced only with `--force`, after a backup.
   - A person reviews the draft between the two steps; nothing switches on its own.
 - `doctor` and `queue-status` warn about projects that do not advance item by item:
-  - `relay_off`: the project has no relay set up (projects planned with `--no-relay` are left alone);
+  - `relay_off`: the project has no relay set up;
+  - `relay_stalled`: relay is on, but no backlog item can start and nothing of the project is queued or running (with each waiting item's reason);
   - `unbound_project_task`: tasks bound to no backlog item are working on the project.
+
+  Projects planned with `--no-relay` get no warnings.
 
   Each warning gives the command or the chat message that fixes it. Accepted projects are not reported.
 

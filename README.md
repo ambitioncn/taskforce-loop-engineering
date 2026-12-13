@@ -636,8 +636,10 @@ conversation that should hear about the project:
 
 Relay reports each item there and starts the next one when it is accepted.
 Items that need a person (`humanGateRequired`) wait for one. A rerun of
-`project-plan --force` keeps an existing backlog file and ledger, because they
-hold the project's progress; delete them to start over. To plan the previous
+`project-plan --force` keeps the backlog file, history and acceptance record the
+config names, and the files themselves, because they hold the project's
+progress; delete them to start over. If no item of a kept backlog can start,
+`project-plan` says so. To plan the previous
 way, with an embedded backlog and no relay, pass `project-intake --no-relay`.
 
 ### Switching an existing project to relay
@@ -664,7 +666,7 @@ loop-engineering project-relay-setup --root /path/to/workspace --project <name> 
 
 The first command shows the task it would queue. The second queues it. The task reads the current backlog and the drafting rules, which are written to `runtime/loops/projects/<name>/relay-draft-rules.md`, and writes `relay-backlog.draft.json` in its own runtime folder; it changes no project file.
 
-Pass the conversation's `--source-*` flags (a chat agent does) and the result is announced there; without them, follow the task with `queue-status`. Only one draft task runs at a time.
+Pass the conversation's `--source-*` flags (a chat agent does) and the result is announced there; without them, follow the task with `queue-status`. The task is registered for the project: only one runs per project at a time, and only the registered task gets its low-risk contract.
 
 After reviewing the draft:
 
@@ -673,7 +675,7 @@ loop-engineering project-relay-setup --root /path/to/workspace --project <name> 
 loop-engineering project-relay-setup --root /path/to/workspace --project <name> --use-draft --apply
 ```
 
-The first command shows which drafted items could start. The second copies the draft to `relay-backlog.json` next to the current backlog and makes that copy the backlog; the old backlog is kept as `historyBacklog`. An existing `relay-backlog.json` that differs from the draft is replaced only with `--force`.
+The first command shows which drafted items could start. The second copies the draft to `relay-backlog.json` next to the current backlog and makes that copy the backlog; the old backlog is kept as `historyBacklog`. A draft is switched to once. An existing `relay-backlog.json` that differs from the draft, such as the backlog relay already records progress in, is replaced only with `--force`, after a backup.
 
 Any other reviewed file can be passed with `--backlog <file>` instead.
 
@@ -682,9 +684,10 @@ Any other reviewed file can be passed with `--backlog <file>` instead.
 `doctor` and `queue-status` warn about a project that does not advance item by item:
 
 - `relay_off`: relay is not set up;
+- `relay_stalled`: relay is on, but no item can start and nothing of the project is queued or running;
 - `unbound_project_task`: tasks bound to no item are working on the project.
 
-Each warning gives the command or message that fixes it.
+Each warning gives the command or message that fixes it. Projects planned with `--no-relay` get no warnings.
 
 For code-oriented project types, the generated queue is a code worktree queue.
 For research, content, operations, QA, knowledge-base, infra-audit, and

@@ -3,13 +3,13 @@
 // project does not advance item by item.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { projectIntake, projectPlan, projectRelaySetup, projectRelayAdvice, routeLoopMessage, doctorReport } from '../lib/core.mjs';
+import { projectIntake, projectPlan, projectRelaySetup, projectRelayAdvice, routeLoopMessage, doctorReport, writeTaskContract } from '../lib/core.mjs';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'loop-engineering.mjs');
 const run = promisify(execFile);
@@ -96,8 +96,7 @@ test('a project planned before relay: doctor warns, setup reports without writin
   assert.deepEqual(dry.startable, []);
   assert.deepEqual(dry.waiting, { not_ready: ['a', 'b'] });
   assert.ok(dry.draft, 'no item can start: a draft request is offered');
-  assert.match(dry.draft.message, /^走 loop：把项目 old 的待办/);
-  assert.match(dry.draft.message, /relay-backlog\.json/);
+  assert.match(dry.draft.command, /--project old --draft-backlog$/);
 
   const applied = await projectRelaySetup(root, { project: 'old', apply: true });
   assert.equal(applied.applied, true);
@@ -109,7 +108,7 @@ test('a project planned before relay: doctor warns, setup reports without writin
   assert.equal((await readJson(path.join(root, spec.acceptanceLedger))).status, 'in_progress');
   assert.equal(spec.queues[0].autostart, true);
   assert.equal(spec.relayStatusReconciliation, true);
-  assert.deepEqual((await projectRelayAdvice(root)).map((entry) => entry.code), [], 'relay is on now');
+  assert.deepEqual((await projectRelayAdvice(root)).map((entry) => entry.code), ['relay_stalled'], 'relay is on, but these items were not written for it');
 
   // The reviewed draft becomes the backlog; the old one stays as history.
   await writeFile(path.join(root, 'runtime/loops/projects/old/backlog/relay-backlog.json'), JSON.stringify({ items: items.map((item) => ({ ...item, ...ready, ...(item.id === 'b' ? { dependsOn: ['a'] } : {}) })) }));
@@ -262,7 +261,111 @@ test('a backlog not written for relay: the loop drafts one, a person reviews it,
   assert.equal(started.action, 'project_item_started', JSON.stringify(started));
   assert.equal(started.itemId, 'D-01');
 
-  // A later draft does not overwrite a backlog relay is already using.
-  await writeFile(draftFile, JSON.stringify({ version: 1, project: 'cw', items: [draftItems[0]] }));
-  assert.deepEqual((await projectRelaySetup(root, { project: 'cw', useDraft: true, apply: true })).problems.map((problem) => problem.code), ['draft_destination_exists']);
+  // A used draft is not offered again, nor switched to twice.
+  assert.ok(!(await projectRelaySetup(root, { project: 'cw' })).nextSteps.some((step) => step.startsWith('A draft is ready')));
+  assert.deepEqual((await projectRelaySetup(root, { project: 'cw', useDraft: true })).problems.map((problem) => problem.code), ['draft_already_used']);
+
+  // A new draft does not silently replace the backlog relay records progress in.
+  const live = path.join(root, 'docs/relay-backlog.json');
+  await writeFile(live, JSON.stringify({ version: 1, project: 'cw', items: [{ ...draftItems[0], status: 'completed' }, draftItems[1]] }));
+  const second = await projectRelaySetup(root, { project: 'cw', draftBacklog: true, apply: true });
+  assert.equal(second.applied, true, JSON.stringify(second.problems));
+  const secondFile = (await readdir(path.join(root, 'runtime/loops/agent-tasks/inbox'))).find((name) => name.startsWith(second.taskId));
+  await rename(path.join(root, 'runtime/loops/agent-tasks/inbox', secondFile), path.join(root, 'runtime/loops/agent-tasks/done', secondFile));
+  const secondDraft = path.join(root, second.draftFile);
+  await mkdir(path.dirname(secondDraft), { recursive: true });
+  await writeFile(secondDraft, JSON.stringify({ version: 1, project: 'cw', items: [draftItems[0]] }));
+  const refused = await projectRelaySetup(root, { project: 'cw', useDraft: true, apply: true });
+  assert.deepEqual(refused.problems.map((problem) => problem.code), ['draft_destination_exists']);
+  assert.match(refused.problems[0].detail, /project's backlog, where relay records progress/);
+  const before = await readFile(live, 'utf8');
+  const forced = await projectRelaySetup(root, { project: 'cw', useDraft: true, apply: true, force: true });
+  assert.equal(forced.applied, true);
+  const backups = (await readdir(path.join(root, 'docs'))).filter((name) => name.startsWith('relay-backlog.json.bak-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(path.join(root, 'docs', backups[0]), 'utf8'), before, 'the replaced backlog is backed up');
+});
+
+test('the draft task gets its low-risk contract from its registration, whatever the project is called', async (t) => {
+  const root = await workspace(t);
+  await mkdir(path.join(root, 'docs'), { recursive: true });
+  await writeFile(path.join(root, 'docs/backlog.json'), JSON.stringify({ tasks: [{ id: 'a', status: 'partial' }] }));
+  // "product-site" contains "prod": a keyword reading of the text would gate it.
+  await writeSpec(root, { project: 'product-site', queues: [{ queue: 'q', kind: 'standard' }], backlogSource: 'docs/backlog.json' });
+  const queued = await projectRelaySetup(root, { project: 'product-site', draftBacklog: true, apply: true });
+  const [file] = await readdir(path.join(root, 'runtime/loops/q/inbox'));
+  const task = await readJson(path.join(root, 'runtime/loops/q/inbox', file));
+  assert.equal(task.id, queued.taskId);
+  assert.equal((await writeTaskContract(root, 'q', task)).contract.risk_level, 'L1');
+  // A task that only carries the marker (not the registered one) is judged by its words.
+  const forged = { ...task, id: `${task.id}-copy`, body: `${task.body}\nAlso deploy it.` };
+  assert.equal((await writeTaskContract(root, 'q', forged)).contract.risk_level, 'L3');
+  // One draft task per project, whichever queue is named.
+  await writeSpec(root, { project: 'product-site', queues: [{ queue: 'q', kind: 'standard' }, { queue: 'q2', kind: 'standard' }], backlogSource: 'docs/backlog.json' });
+  assert.deepEqual((await projectRelaySetup(root, { project: 'product-site', queue: 'q2', draftBacklog: true, apply: true })).problems.map((problem) => problem.code), ['draft_running']);
+});
+
+test('project-plan --force keeps the relay setup the project relies on', async (t) => {
+  const root = await workspace(t);
+  await projectIntake(root, { name: 'site', brief: 'Build a small website' });
+  await projectPlan(root, { project: 'site' });
+  await mkdir(path.join(root, 'docs'), { recursive: true });
+  await writeFile(path.join(root, 'docs/backlog.json'), JSON.stringify({ items: [{ id: 'x', title: 'X', task: 'Do X.', ...ready }] }));
+  await writeFile(path.join(root, 'docs/ledger.json'), JSON.stringify({ status: 'accepted' }));
+  const spec = await readJson(specFile(root, 'site'));
+  await writeFile(specFile(root, 'site'), JSON.stringify({ ...spec, backlogSource: 'docs/backlog.json', historyBacklog: spec.backlogSource, acceptanceLedger: 'docs/ledger.json' }));
+  const rerun = await projectPlan(root, { project: 'site', force: true });
+  const after = await readJson(specFile(root, 'site'));
+  assert.equal(after.backlogSource, 'docs/backlog.json');
+  assert.equal(after.historyBacklog, 'runtime/loops/projects/site/backlog/initial.json');
+  assert.equal(after.acceptanceLedger, 'docs/ledger.json', 'an accepted project stays accepted');
+  assert.equal(rerun.backlogKept, true);
+
+  // An intake made before relay planning (no relay field) does not turn relay off.
+  const intake = path.join(root, 'runtime/loops/projects/site/intake/latest.json');
+  const artifact = await readJson(intake);
+  delete artifact.project.relay;
+  artifact.project.queues = artifact.project.queues.map((entry) => ({ ...entry, autostart: false }));
+  await writeFile(intake, JSON.stringify(artifact));
+  await projectPlan(root, { project: 'site', force: true });
+  const kept = await readJson(specFile(root, 'site'));
+  assert.equal(kept.backlogSource, 'docs/backlog.json');
+  assert.equal(kept.queues[0].autostart, true);
+  assert.equal(kept.backlog, undefined);
+});
+
+test('a kept backlog relay cannot start is reported by project-plan and doctor', async (t) => {
+  const root = await workspace(t);
+  await projectIntake(root, { name: 'old', brief: 'Build a small website' });
+  const initial = path.join(root, 'runtime/loops/projects/old/backlog/initial.json');
+  await mkdir(path.dirname(initial), { recursive: true });
+  await writeFile(initial, JSON.stringify({ tasks: [{ id: 'task-01', title: 'A', task: 'Do A.', status: 'planned' }] }));
+  const plan = await projectPlan(root, { project: 'old' });
+  assert.deepEqual(plan.relayStartable, []);
+  assert.match(plan.relayWarning, /No backlog item can start \(not_ready: task-01\)/);
+  const advice = await projectRelayAdvice(root);
+  assert.deepEqual(advice.map((entry) => entry.code), ['relay_stalled']);
+  assert.deepEqual(advice[0].waiting, { not_ready: ['task-01'] });
+});
+
+test('an embedded backlog that diverged from its file is the person\'s call; --no-relay projects get no warnings', async (t) => {
+  const root = await workspace(t);
+  const items = [{ id: 'task-01', title: 'A', task: 'Do A.', status: 'completed' }, { id: 'task-99', title: 'Z', task: 'Do Z.', status: 'planned' }];
+  await writeSpec(root, { project: 'emb', queues: [{ queue: 'q', kind: 'standard' }], backlog: items });
+  const initial = path.join(root, 'runtime/loops/projects/emb/backlog/initial.json');
+  await mkdir(path.dirname(initial), { recursive: true });
+  await writeFile(initial, JSON.stringify({ tasks: [{ ...items[0], status: 'planned' }] }));
+  const report = await projectRelaySetup(root, { project: 'emb', apply: true });
+  assert.equal(report.applied, false);
+  assert.equal(report.problems[0].code, 'embedded_backlog_differs');
+  assert.match(report.problems[0].detail, /task-01, task-99/);
+  assert.ok(Array.isArray((await readJson(specFile(root, 'emb'))).backlog), 'nothing written');
+
+  await writeSpec(root, { project: 'manual', relay: false, queues: [{ queue: 'm', kind: 'standard' }], backlog: items });
+  await putTask(root, 'm', 'inbox', { id: 'm-1', title: 'Work on manual', body: 'work', projectId: 'manual' });
+  assert.ok(!(await projectRelayAdvice(root)).some((entry) => entry.project === 'manual'));
+
+  const { stdout } = await run(process.execPath, [cli, 'project-relay-setup', '--root', root, '--project', 'emb']).catch((error) => error);
+  assert.match(stdout, /problem: The config's embedded backlog/);
+  assert.doesNotMatch(stdout, /Run again with --apply/, 'nothing to apply while a problem stands');
 });

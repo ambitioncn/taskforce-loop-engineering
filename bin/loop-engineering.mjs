@@ -2097,7 +2097,8 @@ async function projectPlanCommand(args) {
     console.log(`  backlog: ${result.backlogFile} (${result.backlogCount} tasks)${result.backlogKept ? ' (kept: it holds the project\'s progress)' : ''}`);
     if (result.relay) {
       console.log(`  acceptance ledger: ${result.acceptanceLedger}${result.ledgerKept ? ' (kept)' : ''}`);
-      console.log(`  relay: on. To start, send in the conversation that should hear about it: ${result.startMessage}`);
+      if (result.relayWarning) console.log(`  relay: on, but ${result.relayWarning}`);
+      else console.log(`  relay: on. To start, send in the conversation that should hear about it: ${result.startMessage}`);
     }
     console.log(`  plan: ${result.planFile}`);
   }
