@@ -25,6 +25,14 @@
 
   Each warning gives the command or the chat message that fixes it. Accepted projects are not reported.
 
+- Human gates name the backlog items they are about more precisely:
+  - **Which mentions count as gated.** Only the checkpoint's listed ids, and items its blockers, deferred gates and milestone name. An item named only in `next_action` is where the work goes next and stays available as safe work: counting it as gated could stop a project for a future authorization while that item was the safe next step.
+  - **Items in the backlog file are found too.** Items are looked up in the gate's own project, in its embedded backlog and its backlog files (the project's `backlogSource` and the checkpoint's own `backlog_source`). A gate of a backlog-file project used to name no items, so it was never closed because its item left the backlog.
+  - **File ids must look like identifiers.** An id from a file counts only when it does, with a letter and a digit or separator, such as `PAY-01`. Numbers and plain words (`2`, `tests`) in ordinary sentences are not taken for items.
+  - **Another project's items are not attached.** An item of another project named in passing is not attached, so the gate is not closed as out of scope. A gate rebound to another project takes that project's items.
+  - **Unchanged:** how the project is recognised, and the gate's contract, which stays the project config as written. Backlog files are read only for a checkpoint that names something, and only the gate project's.
+  - **Numeric ids.** A gated item with a numeric id is now excluded from the safe-work check as intended (gate ids are strings).
+
 ### Upgrading
 
 - Nothing changes for existing projects until `project-relay-setup --apply` is run for them. After upgrading each machine, run `loop-engineering doctor` (or `project-relay-setup` without `--apply`) to see which projects are not set up yet.
