@@ -2085,3 +2085,61 @@ systemd units do not qualify. Do not write protected suite registrations to
 obtain an exemption; collect those jobs in the current bounded turn or use a
 validated native context handoff. Pause, provider holds, batch/total caps and
 human/production gates are unchanged.
+
+
+### Optional worker temporary-storage preflight
+
+Free space reported by `df` is not proof that the worker can write: a tmpfs
+user quota can be exhausted while the filesystem still reports free blocks.
+A shell builtin such as `true` is not a storage test either. The optional
+`scripts/worker-temp-health.py` helper (Python 3 with the standard `sqlite3`
+module) writes and fsyncs 1 MiB, commits and reads a SQLite WAL transaction,
+and removes only its own probe directory. It uses `TMPDIR`, `TMP`, `TEMP`,
+or `/tmp`, in that order, with no fallback to a different filesystem.
+It emits JSON and exits nonzero on errors including `EDQUOT`, `ENOSPC`,
+failed fsync or an unavailable SQLite transaction. `--temp-root` overrides
+that selection for an explicitly configured worker directory. The preflight
+runs in the scheduler's environment: when the worker runs in another process
+with its own temp directory (an OpenClaw agent runs in the OpenClaw gateway,
+whose service may have a different `TMPDIR` or a private `/tmp`), pass
+`--temp-root` with that process's temp directory, or the probe checks storage
+the worker never uses.
+
+Use the existing native command-check preflight, with the helper's actual
+absolute package path (do not copy the placeholder literally):
+
+```json
+{
+  "id": "worker-health",
+  "goal": "Verify worker temporary storage before starting a model session.",
+  "level": "L1",
+  "mode": "report-only",
+  "breaker": { "maxConsecutiveFailures": 1, "sameFailureThreshold": 1 },
+  "checks": [{
+    "id": "temp-storage",
+    "type": "command",
+    "cmd": "python3 /absolute/package/path/scripts/worker-temp-health.py",
+    "expectExitCode": 0,
+    "timeoutMs": 15000,
+    "allowNonEmptyOutput": true
+  }]
+}
+```
+
+Point the queue's `preflightConfig` at that operator-owned configuration,
+merging any existing checks. The first-failure breaker is intentional:
+a native report-only check below its breaker threshold records failure but
+exits zero; that grace period is unsuitable for a required storage check.
+Tests prove that a failing check prevents even a mock dispatcher from
+starting, while healthy storage allows it to start. Neither the helper nor
+this example changes runtime retry limits, permissions, credentials, quotas,
+or schedulers. Installation does not enable this optional check automatically.
+
+Prevent the large allocation too: mutation fixtures should copy only the
+small files they change and use read-only references to immutable evidence,
+not recursively copy an ever-growing evidence tree into a shared tmpfs.
+Clean owned fixtures in `finally`/exit cleanup; do not delete unrelated temp
+data or blindly increase quotas. A start-time probe does **not** reserve
+space or prevent another process exhausting a quota later in the run.
+Use `npm run check:temp-health` for the helper and native preflight regressions;
+these tests require Python 3 as well as the package's supported Node runtime.
