@@ -3,10 +3,12 @@
 ## Unreleased
 
 - Human gates name the backlog items they are about more precisely:
-  - Items are now also found in a project's backlog file (`backlogSource`), not only in a backlog embedded in the project config. A gate of a backlog-file project used to name no items, so it was closed only by its own checks and never because its item left the backlog.
-  - Only the checkpoint's listed ids, its blockers, its deferred gates and its milestone name gated items. An item named only in `next_action` is where the work goes next: counting it as gated could stop a project for a future authorization while that item was the safe next step.
-  - Ids found this way belong to the gate's own project. Another project's item named in passing is not attached, so the gate is not closed as out of scope.
-  - The project is still recognised from any item the checkpoint mentions, `next_action` included. The gate's contract stays the project config as written.
+  - **Which mentions count as gated.** Only the checkpoint's listed ids, and items its blockers, deferred gates and milestone name. An item named only in `next_action` is where the work goes next and stays available as safe work: counting it as gated could stop a project for a future authorization while that item was the safe next step.
+  - **Items in the backlog file are found too.** Items are looked up in the gate's own project, in its embedded backlog and its backlog files (the project's `backlogSource` and the checkpoint's own `backlog_source`). A gate of a backlog-file project used to name no items, so it was never closed because its item left the backlog.
+  - **File ids must look like identifiers.** An id from a file counts only when it does, with a letter and a digit or separator, such as `PAY-01`. Numbers and plain words (`2`, `tests`) in ordinary sentences are not taken for items.
+  - **Another project's items are not attached.** An item of another project named in passing is not attached, so the gate is not closed as out of scope. A gate rebound to another project takes that project's items.
+  - **Unchanged:** how the project is recognised, and the gate's contract, which stays the project config as written. Backlog files are read only for a checkpoint that names something, and only the gate project's.
+  - **Numeric ids.** A gated item with a numeric id is now excluded from the safe-work check as intended (gate ids are strings).
 
 ## 0.16.27 - 2026-12-13
 

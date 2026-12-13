@@ -105,3 +105,44 @@ test('inferred ids are the gate project\'s own: another project\'s item named in
   const gate = await gateOf(root, await notify(root), task);
   assert.deepEqual(gate.requirement_ids, ['PAY-01']);
 });
+
+test('an embedded-backlog item named only as the next action is not gated either', async (t) => {
+  // Before, any embedded id anywhere in the checkpoint counted as gated.
+  const root = await workspace(t, [], { extra: { backlogSource: undefined, backlog: [
+    { id: 'LOCAL-01', status: 'phase_complete', dependsOn: [] },
+    { id: 'LOCAL-02', status: 'pending', dependsOn: ['LOCAL-01'] }
+  ] } });
+  const task = await checkpointTask(root, { status: 'needs_human_input', blockers: ['Owner sign-off on the pricing copy.'], next_action: 'Implement LOCAL-02 once signed off.' });
+  const gate = await gateOf(root, await notify(root), task);
+  assert.ok(gate);
+  assert.deepEqual(gate.requirement_ids, []);
+});
+
+test('short or word-like ids from a backlog file do not match prose, and do not suppress a real gate', async (t) => {
+  const root = await workspace(t, [{ id: '1', status: 'pending' }, { id: '2', status: 'out_of_scope' }, { id: 'tests', status: 'pending' }]);
+  const task = await checkpointTask(root, { status: 'needs_human_input', blockers: ['Merchant account needed from the owner (step 2 of onboarding); tests pass.', { priority: 2 }] });
+  const notice = await notify(root);
+  const result = notice.results.find((item) => item.taskId === task.id);
+  assert.equal(result?.outcome, 'sent', JSON.stringify(result));
+  assert.deepEqual((await gateOf(root, notice, task)).requirement_ids, []);
+});
+
+test('another project\'s backlog-file ids do not decide the project; a rebound gate takes the new project\'s items', async (t) => {
+  const root = await workspace(t, [{ id: 'PAY-01', status: 'pending' }]);
+  await writeFile(path.join(root, 'docs/blog-backlog.json'), JSON.stringify({ items: [{ id: 'deploy-docs', status: 'pending' }, { id: 'BLOG-01', status: 'pending' }] }));
+  await writeFile(path.join(root, 'configs/loops/projects/blog.json'), JSON.stringify({ schemaVersion: 1, project: 'blog', type: 'content', goal: 'g', queues: [{ queue, kind: 'standard' }], backlogSource: 'docs/blog-backlog.json' }));
+  // No project id on the task: the name tells the project, not blog's file ids.
+  const { task: unnamed } = await enqueueTask(root, { queue, title: 'shop: checkout', task: 'Work on shop checkout', ...source });
+  const dir = path.join(taskRuntimeDirFor(root, queue, unnamed.id), 'checkpoints');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'cp1.json'), JSON.stringify({ version: 1, task_id: unnamed.id, checkpoint_id: 'cp1', status: 'needs_human_input', blockers: ['Need owner approval before deploy-docs; PAY-01 needs the account.'] }));
+  const first = await gateOf(root, await notify(root), unnamed);
+  assert.equal(first.project_id, 'shop');
+  assert.deepEqual(first.requirement_ids, ['PAY-01']);
+
+  // A checkpoint whose milestone is blog's item is bound to blog, with blog's items only.
+  const rebound = await checkpointTask(root, { status: 'needs_human_input', milestone_id: 'BLOG-01', blockers: ['BLOG-01 and PAY-01 wait for the owner.'] }, { title: 'Shop work 3' });
+  const gate = await gateOf(root, await notify(root), rebound);
+  assert.equal(gate.project_id, 'blog');
+  assert.deepEqual(gate.requirement_ids, ['BLOG-01']);
+});
