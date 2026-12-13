@@ -498,6 +498,7 @@ loop-engineering summarize --root /path/to/workspace --limit 20
 loop-engineering project-intake --name launch-site --brief "Build a launch website" --type auto
 loop-engineering project-plan --project launch-site
 loop-engineering project-status --project launch-site
+loop-engineering project-relay-setup --project launch-site
 loop-engineering queue-init --queue agent-tasks
 loop-engineering code-queue-init --queue code-tasks
 loop-engineering enqueue --queue agent-tasks --title "Check logs" --task "Inspect the latest logs."
@@ -613,8 +614,80 @@ loop-engineering project-plan --root /path/to/workspace --project launch-site
 configs/loops/projects/<project>.json
 configs/loops/queues/<project>-dev.json or configs/loops/queues/<project>-tasks.json
 runtime/loops/projects/<project>/backlog/initial.json
+runtime/loops/projects/<project>/acceptance-ledger.json
 runtime/loops/projects/<project>/plans/project-plan.md
 ```
+
+A planned project advances item by item (relay). The backlog file is the
+project's backlog, and each item is ready for relay:
+
+- local only;
+- `autoRun`;
+- each item depends on the one before.
+
+The acceptance ledger says the project is in progress. The project queue
+starts items on its own (`autostart`), and an accepted item is marked
+`completed` in the backlog. To start the first item, send this in the
+conversation that should hear about the project:
+
+```text
+走 loop：继续项目 launch-site
+```
+
+Relay reports each item there and starts the next one when it is accepted.
+Items that need a person (`humanGateRequired`) wait for one. A rerun of
+`project-plan --force` keeps the backlog file, history and acceptance record the
+config names, and the files themselves, because they hold the project's
+progress; delete them to start over. If no item of a kept backlog can start,
+`project-plan` says so. To plan the previous
+way, with an embedded backlog and no relay, pass `project-intake --no-relay`.
+
+### Switching an existing project to relay
+
+```bash
+loop-engineering project-relay-setup --root /path/to/workspace --project <name>
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --apply
+```
+
+Without `--apply` the command changes nothing. It reports:
+
+- what it would change: the backlog file, an acceptance ledger if the project has none, autostart on the queue, and status reconciliation;
+- which items relay could start now, and why each of the others waits (`not_ready`, `needs_person`, `dependencies_pending`, `has_task`, ...);
+- tasks working on the project that no item is bound to.
+
+It never changes an existing acceptance record. If that record is not in progress, the command reports a problem and writes nothing. A project with several queues needs `--queue`.
+
+When no item can start, the backlog was not written for relay. Have the loop draft one, then review the draft before switching:
+
+```bash
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --draft-backlog
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --draft-backlog --apply
+```
+
+The first command shows the task it would queue. The second queues it. The task reads the current backlog and the drafting rules, which are written to `runtime/loops/projects/<name>/relay-draft-rules.md`, and writes `relay-backlog.draft.json` in its own runtime folder; it changes no project file.
+
+Pass the conversation's `--source-*` flags (a chat agent does) and the result is announced there; without them, follow the task with `queue-status`. The task is registered for the project: only one runs per project at a time, and only the registered task gets its low-risk contract.
+
+After reviewing the draft:
+
+```bash
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --use-draft
+loop-engineering project-relay-setup --root /path/to/workspace --project <name> --use-draft --apply
+```
+
+The first command shows which drafted items could start. The second copies the draft to `relay-backlog.json` next to the current backlog and makes that copy the backlog; the old backlog is kept as `historyBacklog`. A draft is switched to once. An existing `relay-backlog.json` that differs from the draft, such as the backlog relay already records progress in, is replaced only with `--force`, after a backup.
+
+Any other reviewed file can be passed with `--backlog <file>` instead.
+
+`--apply` backs up the project config first. Then say `走 loop：继续项目 <name>` in the project's conversation; that also replaces any of that conversation's tasks that no item is bound to.
+
+`doctor` and `queue-status` warn about a project that does not advance item by item:
+
+- `relay_off`: relay is not set up;
+- `relay_stalled`: relay is on, but no item can start and nothing of the project is queued or running;
+- `unbound_project_task`: tasks bound to no item are working on the project.
+
+Each warning gives the command or message that fixes it. Projects planned with `--no-relay` get no warnings.
 
 For code-oriented project types, the generated queue is a code worktree queue.
 For research, content, operations, QA, knowledge-base, infra-audit, and
@@ -629,8 +702,8 @@ Inspect the project-level view without changing queue state:
 loop-engineering project-status --root /path/to/workspace --project launch-site
 ```
 
-Project intake does not enqueue work or run a scheduler by itself. Use the
-generated backlog and existing queue commands when the plan is ready.
+Project intake does not enqueue work or run a scheduler by itself. Relay
+starts with the conversation message above.
 
 ### Amendments and the project's own files
 
