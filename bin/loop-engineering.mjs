@@ -47,6 +47,8 @@ import {
   enqueueTask,
   projectIntake,
   projectPlan,
+  projectRelaySetup,
+  projectRelayAdvice,
   projectStatus,
   projectReconcile,
   projectItemSubmit,
@@ -159,6 +161,11 @@ function parseArgs(argv) {
     else if (a === '--replace') args.replace = true;
     else if (a === '--note') args.note = value();
     else if (a === '--no-change') args.noChange = true;
+    else if (a === '--no-relay') args.relay = false;
+    else if (a === '--apply') args.apply = true;
+    else if (a === '--draft-backlog') args.draftBacklog = true;
+    else if (a === '--use-draft') args.useDraft = true;
+    else if (a === '--backlog') args.backlog = value();
     else if (a === '--id') args.id = value();
     else if (a === '--name') args.name = value();
     else if (a === '--brief') args.brief = value();
@@ -1714,9 +1721,11 @@ Advanced compatibility commands:
   loop-engineering dashboard-operator-add --actor-id id [--root <workspace>]
   loop-engineering dashboard-operator-remove --actor-id id [--root <workspace>]
   loop-engineering repair-plan --id name [--output repair-plan.json] [--root <workspace>] [--json] [--force]
-  loop-engineering project-intake --name project --brief "Project brief" [--type auto|web_app|code_project|research|content|ops|qa|knowledge_base|infra_audit|assistant_workflow] [--queue name] [--check "npm test"] [--root <workspace>] [--json]
+  loop-engineering project-intake --name project --brief "Project brief" [--type auto|web_app|code_project|research|content|ops|qa|knowledge_base|infra_audit|assistant_workflow] [--queue name] [--check "npm test"] [--no-relay] [--root <workspace>] [--json]
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
+  loop-engineering project-relay-setup --project project [--queue name] [--backlog file | --use-draft] [--apply] [--force] [--root <workspace>] [--json]   (switch a project to item-by-item relay; dry run without --apply)
+  loop-engineering project-relay-setup --project project --draft-backlog [--queue name] [--source-channel c --source-target t --source-account a --source-message-id m] [--apply] [--root <workspace>] [--json]   (queue a task that drafts a relay backlog for review)
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
   loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--review-token <token>] [--root <workspace>] [--json]   (the review task's own run only)
@@ -2085,10 +2094,47 @@ async function projectPlanCommand(args) {
     console.log(`  type: ${result.type}`);
     console.log(`  config: ${result.projectConfig}`);
     for (const config of result.queueConfigs) console.log(`  queue config: ${config}`);
-    console.log(`  backlog: ${result.backlogFile} (${result.backlogCount} tasks)`);
+    console.log(`  backlog: ${result.backlogFile} (${result.backlogCount} tasks)${result.backlogKept ? ' (kept: it holds the project\'s progress)' : ''}`);
+    if (result.relay) {
+      console.log(`  acceptance ledger: ${result.acceptanceLedger}${result.ledgerKept ? ' (kept)' : ''}`);
+      if (result.relayWarning) console.log(`  relay: on, but ${result.relayWarning}`);
+      else console.log(`  relay: on. To start, send in the conversation that should hear about it: ${result.startMessage}`);
+    }
     console.log(`  plan: ${result.planFile}`);
   }
   return 0;
+}
+
+async function projectRelaySetupCommand(args) {
+  if (!args.project && !args.name) throw new Error('project-relay-setup requires --project.');
+  const result = await projectRelaySetup(args.root, args);
+  if (args.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return result.ok ? 0 : 1;
+  }
+  console.log(`project relay setup: ${result.project} (queue ${result.queue ?? '?'})${result.applied ? ' - applied' : result.apply ? ' - NOT applied' : ' - dry run'}`);
+  if (result.mode === 'draft_backlog') {
+    for (const change of result.changes) console.log(`  change: ${change}`);
+    for (const problem of result.problems) console.log(`  problem: ${problem.detail}`);
+    console.log(`  rules: ${result.rules}`);
+    console.log(`  task: ${result.task.title}${result.taskId ? ` (${result.taskId})` : ''}`);
+    for (const line of result.task.body.split('\n')) console.log(`    ${line}`);
+    if (result.draftFile) console.log(`  draft: ${result.draftFile}`);
+    for (const step of result.nextSteps) console.log(`  next: ${step}`);
+    return result.ok ? 0 : 1;
+  }
+  for (const change of result.changes) console.log(`  change: ${change}`);
+  if (!result.changes.length) console.log('  change: none (already set up)');
+  if (result.backup) console.log(`  backup: ${result.backup}`);
+  for (const problem of result.problems) console.log(`  problem: ${problem.detail}`);
+  if (result.backlog) {
+    console.log(`  backlog: ${result.backlog} (${result.items.length} items; startable now: ${result.startable.length ? result.startable.join(', ') : 'none'})`);
+    for (const [reason, ids] of Object.entries(result.waiting)) console.log(`    waiting (${reason}): ${ids.join(', ')}`);
+  }
+  for (const task of result.unboundTasks) console.log(`  task bound to no item: ${task.taskId} (${task.subdir})`);
+  if (result.draftTask) console.log(`  draft task: ${result.draftTask.taskId} (${result.draftTask.subdir})${result.draftTask.written ? `, draft ${result.draftTask.file}` : ''}`);
+  for (const step of result.nextSteps) console.log(`  next: ${step}`);
+  return result.ok ? 0 : 1;
 }
 
 async function projectItemCommand(args, action) {
@@ -2290,12 +2336,15 @@ async function queueStatusCommand(args) {
   const config = await loadQueueConfig(args.root, args.config);
   const options = mergeQueueOptions(config, args);
   const result = await queueStatus(args.root, options.queue, { details: true });
+  // Projects on this queue not advancing item by item.
+  const projectRelay = await projectRelayAdvice(args.root, { queue: options.queue }).catch(() => []);
+  if (projectRelay.length) result.projectRelay = projectRelay;
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(result.queue);
     for (const [key, value] of Object.entries(result)) {
-      if (key === 'queue') continue;
+      if (key === 'queue' || key === 'projectRelay') continue;
       if (Array.isArray(value)) {
         console.log(`  ${key}: ${value.length}`);
         for (const item of value) console.log(`    - ${item.taskId ?? item.file ?? JSON.stringify(item)}${item.displayState ? ` (${item.displayState})` : ''}${item.retryAt ? ` (retries at ${item.retryAt})` : ''}`);
@@ -2303,6 +2352,11 @@ async function queueStatusCommand(args) {
         const entries = Object.entries(value);
         console.log(`  ${key}: ${entries.length ? entries.map(([name, count]) => `${name} ${count}`).join(', ') : 'none'}`);
       } else console.log(`  ${key}: ${value}`);
+    }
+    for (const entry of result.projectRelay ?? []) {
+      console.log(`  warning: project ${entry.project}: ${entry.detail}`);
+      if (entry.tasks) for (const task of entry.tasks) console.log(`    - ${task.taskId} (${task.subdir})`);
+      if (entry.command) console.log(`    run: ${entry.command}`);
     }
   }
   return 0;
@@ -6009,6 +6063,7 @@ async function main() {
   if (command === 'repair-plan') return repairPlanCommand(args);
   if (command === 'project-intake') return projectIntakeCommand(args);
   if (command === 'project-plan') return projectPlanCommand(args);
+  if (command === 'project-relay-setup') return projectRelaySetupCommand(args);
   if (command === 'project-status') return projectStatusCommand(args);
   if (command === 'project-reconcile') return projectReconcileCommand(args);
   if (command === 'project-item-submit') return projectItemCommand(args, 'submit');

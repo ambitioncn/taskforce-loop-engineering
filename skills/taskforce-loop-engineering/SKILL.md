@@ -257,6 +257,8 @@ loop-engineering project-plan --root <workspace> --project <project>
 loop-engineering project-status --root <workspace> --project <project>
 ```
 
+A planned project advances item by item. After `project-plan`, tell the user that the first item starts when they send `走 loop：继续项目 <project>` in the conversation that should hear about the project; do not enqueue a broad task for the whole project. For a project that does not advance item by item yet (`doctor` warns `relay_off`, `relay_stalled` or `unbound_project_task`), run `loop-engineering project-relay-setup --root <workspace> --project <project>` and show the user its report. Run it again with `--apply` only after they approve. If no item can start, offer to have the loop draft a relay backlog. Run `project-relay-setup --project <project> --draft-backlog` and show the user the task it would queue. Run it again with `--apply` and this conversation's `--source-channel/--source-target/--source-account/--source-message-id` only after they approve. When the draft is announced, ask the user to review it: open the file and summarize its items, the items that need a person, and the open questions. Then run `--use-draft` and, after their approval, `--use-draft --apply`. Never switch to a draft nobody has reviewed. Never change a project's acceptance record to make the setup pass.
+
 The project completion contract must contain:
 
 - terminal user-visible outcome;
