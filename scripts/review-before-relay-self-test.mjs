@@ -25,3 +25,15 @@ for(const state of ['pending_review','rejected','awaiting_owner_decision','evide
  test(state+' cannot relay even if a legacy completed status exists',async()=>{const f=await setup(state,'completed');assert.equal(await projectRelayNext(f.root,{...f,finalJudgement:{outcome:'ready_to_apply',requires_human_gate:false}}),null)});
 }
 test('an independently accepted predecessor can relay',async()=>{const f=await setup('accepted','accepted');assert.equal((await projectRelayNext(f.root,{...f,finalJudgement:{outcome:'ready_to_apply',requires_human_gate:false}})).itemId,'B')});
+
+// A dependency whose review is not accepted is not done, whatever its row
+// says: neither a conversation nor relay starts what depends on it.
+import {routeLoopMessage} from '../lib/core.mjs';
+import {rm} from 'node:fs/promises';
+test('a conversation does not start an item whose dependency is still under review',async()=>{
+ const f=await setup('pending_review','completed');
+ await rm(path.join(f.root,'runtime/loops/q/done/original.json'));
+ const r=await routeLoopMessage(f.root,{queue:'q',route:true,confirmExecute:true,supersedeActive:true,message:'走 loop：继续项目 p',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m2'});
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting.dependencies_pending,['B']);
+});

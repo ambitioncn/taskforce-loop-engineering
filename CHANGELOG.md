@@ -3,14 +3,15 @@
 ## Unreleased
 
 - Tasks bound to a backlog item finish their item, not the parent project:
-  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again.
+  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. A next action that moves on to the next item means the item is done.
   - The task contract records its project and item.
   - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
 - In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.
   - What counts as using item review: the project config's `"itemReview": "required"`; or, with the setting unset, any existing item review record; or, with `"optional"`, a review record of that item.
-  - A submission counts only when it comes from that task, for that item. Acceptance refresh reads the recorded submission.
+  - A submission counts when it is for that item and comes from one of: that task; an earlier round it revises (a revision has a new id, and its plan tells it to resubmit with `--replace` only if it changed the work); or a person after the task was queued. Acceptance refresh reads the recorded submission.
+  - A backlog row marked completed or done without an accepted review can still be submitted, so that it gets the review it never had.
   - Projects that never used item review complete an accepted item as before and relay on.
-- Relay status reconciliation and relay never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`.
+- Relay status reconciliation, relay and "continue the project" never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`. Items that depend on it wait too.
 - Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
 
 ## 0.16.28 - 2026-12-13

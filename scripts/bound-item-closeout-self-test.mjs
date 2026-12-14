@@ -80,3 +80,41 @@ await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.jso
  assert.equal(await outcome({itemReview:'optional'},(put)=>put('runtime/loops/projects/p/item-reviews/CW-06.json',{version:1,project:'p',item:'CW-06',state:'rejected',submissions:[{sequence:1,submittedBy:{taskId:'old'},reviews:[],decisions:[]}]})),'ready_to_apply','optional: only items with their own record');
  assert.equal(await outcome({itemReview:'optional'},(put)=>put('runtime/loops/projects/p/item-reviews/R-02.json',{version:1,project:'p',item:'R-02',state:'rejected',submissions:[{sequence:1,submittedBy:{taskId:'old'},reviews:[],decisions:[]}]})),'needs_revision','optional: this item has a record');
 });
+
+// A bound item still being worked on keeps running; moving on to the next
+// item means this one is done.
+test('an unfinished bound item continues; "next item" means it is done',()=>{
+ const partial={...review,checkpointRisks:[],checkpointNextAction:'continue with the remaining item clauses'};
+ for(const required of [true,false])assert.equal(judge(c,partial,{dispatchStatus:'completed',projectItemReviewRequired:required}).outcome,'project_in_progress',String(required));
+ const done={...review,checkpointRisks:[],checkpointNextAction:'Continue with the next backlog item.'};
+ assert.equal(judge(c,done,{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'ready_to_apply');
+ assert.equal(judge(c,done,{dispatchStatus:'completed',projectItemReviewRequired:true}).outcome,'needs_revision');
+});
+// A revision of the task that submitted, or a person's own later submission,
+// counts; an earlier stray submission by someone else does not.
+test('a submission by an earlier round, or by a person after the task was queued, counts',()=>{
+ const sub={project:'p',item:'R-02',state:'pending_review'};
+ assert.equal(judge(c,review,{dispatchStatus:'completed',projectItemReviewRequired:true,projectItemSubmitterTaskIds:['t','t-original'],projectItemSubmission:{...sub,submittedByTaskId:'t-original'}}).outcome,'ready_to_apply');
+ assert.equal(judge(c,review,{dispatchStatus:'completed',projectItemReviewRequired:true,taskEnqueuedAt:'2026-01-02T00:00:00Z',projectItemSubmission:{...sub,submittedByTaskId:null,submittedAt:'2026-01-03T00:00:00Z'}}).outcome,'ready_to_apply');
+ assert.equal(judge(c,review,{dispatchStatus:'completed',projectItemReviewRequired:true,taskEnqueuedAt:'2026-01-02T00:00:00Z',projectItemSubmission:{...sub,submittedByTaskId:null,submittedAt:'2026-01-01T00:00:00Z'}}).outcome,'needs_revision');
+});
+test('a revision task sees its own submitted item as its work, and the earlier round\'s submission counts',async()=>{
+ const {root,task,put}=await fixture();await put('proof.json',{ok:true});
+ await projectItemSubmit(root,{project:'p',item:'R-02',taskId:task.id,queue:'q',evidence:'proof.json',summary:'Local proof'});
+ const {task:revision}=await enqueueTask(root,{queue:'q',projectId:'p',backlogItemId:'R-02',title:'Inspect local evidence again',task:'[project-relay:p/R-02]\nInspect local evidence',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m2'});
+ const file=path.join(root,'runtime/loops/q/inbox',`${revision.id}.json`);
+ const withParent={...revision,revisionOf:task.id};await writeFile(file,JSON.stringify(withParent));
+ const contract=await writeTaskContract(root,'q',withParent);
+ const dev=await writeDevPlan(root,'q',withParent,contract,await writeAcceptancePlan(root,'q',withParent,contract));
+ const text=dev.plan.supplemental_instructions.join('\n');
+ assert.match(text,/item R-02 is already submitted \(pending_review\).*--replace/);
+ assert.doesNotMatch(text,/Items under review, not development work: R-02/);
+ const result=await writeFinalJudgement(root,'q',withParent,{contract:{...c,task_id:revision.id}},{plan:{rubric:[],automation:[]}},{plan:{checkpoints:[{id:'cp1'}]}},{count:1},{reviews:[{...review,taskId:revision.id}]},{dispatchStatus:'completed'});
+ assert.equal(result.judgement.outcome,'ready_to_apply',JSON.stringify(result.judgement.reasons));
+});
+test('a row marked completed without an accepted review can still be submitted',async()=>{
+ const {root,put}=await fixture();await put('proof.json',{ok:true});
+ await put('project/backlog.json',{items:[{id:'R-02',title:'Review local evidence',task:'Inspect local evidence',status:'completed',scope:'local_only',autoRun:true,humanGateRequired:false,externalActionsAllowed:false}]});
+ await put('project/terminal.json',{status:'in_progress',unmet:[]});
+ await projectItemSubmit(root,{project:'p',item:'R-02',evidence:'proof.json',summary:'Local proof'});
+});
