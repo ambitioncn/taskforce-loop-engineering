@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- Tasks bound to a backlog item finish their item, not the parent project:
+  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only an unambiguous move-on means the item is done, even when the checkpoint lists project risks:
+    - backlog wording as the whole next action ("Continue with the next backlog item", "进入下一个条目");
+    - a next action that is nothing but a move to another item of the backlog ("Move on to R-03", "Start R-03", "下一步：R-03").
+
+    Anything else is more work on this item: "the next task in R-02", "下一项", "wait for R-03 before finishing", "before the next backlog item, finish the tests", "fix UTF-8 handling". When unsure the item keeps running, and stops for a person if it makes no progress, rather than being closed.
+  - The task contract records its project and item.
+  - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
+- In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.
+  - What counts as using item review: the project config's `"itemReview": "required"`; or, with the setting unset, any existing item review record; or, with `"optional"`, a review record of that item.
+  - A submission counts when it is for that item and comes from one of: that task; an earlier round it revises (a revision has a new id, and its plan tells it to resubmit with `--replace` only if it changed the work); or a person after the task was queued. Acceptance refresh reads the recorded submission.
+  - A backlog row marked completed or done without an accepted review can still be submitted, so that it gets the review it never had.
+  - Projects that never used item review complete an accepted item as before and relay on.
+- Relay status reconciliation, relay and "continue the project" never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`. Items that depend on it wait too.
+  - An item waiting for its review or the owner is not started again (`under_review`).
+  - An item its review sent back (rejected, evidence changed, resubmit required) is started again by relay, so the next run fixes it, even when its row says completed or in progress. A row a person set otherwise (cancelled, deferred, blocked) is left alone.
+    - It restarts only after a task for it finished and was reviewed. Not while one is going, and not when its latest task failed or a person stopped it: that is the person's call, and doctor reports the item as `has_task`. A revision round of the item's task counts as one of its tasks.
+    - It restarts up to three tasks for the item in its relay queue; after that it waits for a person (`needs_person`).
+    - The scheduler notices review verdicts, including ones recorded from another queue.
+  - An accepted review does not by itself make an item done: its backlog row does.
+  - In a project that uses item review (as above), an item whose latest task ended without finishing (no submission) is not done for the items that depend on it until its review accepts it, even if its row was marked completed.
+  - When relay stops for a person, doctor's `relay_stalled` says what to do:
+    - for the owner's decision, or an item rejected too many times: the `project-item-decide` command;
+    - for an item sent back for changed evidence or resubmission: resubmit it with `--replace`;
+    - for an item whose latest task failed or was stopped: revise it or submit the item.
+
+    Otherwise (for example, status reconciliation off) it gives the setup command as before.
+  - A bound task told that its item already has someone else's submission is asked to submit its own with `--replace`.
+- Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
+
 ## 0.16.28 - 2026-12-13
 
 - New projects advance item by item by default. `project-plan` now writes the backlog as the project's backlog file (`runtime/loops/projects/<project>/backlog/initial.json`, named by `backlogSource`, with no embedded copy to drift from it) with each template item ready for relay (local only, `autoRun`, each depending on the one before), an in-progress acceptance ledger (`runtime/loops/projects/<project>/acceptance-ledger.json`), an autostart project queue and `relayStatusReconciliation`. It prints the message that starts the first item from the conversation that should hear about the project (`走 loop：继续项目 <project>`). A rerun with `--force` keeps what the project relies on: the backlog file, history and acceptance record its config names (and the files themselves, which hold its progress), and relay itself for a project that relays, even with an intake made before relay planning. If no item of a kept backlog can start, it says so instead of printing the start message. `project-intake --no-relay` plans the previous way.
