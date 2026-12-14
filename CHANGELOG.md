@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.29 - 2026-12-14
 
 - Tasks bound to a backlog item finish their item, not the parent project:
   - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only an unambiguous move-on means the item is done, even when the checkpoint lists project risks:
