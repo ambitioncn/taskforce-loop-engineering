@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Tasks bound to a backlog item finish their item, not the parent project:
-  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. A next action that moves on to the next item means the item is done.
+  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only a next action about the project's backlog ("the next backlog item", "下一个条目") means the item is done. "The next task in R-02" or "下一项" is more work on this item.
   - The task contract records its project and item.
   - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
 - In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.
@@ -12,6 +12,9 @@
   - A backlog row marked completed or done without an accepted review can still be submitted, so that it gets the review it never had.
   - Projects that never used item review complete an accepted item as before and relay on.
 - Relay status reconciliation, relay and "continue the project" never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`. Items that depend on it wait too.
+  - An item waiting for its review or the owner is not started again (`under_review`).
+  - An item its review sent back (rejected, evidence changed, resubmit required) is started again by relay once its task has finished, so the next run fixes it. This happens up to three tasks per item; after that it waits for a person (`needs_person`).
+  - A bound task told that its item already has someone else's submission is asked to submit its own with `--replace`.
 - Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
 
 ## 0.16.28 - 2026-12-13

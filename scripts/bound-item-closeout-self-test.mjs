@@ -118,3 +118,20 @@ test('a row marked completed without an accepted review can still be submitted',
  await put('project/terminal.json',{status:'in_progress',unmet:[]});
  await projectItemSubmit(root,{project:'p',item:'R-02',evidence:'proof.json',summary:'Local proof'});
 });
+
+test('more work on this item is not taken for moving on to the next backlog item',()=>{
+ for(const action of ['Implement the next task in R-02: the export endpoint','Next task: add tests for R-02','Proceed to the next item of the acceptance checklist','继续下一个任务：为 R-02 编写测试','完成本条目的下一项：导出接口']){
+  const partial={...review,checkpointRisks:[],checkpointNextAction:action};
+  assert.equal(judge(c,partial,{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'project_in_progress',action);
+ }
+ for(const action of ['Continue with the next backlog item.','继续下一个条目'])assert.equal(judge(c,{...review,checkpointRisks:[],checkpointNextAction:action},{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'ready_to_apply',action);
+});
+test('someone else\'s earlier submission: the plan asks this task to submit its own with --replace',async()=>{
+ const {root,task,put}=await fixture();await put('proof.json',{ok:true});
+ await projectItemSubmit(root,{project:'p',item:'R-02',evidence:'proof.json',summary:'Submitted by a person'});
+ const contract=await writeTaskContract(root,'q',task);
+ const dev=await writeDevPlan(root,'q',task,contract,await writeAcceptancePlan(root,'q',task,contract));
+ const text=dev.plan.supplemental_instructions.join('\n');
+ assert.match(text,/earlier submission \(pending_review\) that this task did not make.*--replace/);
+ assert.doesNotMatch(text,/otherwise do not submit it again/);
+});

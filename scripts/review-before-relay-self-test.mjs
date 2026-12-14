@@ -37,3 +37,40 @@ test('a conversation does not start an item whose dependency is still under revi
  assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
  assert.deepEqual(r.waiting.dependencies_pending,['B']);
 });
+
+// Sent back by its review, an item is started again (up to a limit); an item
+// waiting for its review is not started twice; an unreadable record holds
+// what depends on it.
+import {projectRelayResume,writeTaskContract,writeAcceptancePlan,writeDevPlan} from '../lib/core.mjs';
+import {readdir} from 'node:fs/promises';
+test('a rejected item is started again by relay, up to three tasks for it',async()=>{
+ const f=await setup('rejected');
+ const again=await projectRelayResume(f.root,{queue:'q',project:'p'});
+ assert.equal(again?.itemId,'A',JSON.stringify(again));
+ assert.equal(again.rework,'rejected');
+ // Two more finished rounds: the third task was the last one relay starts.
+ const inbox=path.join(f.root,'runtime/loops/q/inbox');
+ for(const file of await readdir(inbox))await rm(path.join(inbox,file));
+ for(const [i,id] of ['second','third'].entries()){
+  await mkdir(path.join(f.root,'runtime/loops/q/tasks',id),{recursive:true});
+  await writeFile(path.join(f.root,'runtime/loops/q/done',id+'.json'),JSON.stringify({...f.task,id,enqueuedAt:`2026-01-0${i+2}T00:00:00Z`}));
+  await writeFile(path.join(f.root,'runtime/loops/q/tasks',id,'final_judgement.json'),JSON.stringify({outcome:'ready_to_apply',requires_human_gate:false}));
+ }
+ assert.equal(await projectRelayResume(f.root,{queue:'q',project:'p'}),null,'a person looks at it now');
+});
+test('an item waiting for its review is not started, and says so',async()=>{
+ const f=await setup('pending_review');
+ await rm(path.join(f.root,'runtime/loops/q/done/original.json'));
+ const r=await routeLoopMessage(f.root,{queue:'q',route:true,confirmExecute:true,supersedeActive:true,message:'走 loop：继续项目 p',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m3'});
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting,{under_review:['A'],dependencies_pending:['B']});
+});
+test('a completed dependency with an unreadable review record holds what depends on it',async()=>{
+ const f=await setup('accepted','completed');
+ await rm(path.join(f.root,'runtime/loops/q/done/original.json'));
+ const dir=path.join(f.root,'runtime/loops/projects/p/item-reviews');
+ for(const file of await readdir(dir))await writeFile(path.join(dir,file),'{not json');
+ const r=await routeLoopMessage(f.root,{queue:'q',route:true,confirmExecute:true,supersedeActive:true,message:'走 loop：继续项目 p',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m4'});
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting.dependencies_pending,['B']);
+});
