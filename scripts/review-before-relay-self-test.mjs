@@ -96,3 +96,49 @@ test('an accepted review does not by itself make an item whose row was reset don
  assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
  assert.deepEqual(r.waiting,{has_task:['A'],dependencies_pending:['B']});
 });
+
+const chat=(f,id)=>routeLoopMessage(f.root,{queue:'q',route:true,confirmExecute:true,supersedeActive:true,message:'走 loop：继续项目 p',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:id});
+test('a sent-back item the owner cancelled is not started again',async()=>{
+ const f=await setup('rejected','cancelled');
+ assert.equal(await projectRelayResume(f.root,{queue:'q',project:'p'}),null);
+});
+test('a revision round (no relay marker) counts as the item\'s latest task',async()=>{
+ // The relay task failed; its revision finished, submitted and was rejected: rework.
+ const f=await setup('rejected');
+ await rm(path.join(f.root,'runtime/loops/q/done/original.json'));
+ await mkdir(path.join(f.root,'runtime/loops/q/failed'),{recursive:true});
+ await writeFile(path.join(f.root,'runtime/loops/q/failed/original.json'),JSON.stringify({...f.task,status:'needs_revision'}));
+ await mkdir(path.join(f.root,'runtime/loops/q/tasks/rev'),{recursive:true});
+ await writeFile(path.join(f.root,'runtime/loops/q/done/rev.json'),JSON.stringify({...f.task,id:'rev',revisionOf:'original',body:'Revise: inspect evidence',enqueuedAt:'2026-01-02T00:00:00Z'}));
+ await writeFile(path.join(f.root,'runtime/loops/q/tasks/rev/final_judgement.json'),JSON.stringify({outcome:'ready_to_apply',requires_human_gate:false}));
+ assert.equal((await projectRelayResume(f.root,{queue:'q',project:'p'}))?.itemId,'A');
+ // A revision a person stopped: not started again.
+ const g=await setup('rejected');
+ await mkdir(path.join(g.root,'runtime/loops/q/canceled'),{recursive:true});
+ await writeFile(path.join(g.root,'runtime/loops/q/canceled/rev.json'),JSON.stringify({...g.task,id:'rev',revisionOf:'original',status:'canceled',body:'Revise: inspect evidence',enqueuedAt:'2026-01-02T00:00:00Z'}));
+ const r=await chat(g,'m6');
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting.has_task,['A']);
+});
+test('in a project that requires review, an unsubmitted item marked completed holds what depends on it',async()=>{
+ const f=await setup('accepted','completed');
+ const dir=path.join(f.root,'runtime/loops/projects/p/item-reviews');
+ for(const file of await readdir(dir))await rm(path.join(dir,file));
+ const spec=JSON.parse(await readFile(path.join(f.root,'configs/loops/projects/p.json'),'utf8'));
+ await writeFile(path.join(f.root,'configs/loops/projects/p.json'),JSON.stringify({...spec,itemReview:'required'}));
+ await rm(path.join(f.root,'runtime/loops/q/done/original.json'));
+ await mkdir(path.join(f.root,'runtime/loops/q/failed'),{recursive:true});
+ await writeFile(path.join(f.root,'runtime/loops/q/failed/original.json'),JSON.stringify({...f.task,status:'needs_revision'}));
+ const r=await chat(f,'m7');
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting.dependencies_pending,['B']);
+ // Without the requirement (a project that never used review), the row decides as before.
+ await writeFile(path.join(f.root,'configs/loops/projects/p.json'),JSON.stringify(spec));
+ assert.equal((await chat(f,'m8')).itemId,'B');
+});
+test('doctor points to the owner\'s decision when relay waits for it',async()=>{
+ const f=await setup('awaiting_owner_decision');
+ const stalled=(await projectRelayAdvice(f.root)).find((entry)=>entry.code==='relay_stalled');
+ assert.match(stalled.detail,/owner's decision on A/);
+ assert.match(stalled.command,/project-item-decide .*--item A/);
+});

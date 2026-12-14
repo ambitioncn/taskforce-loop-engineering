@@ -763,10 +763,14 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   stale is never marked completed or relayed past, even when its backlog row
   already says `completed`. Items that depend on it wait. An item under
   review is not started again. One its review sent back is started again by
-  relay after a task for it finished and was reviewed, even when its row says
-  completed. That happens up to three tasks for the item in its relay queue,
-  then it waits for a person. It is not restarted after a task that failed or
-  that a person stopped. The parent project's
+  relay after a task for it (or a revision of it) finished and was reviewed,
+  even when its row says completed or in progress. That happens up to three
+  tasks for the item in its relay queue, then it waits for a person. It is not
+  restarted after a task that failed or that a person stopped, nor when a
+  person set its row to cancelled, deferred or blocked.
+  In a project that requires review, an item whose latest task ended without
+  a submission does not count as done for the items that depend on it, until
+  its review accepts it. The parent project's
   `in_progress` status does not keep a finished item's task running. A
   submission by an earlier round of the same task (a revision) counts for
   the round that revises it.

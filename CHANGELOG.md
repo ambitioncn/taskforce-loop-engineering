@@ -13,11 +13,13 @@
   - Projects that never used item review complete an accepted item as before and relay on.
 - Relay status reconciliation, relay and "continue the project" never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`. Items that depend on it wait too.
   - An item waiting for its review or the owner is not started again (`under_review`).
-  - An item its review sent back (rejected, evidence changed, resubmit required) is started again by relay, so the next run fixes it, even when its row says completed.
-    - It restarts only after a task for it finished and was reviewed. Not while one is going, and not when its latest task failed or a person stopped it: that is the person's call, and doctor reports the item as `has_task`.
+  - An item its review sent back (rejected, evidence changed, resubmit required) is started again by relay, so the next run fixes it, even when its row says completed or in progress. A row a person set otherwise (cancelled, deferred, blocked) is left alone.
+    - It restarts only after a task for it finished and was reviewed. Not while one is going, and not when its latest task failed or a person stopped it: that is the person's call, and doctor reports the item as `has_task`. A revision round of the item's task counts as one of its tasks.
     - It restarts up to three tasks for the item in its relay queue; after that it waits for a person (`needs_person`).
     - The scheduler notices review verdicts, including ones recorded from another queue.
   - An accepted review does not by itself make an item done: its backlog row does.
+  - In a project that requires review, an item whose latest task ended without finishing (no submission) is not done for the items that depend on it until its review accepts it, even if its row was marked completed.
+  - When relay waits for the owner's decision on an item, doctor says so and gives the `project-item-decide` command.
   - A bound task told that its item already has someone else's submission is asked to submit its own with `--replace`.
 - Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
 
