@@ -772,8 +772,10 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   ended without a submission does not count as done for the items that depend
   on it, until its review accepts it. A next action that only moves on to another
   item ends a bound item's task, even with listed project risks. That means
-  "the next backlog item", "下一个条目", or nothing but "Move on to R-03" for a
-  backlog item R-03. Anything else keeps it running. The parent project's
+  nothing but "Continue with the next backlog item", "进入下一个条目", or "Move on
+  to R-03" for a backlog item R-03. Anything else keeps it running, including a
+  sentence that mentions the next item ("before the next backlog item, finish
+  the tests"). The parent project's
   `in_progress` status does not keep a finished item's task running. A
   submission by an earlier round of the same task (a revision) counts for
   the round that revises it.

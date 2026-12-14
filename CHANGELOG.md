@@ -4,10 +4,10 @@
 
 - Tasks bound to a backlog item finish their item, not the parent project:
   - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only an unambiguous move-on means the item is done, even when the checkpoint lists project risks:
-    - backlog wording ("the next backlog item", "下一个条目");
+    - backlog wording as the whole next action ("Continue with the next backlog item", "进入下一个条目");
     - a next action that is nothing but a move to another item of the backlog ("Move on to R-03", "Start R-03", "下一步：R-03").
 
-    Anything else is more work on this item: "the next task in R-02", "下一项", "wait for R-03 before finishing", "fix UTF-8 handling". When unsure the item keeps running, and stops for a person if it makes no progress, rather than being closed.
+    Anything else is more work on this item: "the next task in R-02", "下一项", "wait for R-03 before finishing", "before the next backlog item, finish the tests", "fix UTF-8 handling". When unsure the item keeps running, and stops for a person if it makes no progress, rather than being closed.
   - The task contract records its project and item.
   - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
 - In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.

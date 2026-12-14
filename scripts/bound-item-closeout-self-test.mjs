@@ -145,7 +145,7 @@ test('moving on to the next item ends a bound item even with listed project risk
 test('only a next action that is nothing but a move to another backlog item ends this one',()=>{
  const ids={projectBacklogItemIds:['R-01','R-02','R-03']};
  const outcome=(action,extra=ids)=>judge(c,{...review,checkpointRisks:[],checkpointNextAction:action},{dispatchStatus:'completed',projectItemReviewRequired:false,...extra}).outcome;
- for(const action of ['Move on to item R-03','Move on to R-03.','Start R-03 next','next: R-03','下一步：R-03','Proceed to r-03'])
+ for(const action of ['Move on to item R-03','Move on to R-03.','Start R-03 next','next: R-03','下一步：R-03','Proceed to r-03','Next backlog item','Move on to the next backlog item.','进入下一个条目'])
   assert.equal(outcome(action),'ready_to_apply',action);
  // Anything else that mentions another item, or ids that are not backlog
  // items, is more work on this item: when unsure the item keeps running.
@@ -153,7 +153,8 @@ test('only a next action that is nothing but a move to another backlog item ends
   'Fix UTF-8 handling in the CSV export','Add ISO-8601 date parsing','Support HTTP-2 in the client','Fix SHA-256 checksum verification','Upgrade to Node-22',
   'Implement the parser like in r-01','Wait for R-03 to be merged before finishing','R-03 depends on this; finish the export','Finish the export (R-03 depends on it)',
   'Complete the remaining export tests, then R-03 can start','Resolve the merge conflict with R-01 completed changes','参考 R-01 完成本条目的导出','等 R-03 合并后再完成',
-  'Before the project moves to the next item, finish the R-02 tests','Move on to UTF-8','Move on to R-02'])
+  'Before the project moves to the next item, finish the R-02 tests','Move on to UTF-8','Move on to R-02',
+  'Before the next backlog item, finish the R-02 export tests','Do not start the next backlog item until R-02 tests pass','完成本条目测试后再进入下一个条目','先修复导出，再开始下一个待办'])
   assert.equal(outcome(action),'project_in_progress',action);
  // Without the backlog's ids, only backlog wording counts.
  assert.equal(outcome('Move on to R-03',{}),'project_in_progress');
