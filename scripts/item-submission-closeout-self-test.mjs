@@ -46,7 +46,8 @@ test('the closeout instruction is only for the closeout run',async t=>{
  const plan=async(task)=>{const c=await core.writeTaskContract(f.root,'q',task);const a=await core.writeAcceptancePlan(f.root,'q',task,c);return (await core.writeDevPlan(f.root,'q',task,c,a)).plan.supplemental_instructions.join('\n');};
  assert.match(await plan(queued),/ONE-SHOT SUBMISSION CLOSEOUT ONLY/);
  assert.doesNotMatch(await plan({...queued,runPath:'runtime/loops/q/runs/later.json'}),/ONE-SHOT/,'after the closeout ran');
- assert.doesNotMatch(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString()}),/ONE-SHOT/,'a person requeued it');
+ assert.doesNotMatch(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString(),requeuedFrom:'done'}),/ONE-SHOT/,'a person requeued it');
+ assert.match(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString(),requeuedFrom:'active'}),/ONE-SHOT/,'the runner recovered an interrupted closeout run');
  await f.put('runtime/loops/q/tasks/producer/amendments/0001.json',{instruction:'Also add the export button',requestedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString()});
  assert.doesNotMatch(await plan(queued),/ONE-SHOT/,'a person amended it');
 });
