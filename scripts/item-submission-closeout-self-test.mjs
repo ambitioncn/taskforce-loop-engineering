@@ -47,7 +47,15 @@ test('the closeout instruction is only for the closeout run',async t=>{
  assert.match(await plan(queued),/ONE-SHOT SUBMISSION CLOSEOUT ONLY/);
  assert.doesNotMatch(await plan({...queued,runPath:'runtime/loops/q/runs/later.json'}),/ONE-SHOT/,'after the closeout ran');
  assert.doesNotMatch(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString(),requeuedFrom:'done'}),/ONE-SHOT/,'a person requeued it');
- assert.match(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString(),requeuedFrom:'active'}),/ONE-SHOT/,'the runner recovered an interrupted closeout run');
+ const later=new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString();
+ // The runner's own retries keep the closeout going.
+ assert.match(await plan({...queued,requeuedAt:later,requeuedFrom:'active',orphanRecoveredAt:later}),/ONE-SHOT/,'the runner recovered an interrupted closeout run');
+ assert.match(await plan({...queued,requeuedAt:later,requeuedFrom:'failed',runtimeBlockedRetriedAt:later}),/ONE-SHOT/,'a retry after a usage limit');
+ assert.match(await plan({...queued,runPath:'runtime/loops/q/runs/interrupted.json',runtimeInterruptedAt:later,finishedAt:later}),/ONE-SHOT/,'a run that was only interrupted');
+ // A person's requeue of the running task (from active) ends it.
+ assert.doesNotMatch(await plan({...queued,requeuedAt:later,requeuedFrom:'active',supersedeClearedAt:later}),/ONE-SHOT/,'a person requeued the running task');
+ // Once the closeout run really ended, it is used up.
+ assert.doesNotMatch(await plan({...queued,itemSubmissionRecovery:{...queued.itemSubmissionRecovery,closedAt:later}}),/ONE-SHOT/,'the closeout run ended');
  await f.put('runtime/loops/q/tasks/producer/amendments/0001.json',{instruction:'Also add the export button',requestedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString()});
  assert.doesNotMatch(await plan(queued),/ONE-SHOT/,'a person amended it');
 });
