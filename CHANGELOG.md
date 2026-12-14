@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — rejected item revisions
+
+- Resume authenticated, local-only item review rejections through bounded native revision lineage. Preserve original receipts, source routing and independent review; deduplicate recovery, stop on unchanged repeated failures, notify guard exhaustion, and avoid idle-backoff starvation.
+- Add end-to-end rejection/revision/acceptance, authority boundary, race and notification regressions.
+
 ## Unreleased
 
 - Bound scoped project items now keep their native project/item identity in the task contract. A parent project remaining in progress does not reopen a finished, independently submitted item. Missing or foreign submissions produce an explicit revision instead of idle project continuation; actual item gates, unfinished clauses and project-level completion rules are unchanged. Acceptance refresh reads the durable submission when no live run context exists.
