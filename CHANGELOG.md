@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Bound scoped project items now keep their native project/item identity in the task contract. A parent project remaining in progress does not reopen a finished, independently submitted item. Missing or foreign submissions produce an explicit revision instead of idle project continuation; actual item gates, unfinished clauses and project-level completion rules are unchanged. Acceptance refresh reads the durable submission when no live run context exists.
+- Item worker plans show rejection instructions only for their bound item and explain how to submit and close that item without approving the parent project.
+- Legacy relay status reconciliation and relay cannot bypass an existing pending, rejected, owner-gated or stale independent item review, including when an old backlog row already says completed. Legacy projects without item-review records keep their compatibility behavior.
+- Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
+
 ## 0.16.28 - 2026-12-13
 
 - New projects advance item by item by default. `project-plan` now writes the backlog as the project's backlog file (`runtime/loops/projects/<project>/backlog/initial.json`, named by `backlogSource`, with no embedded copy to drift from it) with each template item ready for relay (local only, `autoRun`, each depending on the one before), an in-progress acceptance ledger (`runtime/loops/projects/<project>/acceptance-ledger.json`), an autostart project queue and `relayStatusReconciliation`. It prints the message that starts the first item from the conversation that should hear about the project (`走 loop：继续项目 <project>`). A rerun with `--force` keeps what the project relies on: the backlog file, history and acceptance record its config names (and the files themselves, which hold its progress), and relay itself for a project that relays, even with an intake made before relay planning. If no item of a kept backlog can start, it says so instead of printing the start message. `project-intake --no-relay` plans the previous way.
