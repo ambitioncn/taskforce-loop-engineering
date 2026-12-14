@@ -74,3 +74,25 @@ test('a completed dependency with an unreadable review record holds what depends
  assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
  assert.deepEqual(r.waiting.dependencies_pending,['B']);
 });
+
+import {projectRelayAdvice} from '../lib/core.mjs';
+test('an item sent back by its review is started again even when its row says completed',async()=>{
+ const f=await setup('rejected','completed');
+ const again=await projectRelayResume(f.root,{queue:'q',project:'p'});
+ assert.equal(again?.itemId,'A',JSON.stringify(again));
+});
+test('a sent-back item whose latest task a person stopped is not started again, and doctor says why',async()=>{
+ const f=await setup('rejected');
+ await mkdir(path.join(f.root,'runtime/loops/q/canceled'),{recursive:true});
+ await writeFile(path.join(f.root,'runtime/loops/q/canceled/stopped.json'),JSON.stringify({...f.task,id:'stopped',status:'canceled',enqueuedAt:'2026-01-02T00:00:00Z'}));
+ assert.equal(await projectRelayResume(f.root,{queue:'q',project:'p'}),null);
+ const advice=await projectRelayAdvice(f.root);
+ const stalled=advice.find((entry)=>entry.code==='relay_stalled');
+ assert.deepEqual(stalled?.waiting,{has_task:['A'],dependencies_pending:['B']},JSON.stringify(advice));
+});
+test('an accepted review does not by itself make an item whose row was reset done',async()=>{
+ const f=await setup('accepted','ready');
+ const r=await routeLoopMessage(f.root,{queue:'q',route:true,confirmExecute:true,supersedeActive:true,message:'走 loop：继续项目 p',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m5'});
+ assert.equal(r.action,'project_no_startable_item',JSON.stringify(r));
+ assert.deepEqual(r.waiting,{has_task:['A'],dependencies_pending:['B']});
+});

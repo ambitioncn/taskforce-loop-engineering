@@ -762,8 +762,11 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   project, an item whose review is pending, rejected, waiting for the owner or
   stale is never marked completed or relayed past, even when its backlog row
   already says `completed`. Items that depend on it wait. An item under
-  review is not started again; one its review sent back is started again by
-  relay (up to three tasks for the item, then it waits for a person). The parent project's
+  review is not started again. One its review sent back is started again by
+  relay after a task for it finished and was reviewed, even when its row says
+  completed. That happens up to three tasks for the item in its relay queue,
+  then it waits for a person. It is not restarted after a task that failed or
+  that a person stopped. The parent project's
   `in_progress` status does not keep a finished item's task running. A
   submission by an earlier round of the same task (a revision) counts for
   the round that revises it.
