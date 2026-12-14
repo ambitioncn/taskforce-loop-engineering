@@ -154,3 +154,21 @@ test('doctor says what to do when relay stops for a person',async()=>{
  const unfinished=(await projectRelayAdvice(g.root)).find((entry)=>entry.code==='relay_stalled');
  assert.match(unfinished.detail,/latest task of A did not finish/);
 });
+
+test('doctor gives the setup advice when an item\'s task finished but its row was never marked done',async()=>{
+ const f=await setup('accepted','ready');
+ const dir=path.join(f.root,'runtime/loops/projects/p/item-reviews');
+ for(const file of await readdir(dir))await rm(path.join(dir,file));
+ const spec=JSON.parse(await readFile(path.join(f.root,'configs/loops/projects/p.json'),'utf8'));
+ await writeFile(path.join(f.root,'configs/loops/projects/p.json'),JSON.stringify({...spec,relayStatusReconciliation:false}));
+ const stalled=(await projectRelayAdvice(f.root)).find((entry)=>entry.code==='relay_stalled');
+ assert.doesNotMatch(stalled.detail,/did not finish/);
+ assert.match(stalled.command,/project-relay-setup/);
+});
+test('an item sent back for changed evidence is resubmitted, not decided',async()=>{
+ const f=await setup('evidence_changed');
+ for(const [i,id] of ['second','third'].entries())await writeFile(path.join(f.root,'runtime/loops/q/done',id+'.json'),JSON.stringify({...f.task,id,enqueuedAt:`2026-01-0${i+2}T00:00:00Z`}));
+ const stalled=(await projectRelayAdvice(f.root)).find((entry)=>entry.code==='relay_stalled');
+ assert.match(stalled.command,/project-item-submit .*--item A .*--replace/);
+ assert.doesNotMatch(stalled.detail,/Decide it/);
+});
