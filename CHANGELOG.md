@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-- Bound scoped project items now keep their native project/item identity in the task contract. A parent project remaining in progress does not reopen a finished, independently submitted item. Missing or foreign submissions produce an explicit revision instead of idle project continuation; actual item gates, unfinished clauses and project-level completion rules are unchanged. Acceptance refresh reads the durable submission when no live run context exists.
-- Item worker plans show rejection instructions only for their bound item and explain how to submit and close that item without approving the parent project.
-- Legacy relay status reconciliation and relay cannot bypass an existing pending, rejected, owner-gated or stale independent item review, including when an old backlog row already says completed. Legacy projects without item-review records keep their compatibility behavior.
+- Tasks bound to a backlog item finish their item, not the parent project:
+  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again.
+  - The task contract records its project and item.
+  - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
+- In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.
+  - What counts as using item review: the project config's `"itemReview": "required"`; or, with the setting unset, any existing item review record; or, with `"optional"`, a review record of that item.
+  - A submission counts only when it comes from that task, for that item. Acceptance refresh reads the recorded submission.
+  - Projects that never used item review complete an accepted item as before and relay on.
+- Relay status reconciliation and relay never pass an item whose independent review is pending, rejected, waiting for the owner, stale or unreadable, even when its backlog row already says `completed`.
 - Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
 
 ## 0.16.28 - 2026-12-13

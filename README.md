@@ -749,6 +749,20 @@ loop-engineering project-item-review --request <request file> --verdict accept -
 loop-engineering project-item-decide --project launch-site --item OPS-2 --decision accept
 ```
 
+- **When a relay item must be submitted**: in a project that uses item
+  review, a task bound to a backlog item finishes only once it has submitted
+  that item; until then its outcome is `needs_revision`, and the item is not
+  marked completed and relay does not go on. Item review counts as used:
+  - with `"itemReview": "required"` in the project config;
+  - with the setting unset, once the project has any item review record;
+  - with `"itemReview": "optional"`, only for an item that has its own review record.
+
+  In a project that never used item review, an accepted item task completes
+  its item as before (relay status reconciliation) and relay goes on. In every
+  project, an item whose review is pending, rejected, waiting for the owner or
+  stale is never marked completed or relayed past, even when its backlog row
+  already says `completed`. The parent project's `in_progress` status does not
+  keep a finished item's task running.
 - **Tiers** come from the backlog flags the owner maintains: an item with
   `scope: "local_only"`, `externalActionsAllowed: false` and
   `humanGateRequired: false` is accepted by its review; any other item gets the

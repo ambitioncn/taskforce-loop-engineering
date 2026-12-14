@@ -6,7 +6,7 @@ const review={status:'accepted',taskId:'t',checkpointId:'cp1',milestoneId:'cp1',
 const ctx={dispatchStatus:'completed',projectItemSubmission:{project:'p',item:'R-02',state:'pending_review',submittedByTaskId:'t'}};
 const judge=(contract=c,r=review,context=ctx)=>buildFinalJudgement(contract,{rubric:[],automation:[]},{checkpoints:[{id:'cp1'}]},{count:1},{reviews:[r]},context);
 test('submitted bounded item finishes independently of the unfinished parent project',()=>assert.equal(judge().outcome,'ready_to_apply'));
-test('missing independent submission is an explicit revision, not idle project continuation',()=>{const j=judge(c,review,{dispatchStatus:'completed'});assert.equal(j.outcome,'needs_revision');assert.match(j.next_actions.join(' '),/project-item-submit.*R-02/)});
+test('missing independent submission is an explicit revision, not idle project continuation',()=>{const j=judge(c,review,{dispatchStatus:'completed',projectItemReviewRequired:true});assert.equal(j.outcome,'needs_revision');assert.match(j.next_actions.join(' '),/project-item-submit.*R-02/)});
 test('a different task or item submission cannot satisfy the closeout guard',()=>{for(const delta of [{item:'OTHER'},{submittedByTaskId:'other'},{project:'other'},{state:'rejected'}])assert.equal(judge(c,review,{...ctx,projectItemSubmission:{...ctx.projectItemSubmission,...delta}}).outcome,'needs_revision')});
 test('unbound scoped task keeps legacy parent-completion behavior',()=>{const {project_item,...unbound}=c;assert.equal(judge(unbound).outcome,'project_in_progress')});
 test('a project contract cannot use item metadata to bypass project completion',()=>assert.equal(judge({...c,task_scope:'project'}).outcome,'project_in_progress'));
@@ -17,10 +17,10 @@ import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce, writeTaskContract, writeAcceptancePlan, writeDevPlan } from '../lib/core.mjs';
-async function fixture(){
+async function fixture({itemReview='required'}={}){
  const root=await mkdtemp(path.join(tmpdir(),'loop-bound-closeout-'));
  const put=async(f,x)=>{await mkdir(path.dirname(path.join(root,f)),{recursive:true});await writeFile(path.join(root,f),JSON.stringify(x));};
- await put('configs/loops/projects/p.json',{schemaVersion:1,project:'p',type:'web_app',goal:'g',queues:[{queue:'q',kind:'standard'}],backlogSource:'project/backlog.json',terminalContract:'project/terminal.json'});
+ await put('configs/loops/projects/p.json',{schemaVersion:1,project:'p',type:'web_app',goal:'g',queues:[{queue:'q',kind:'standard'}],backlogSource:'project/backlog.json',terminalContract:'project/terminal.json',...(itemReview?{itemReview}:{})});
  await put('project/backlog.json',{items:[{id:'R-02',title:'Review local evidence',task:'Inspect local evidence',status:'ready',scope:'local_only',autoRun:true,humanGateRequired:false,externalActionsAllowed:false,acceptance:['Report exists']}]});
  await put('project/terminal.json',{status:'in_progress',unmet:['R-02','X-01']});
  const {task}=await enqueueTask(root,{queue:'q',projectId:'p',backlogItemId:'R-02',title:'Inspect local evidence',task:'[project-relay:p/R-02]\nInspect local evidence',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m'});
@@ -61,4 +61,22 @@ test('acceptance refresh resolves the durable submission without a live run cont
  await projectItemSubmit(root,{project:'p',item:'R-02',taskId:task.id,queue:'q',evidence:'proof.json',summary:'Local proof'});
  const result=await writeFinalJudgement(root,'q',task,{contract:{...c,task_id:task.id}},{plan:{rubric:[],automation:[]}},{plan:{checkpoints:[{id:'cp1'}]}},{count:1},{reviews:[{...review,taskId:task.id}]},{dispatchStatus:'completed'});
  assert.equal(result.judgement.outcome,'ready_to_apply');
+});
+
+// A project that does not use item review finishes a bound item as before:
+// the accepted task completes it (relay reconciliation), with no idle
+// continuation for the parent project's in_progress status.
+test('without item review in the project, a finished bound item completes without a submission',()=>{
+ const j=judge(c,review,{dispatchStatus:'completed',projectItemReviewRequired:false});
+ assert.equal(j.outcome,'ready_to_apply');
+});
+test('whether review is required follows the project: setting, existing records, or neither',async()=>{
+ const worker=async(root)=>{const w=path.join(root,'worker.mjs');await writeFile(w,`import {readFile,writeFile} from 'node:fs/promises';import path from 'node:path';
+const p=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8'));const s=p.checkpoint_schema;
+await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.json'),JSON.stringify({task_id:p.task_id,checkpoint_id:s.checkpoint_id,milestone_id:s.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',summary:'Reviewed local report',files_changed:[],verification:['report exists'],blockers:[],risks:[],deferred_gates:[],next_action:'complete',project_completion:'in_progress'}));`);return w;};
+ const outcome=async(opts,setup)=>{const {root,put}=await fixture(opts);if(setup)await setup(put);const w=await worker(root);return (await runQueueOnce(root,{queue:'q',dispatcher:`${process.execPath} '${w}'`,checkpointPollMs:0,progressHeartbeatMs:0})).run.finalJudgement.outcome;};
+ assert.equal(await outcome({itemReview:null}),'ready_to_apply','no setting, no review records: as before');
+ assert.equal(await outcome({itemReview:null},(put)=>put('runtime/loops/projects/p/item-reviews/CW-06.json',{version:1,project:'p',item:'CW-06',state:'rejected',submissions:[{sequence:1,submittedBy:{taskId:'old'},reviews:[],decisions:[]}]})),'needs_revision','the project already uses item review');
+ assert.equal(await outcome({itemReview:'optional'},(put)=>put('runtime/loops/projects/p/item-reviews/CW-06.json',{version:1,project:'p',item:'CW-06',state:'rejected',submissions:[{sequence:1,submittedBy:{taskId:'old'},reviews:[],decisions:[]}]})),'ready_to_apply','optional: only items with their own record');
+ assert.equal(await outcome({itemReview:'optional'},(put)=>put('runtime/loops/projects/p/item-reviews/R-02.json',{version:1,project:'p',item:'R-02',state:'rejected',submissions:[{sequence:1,submittedBy:{taskId:'old'},reviews:[],decisions:[]}]})),'needs_revision','optional: this item has a record');
 });
