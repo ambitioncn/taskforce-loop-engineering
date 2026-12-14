@@ -4,6 +4,7 @@
 
 - Recover an otherwise verified local item that omitted independent submission with one same-task submission-only closeout. Preserve source routing, checkpoints and retry/revision budgets; never approve the item or silently replace an existing review.
 - Give exact native local relay and submission-closeout tasks a minimum-interval wakeup instead of inheriting empty-queue backoff. Keep external, owner, amendment and real-failure boundaries intact.
+- The submission-only instruction is for the closeout run itself. Once that run has happened, or once a person has requeued or amended the task after the closeout was queued, later runs get the ordinary plan.
 - Both additions fail open: a record they cannot read (an item removed from the backlog, an edited or broken project config, a missing judgement or checkpoint) leaves relay and the scheduler cadence as they were, instead of stopping the queue's scheduler or the project's relay.
 - Add closeout, anti-replay, authority-boundary and non-sliding cadence regressions. Native 0.16.29 review rework remains unchanged.
 

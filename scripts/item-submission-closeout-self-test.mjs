@@ -36,3 +36,17 @@ for(const mode of ['real-test-failure','human-gate','external-item','owner-decis
 }
 test('submission closeout plan explicitly forbids replay and binds submit to original task',async t=>{const f=await fixture(t);await core.projectRelayResume(f.root,f);const task=await f.get('runtime/loops/q/inbox/producer.json');const c=await core.writeTaskContract(f.root,'q',task);const a=await core.writeAcceptancePlan(f.root,'q',task,c);const d=await core.writeDevPlan(f.root,'q',task,c,a);assert.match(d.plan.supplemental_instructions.join('\n'),/ONE-SHOT SUBMISSION CLOSEOUT ONLY/);assert.match(d.plan.supplemental_instructions.join('\n'),/--task-id producer/)});
 test('submission-only continuation is due despite stale idle backoff',async t=>{const f=await fixture(t);await core.projectRelayResume(f.root,f);await f.put('runtime/loops/q/scheduler/state.json',{nextRunAt:new Date(Date.now()+4*3600000).toISOString(),currentIntervalMs:4*3600000});const tick=await core.queueSchedulerTick(f.root,{queue:'q',planOnly:true,nowMs:Date.now()+61000,scheduler:{minIntervalMs:60000}});assert.equal(tick.due,true)});
+
+// The submission-only instruction belongs to the closeout run itself: a later
+// run of the task (after it ran, or after a person requeued or amended it)
+// gets the ordinary plan.
+test('the closeout instruction is only for the closeout run',async t=>{
+ const f=await fixture(t);await core.projectRelayResume(f.root,f);
+ const queued=await f.get('runtime/loops/q/inbox/producer.json');
+ const plan=async(task)=>{const c=await core.writeTaskContract(f.root,'q',task);const a=await core.writeAcceptancePlan(f.root,'q',task,c);return (await core.writeDevPlan(f.root,'q',task,c,a)).plan.supplemental_instructions.join('\n');};
+ assert.match(await plan(queued),/ONE-SHOT SUBMISSION CLOSEOUT ONLY/);
+ assert.doesNotMatch(await plan({...queued,runPath:'runtime/loops/q/runs/later.json'}),/ONE-SHOT/,'after the closeout ran');
+ assert.doesNotMatch(await plan({...queued,requeuedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString()}),/ONE-SHOT/,'a person requeued it');
+ await f.put('runtime/loops/q/tasks/producer/amendments/0001.json',{instruction:'Also add the export button',requestedAt:new Date(Date.parse(queued.itemSubmissionRecovery.at)+60000).toISOString()});
+ assert.doesNotMatch(await plan(queued),/ONE-SHOT/,'a person amended it');
+});
