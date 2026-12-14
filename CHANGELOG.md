@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Recover an otherwise verified local item that omitted independent submission with one same-task submission-only closeout. Preserve source routing, checkpoints and retry/revision budgets; never approve the item or silently replace an existing review.
+- Give exact native local relay and submission-closeout tasks a minimum-interval wakeup instead of inheriting empty-queue backoff. Keep external, owner, amendment and real-failure boundaries intact.
+- Add closeout, anti-replay, authority-boundary and non-sliding cadence regressions. Native 0.16.29 review rework remains unchanged.
+
 ## 0.16.29 - 2026-12-14
 
 - Tasks bound to a backlog item finish their item, not the parent project:
