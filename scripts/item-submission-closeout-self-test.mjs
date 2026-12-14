@@ -29,7 +29,8 @@ for(const mode of ['real-test-failure','human-gate','external-item','owner-decis
  if(mode==='deferred-gate'){f.judgement.coverage.deferred_gates=1;await f.put(`${f.dir}/final_judgement.json`,f.judgement)}
  if(mode==='missing-source'){f.task.source.account=null;await f.put('runtime/loops/q/failed/producer.json',f.task)}
  if(mode==='changed-history')await f.put(`${f.dir}/checkpoints/cp2.json`,{task_id:'producer',status:'blocked'});
- if(mode==='invalid-checkpoint')await assert.rejects(core.projectRelayResume(f.root,f));else assert.equal(await core.projectRelayResume(f.root,f),null);
+ // An unreadable record refuses the closeout without breaking relay resume.
+ assert.equal(await core.projectRelayResume(f.root,f),null);
  assert.equal((await inbox(f)).length,mode==='already-submitted'?1:0);
  });
 }

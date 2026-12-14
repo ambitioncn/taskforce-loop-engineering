@@ -9,3 +9,25 @@ async function fixture(t){const root=await mkdtemp(path.join(tmpdir(),'loop-rela
 const tick=(f,offset)=>core.queueSchedulerTick(f.root,{queue:'q',planOnly:true,nowMs:Date.parse(f.task.enqueuedAt)+offset,scheduler:{minIntervalMs:60000,jitterMs:0}});
 test('native local relay shortens idle deadline but never pushes it out on heartbeat',async t=>{const f=await fixture(t);const first=await tick(f,20000);assert.equal(first.due,false);assert.equal(Date.parse(first.nextRunAt),Date.parse(f.task.enqueuedAt)+60000);const second=await tick(f,40000);assert.equal(second.nextRunAt,first.nextRunAt);assert.equal((await tick(f,61000)).due,true)});
 for(const mode of ['changed-body','external','human','missing-source','dependency-pending','project-accepted'])test(mode+' does not accelerate',async t=>{const f=await fixture(t);if(mode==='changed-body'){f.task.body+='\nPublish';await f.put('runtime/loops/q/inbox/native-relay.json',f.task)}if(mode==='missing-source'){delete f.task.source.account;await f.put('runtime/loops/q/inbox/native-relay.json',f.task)}if(mode==='external')f.item.scope='external';if(mode==='human')f.item.humanGateRequired=true;if(mode==='dependency-pending')f.item.dependsOn=['unknown'];if(mode==='project-accepted')await f.put('ledger.json',{status:'accepted'});await f.put('backlog.json',{items:[f.item]});assert.equal((await tick(f,61000)).due,false)});
+
+// Records the early wakeups cannot read leave the cadence as it was: the
+// scheduler keeps running the queue (an item removed from the backlog, an
+// edited project config).
+test('an item removed from the backlog or a broken project config does not stop the scheduler',async t=>{
+ const f=await fixture(t);
+ await writeFile(path.join(f.root,'backlog.json'),JSON.stringify({items:[]}));
+ const removed=await tick(f,20000);
+ assert.ok(removed&&typeof removed.due==='boolean');
+ await writeFile(path.join(f.root,'configs/loops/projects/p.json'),'{ broken');
+ const broken=await tick(f,20000);
+ assert.ok(broken&&typeof broken.due==='boolean');
+ const run=await core.queueSchedulerTick(f.root,{queue:'q',dispatcher:'true',forceDue:true,quiet:true});
+ assert.ok(run.executed,'the queued task still runs');
+});
+test('relay resume goes on when a closeout candidate has no judgement record',async t=>{
+ const f=await fixture(t);
+ await rm(path.join(f.root,'runtime/loops/q/inbox/native-relay.json'));
+ await mkdir(path.join(f.root,'runtime/loops/q/failed'),{recursive:true});
+ await writeFile(path.join(f.root,'runtime/loops/q/failed/t1.json'),JSON.stringify({...f.task,id:'t1',status:'needs_revision',runPath:'runtime/loops/q/runs/x.json'}));
+ assert.equal(await core.projectRelayResume(f.root,{queue:'q',project:'p'}),null);
+});
