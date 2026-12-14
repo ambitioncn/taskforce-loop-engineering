@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — native revision authority and accepted-item relay
+
+- Validate native revision provenance and exact generated scope before retaining source local-only authority; quoted review evidence is not an external action request.
+- Resume independently accepted revisions stopped solely by the old keyword gate, using native effective-checkpoint selection without rewriting historical judgements.
+- Bound new native relay wakeups by the minimum interval rather than inherited idle backoff, while retaining actual human, external and amendment gates.
+
 ## Unreleased — rejected item revisions
 
 - Resume authenticated, local-only item review rejections through bounded native revision lineage. Preserve original receipts, source routing and independent review; deduplicate recovery, stop on unchanged repeated failures, notify guard exhaustion, and avoid idle-backoff starvation.
