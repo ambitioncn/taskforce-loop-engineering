@@ -135,3 +135,16 @@ test('someone else\'s earlier submission: the plan asks this task to submit its 
  assert.match(text,/earlier submission \(pending_review\) that this task did not make.*--replace/);
  assert.doesNotMatch(text,/otherwise do not submit it again/);
 });
+
+test('moving on to the next item ends a bound item even with listed project risks',()=>{
+ const next={...review,checkpointRisks:['Items B and C of the project remain'],checkpointNextAction:'Continue with the next backlog item.'};
+ assert.equal(judge(c,next,{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'ready_to_apply');
+ assert.equal(judge(c,next,{...ctx,projectItemReviewRequired:true}).outcome,'ready_to_apply');
+ assert.equal(judge(c,{...next,checkpointNextAction:'继续下一个条目'},{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'ready_to_apply');
+});
+test('naming another backlog item as the next step ends this one',()=>{
+ for(const action of ['Move on to item R-03','Start R-03 next','R-02 done; next: R-03 export page','Continue the project with the next item'])
+  assert.equal(judge(c,{...review,checkpointRisks:[],checkpointNextAction:action},{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'ready_to_apply',action);
+ for(const action of ['Finish R-02.1 before R-03','Fix the R-02 export, then R-03 can start'])
+  assert.equal(judge(c,{...review,checkpointRisks:[],checkpointNextAction:action},{dispatchStatus:'completed',projectItemReviewRequired:false}).outcome,'project_in_progress',action);
+});

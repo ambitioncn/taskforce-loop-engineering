@@ -142,3 +142,15 @@ test('doctor points to the owner\'s decision when relay waits for it',async()=>{
  assert.match(stalled.detail,/owner's decision on A/);
  assert.match(stalled.command,/project-item-decide .*--item A/);
 });
+test('doctor says what to do when relay stops for a person',async()=>{
+ const f=await setup('rejected');
+ for(const [i,id] of ['second','third'].entries())await writeFile(path.join(f.root,'runtime/loops/q/done',id+'.json'),JSON.stringify({...f.task,id,enqueuedAt:`2026-01-0${i+2}T00:00:00Z`}));
+ const limit=(await projectRelayAdvice(f.root)).find((entry)=>entry.code==='relay_stalled');
+ assert.match(limit.detail,/sent back by its review too many times/);
+ assert.match(limit.command,/project-item-decide .*--item A/);
+ const g=await setup('rejected');
+ await mkdir(path.join(g.root,'runtime/loops/q/failed'),{recursive:true});
+ await writeFile(path.join(g.root,'runtime/loops/q/failed/later.json'),JSON.stringify({...g.task,id:'later',status:'needs_revision',enqueuedAt:'2026-01-02T00:00:00Z'}));
+ const unfinished=(await projectRelayAdvice(g.root)).find((entry)=>entry.code==='relay_stalled');
+ assert.match(unfinished.detail,/latest task of A did not finish/);
+});

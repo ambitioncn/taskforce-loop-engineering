@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Tasks bound to a backlog item finish their item, not the parent project:
-  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only a next action about the project's backlog ("the next backlog item", "下一个条目") means the item is done. "The next task in R-02" or "下一项" is more work on this item.
+  - A parent project still in progress no longer keeps a finished item's task running. Before, a worker reporting the project `in_progress` requeued the same item again and again. An item whose newest checkpoint is in progress and names more work for it keeps running. Only a next action about the project's backlog means the item is done, even when the checkpoint lists project risks: "the next backlog item", "下一个条目", or another item as the next step ("move on to R-03", "R-02 done; next: R-03"). "The next task in R-02" or "下一项" is more work on this item.
   - The task contract records its project and item.
   - Its plan shows only that item's rejection reasons, and explains how to submit and close the item without approving the project.
 - In a project that uses item review, a bound task must submit its item: until it does, it ends `needs_revision` with the submit command, instead of an idle project continuation.
@@ -18,8 +18,10 @@
     - It restarts up to three tasks for the item in its relay queue; after that it waits for a person (`needs_person`).
     - The scheduler notices review verdicts, including ones recorded from another queue.
   - An accepted review does not by itself make an item done: its backlog row does.
-  - In a project that requires review, an item whose latest task ended without finishing (no submission) is not done for the items that depend on it until its review accepts it, even if its row was marked completed.
-  - When relay waits for the owner's decision on an item, doctor says so and gives the `project-item-decide` command.
+  - In a project that uses item review (as above), an item whose latest task ended without finishing (no submission) is not done for the items that depend on it until its review accepts it, even if its row was marked completed.
+  - When relay stops for a person, doctor's `relay_stalled` says what to do:
+    - for the owner's decision, or an item sent back too many times: the `project-item-decide` command;
+    - for an item whose latest task did not finish: revise it or submit the item.
   - A bound task told that its item already has someone else's submission is asked to submit its own with `--replace`.
 - Added native-run, acceptance-refresh, authorization and review-before-relay regressions to the default check chain.
 
