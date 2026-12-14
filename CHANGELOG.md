@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — bounded item submission closeout
+
+- Give verified local producers that omitted independent evidence submission one same-task closeout continuation, preserving recovery/revision budgets and prior checkpoints. Carry explicit submit-only instructions; do not approve items or replay already-passed work.
+- Refuse closeout for real failures, authority changes, existing reviews, corrupt history or repeated omission; wake eligible closeout at the minimum interval.
+
 ## Unreleased — native revision authority and accepted-item relay
 
 - Validate native revision provenance and exact generated scope before retaining source local-only authority; quoted review evidence is not an external action request.
