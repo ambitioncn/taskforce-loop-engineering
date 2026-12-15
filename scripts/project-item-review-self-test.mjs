@@ -5,7 +5,7 @@
 // the item did not change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile, chmod, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, issueItemReviewToken, projectItemDecide, projectItemReview, projectItemSubmit, projectStatus, routeLoopMessage, writeDevPlan, writeTaskContract, writeAcceptancePlan } from '../lib/core.mjs';
@@ -106,7 +106,8 @@ test('a rejection needs a reason and sends the item back with it', async () => {
 test('changed evidence or a changed item is refused, nothing applied', async () => {
   const { root, write, read } = await project([{ id: 'OPS-4', title: 'A', status: 'in_progress', required: true, ...LOCAL }, { id: 'OPS-5', title: 'B', status: 'in_progress', required: true }]);
   const first = await projectItemSubmit(root, { project: 'ops', item: 'OPS-4', evidence: 'evidence/metrics.txt' });
-  await write('evidence/metrics.txt', 'edited after submission\n');
+  await chmod(path.join(root, first.submission.evidence[0].path), 0o600);
+  await write(first.submission.evidence[0].path, 'tampered frozen evidence\n');
   const token = await running(root, first.reviewTaskId);
   await assert.rejects(projectItemReview(root, { project: 'ops', item: 'OPS-4', verdict: 'accept', reason: 'ok', reviewToken: token }), /Evidence changed since submission 1/);
   assert.equal((await read(first.file)).state, 'evidence_changed', 'the refusal is saved');
@@ -459,4 +460,87 @@ test('LOOP ITEM replies may end with punctuation', async () => {
   assert.equal(reply.action, 'item_decided', JSON.stringify(reply));
   assert.equal(reply.item, 'OPS-70');
   assert.equal(reply.state, 'rejected');
+});
+
+
+test('submission freezes bytes: later checkpoint edits and deletion do not alter the review', async () => {
+  const { root, write, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  const entry = submitted.submission.evidence[0];
+  assert.equal(entry.sourcePath, 'evidence/metrics.txt');
+  assert.notEqual(entry.path, entry.sourcePath);
+  await write(entry.sourcePath, 'checkpoint now says submitted');
+  await unlink(path.join(root, entry.sourcePath));
+  assert.equal(await readFile(path.join(root, entry.path), 'utf8'), 'metrics ok\n');
+  const task = await read(`runtime/loops/opsq/inbox/${submitted.reviewTaskId}.json`);
+  assert.match(task.body, /frozen|snapshot/i);
+  const request = await read(task.itemReview.request);
+  assert.deepEqual(request.evidence, submitted.submission.evidence);
+  const token = await running(root, submitted.reviewTaskId);
+  assert.equal((await projectItemReview(root, { project: 'ops', item: 'SNAP', verdict: 'accept', reason: 'frozen metrics verified', reviewToken: token })).state, 'accepted');
+});
+
+test('replacement has a fresh snapshot; old bytes and request remain unchanged', async () => {
+  const { root, write } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const a = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  await write('evidence/metrics.txt', 'new metrics');
+  const b = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt', replace: true });
+  assert.equal(b.submission.sequence, 2);
+  assert.notEqual(a.submission.evidence[0].path, b.submission.evidence[0].path);
+  assert.equal(await readFile(path.join(root, a.submission.evidence[0].path), 'utf8'), 'metrics ok\n');
+  assert.equal(await readFile(path.join(root, b.submission.evidence[0].path), 'utf8'), 'new metrics');
+});
+
+test('missing frozen evidence fails closed even if original is unchanged', async () => {
+  const { root, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const s = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  await unlink(path.join(root, s.submission.evidence[0].path));
+  const token = await running(root, s.reviewTaskId);
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'SNAP', verdict: 'accept', reason: 'ok', reviewToken: token }), /Evidence changed/);
+  assert.notEqual((await read('state/backlog.json')).items[0].status, 'accepted');
+});
+
+test('legacy submissions still validate original paths and refuse changed bytes', async () => {
+  const { root, write, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const s = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  const state = await read(s.file);
+  state.submissions[0].evidence = [{ path: 'evidence/metrics.txt', sha256: s.submission.evidence[0].sha256 }];
+  await write(s.file, state);
+  await write('evidence/metrics.txt', 'modified legacy bytes');
+  const token = await running(root, s.reviewTaskId);
+  await assert.rejects(projectItemReview(root, { project: 'ops', item: 'SNAP', verdict: 'accept', reason: 'ok', reviewToken: token }), /Evidence changed/);
+});
+
+test('failed replacement preserves pending review and original snapshot', async () => {
+  const { root, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const a = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  await assert.rejects(projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: ['evidence/metrics.txt','missing.log'], replace: true }), /does not exist/);
+  const state = await read(a.file);
+  assert.equal(state.state, 'pending_review');
+  assert.equal(state.submissions.length, 1);
+  await read(`runtime/loops/opsq/inbox/${a.reviewTaskId}.json`);
+});
+
+
+test('resubmitting invalidated evidence cancels its stale waiting review without deciding it', async () => {
+  const { root, write, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const a = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt' });
+  const state = await read(a.file); state.state = 'evidence_changed'; await write(a.file, state);
+  await mkdir(path.join(root, 'runtime/loops/opsq/waiting'), { recursive: true });
+  await rename(path.join(root, `runtime/loops/opsq/inbox/${a.reviewTaskId}.json`), path.join(root, `runtime/loops/opsq/waiting/${a.reviewTaskId}.json`));
+  const b = await projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt', replace: true });
+  assert.notEqual(b.reviewTaskId, a.reviewTaskId);
+  assert.equal((await read(`runtime/loops/opsq/canceled/${a.reviewTaskId}.json`)).status, 'canceled');
+  assert.equal((await read(b.file)).state, 'pending_review');
+  assert.equal((await read('state/backlog.json')).items[0].status, 'ready');
+});
+
+test('concurrent replacements serialize distinct snapshots without overwriting earlier evidence', async () => {
+  const { root, read } = await project([{ id: 'SNAP', status: 'ready', ...LOCAL }]);
+  const results = await Promise.all([1,2].map(() => projectItemSubmit(root, { project: 'ops', item: 'SNAP', evidence: 'evidence/metrics.txt', replace: true })));
+  assert.deepEqual(results.map(x => x.submission.sequence).sort(), [1,2]);
+  assert.equal(new Set(results.map(x => x.submission.evidence[0].path)).size, 2);
+  const state = await read(results[0].file);
+  assert.equal(state.submissions.length, 2);
+  for (const r of results) assert.equal(await readFile(path.join(root, r.submission.evidence[0].path), 'utf8'), 'metrics ok\n');
 });

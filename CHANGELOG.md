@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Freeze submitted evidence into fresh fsynced read-only files before creating the independent review. Record sourcePath for provenance; review only the frozen bytes and SHA-256. Subsequent source/checkpoint edits do not change an existing submission.
+- Replacements retain all prior evidence and cancel obsolete queued/waiting reviews, including evidence_changed reviews. Failed input collection leaves the prior review intact. Legacy submissions retain original-path hash validation. Snapshot tampering/missing files, changed criteria and authority gates still fail closed.
+- Wake the exact current source-bound auto-local independent review at the absolute minimum interval rather than inheriting old human/idle backoff; owner, stale/mismatched reviews do not accelerate.
+- Regression coverage includes self-referential checkpoint edits, deleted sources, snapshot tampering/deletion, legacy records, replacement failure, concurrency and invalidated waiting reviews.
+
+
 ## 0.16.30 - 2026-12-15
 
 - Recover an otherwise verified local item that omitted independent submission with one same-task submission-only closeout. Preserve source routing, checkpoints and retry/revision budgets; never approve the item or silently replace an existing review.
