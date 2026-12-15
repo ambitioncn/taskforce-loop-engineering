@@ -31,3 +31,21 @@ test('relay resume goes on when a closeout candidate has no judgement record',as
  await writeFile(path.join(f.root,'runtime/loops/q/failed/t1.json'),JSON.stringify({...f.task,id:'t1',status:'needs_revision',runPath:'runtime/loops/q/runs/x.json'}));
  assert.equal(await core.projectRelayResume(f.root,{queue:'q',project:'p'}),null);
 });
+
+async function reviewFixture(t) {
+ const f=await fixture(t); await rm(path.join(f.root,'runtime/loops/q/inbox/native-relay.json'));
+ await writeFile(path.join(f.root,'proof.log'),'verified bytes');
+ const s=await core.projectItemSubmit(f.root,{project:'p',item:'A',evidence:'proof.log',sourceChannel:'feishu',sourceTarget:'owner',sourceAccount:'default',sourceMessageId:'m'});
+ const task=JSON.parse(await readFile(path.join(f.root,`runtime/loops/q/inbox/${s.reviewTaskId}.json`),'utf8'));
+ return {...f,task,submission:s};
+}
+test('registered local independent review wakes at an absolute minimum deadline, not idle backoff',async t=>{
+ const f=await reviewFixture(t);const a=await tick(f,20000);assert.equal(a.due,false);assert.equal(Date.parse(a.nextRunAt),Date.parse(f.task.enqueuedAt)+60000);
+ assert.equal((await tick(f,40000)).nextRunAt,a.nextRunAt);assert.equal((await tick(f,61000)).due,true);
+});
+for(const mode of ['not-pending','wrong-task','wrong-sequence','changed-source','owner-tier'])test('review '+mode+' cannot accelerate',async t=>{
+ const f=await reviewFixture(t);const file=f.submission.file;const state=JSON.parse(await readFile(path.join(f.root,file),'utf8'));
+ if(mode==='not-pending')state.state='evidence_changed';if(mode==='wrong-task')state.submissions[0].reviewTask.taskId='other';if(mode==='owner-tier')state.submissions[0].tier='owner';
+ if(mode==='wrong-sequence')f.task.itemReview.sequence=99;if(mode==='changed-source')f.task.source.target='other';
+ await f.put(file,state);await f.put(`runtime/loops/q/inbox/${f.task.id}.json`,f.task);assert.equal((await tick(f,61000)).due,false);
+});
