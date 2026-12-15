@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.30 - 2026-12-15
 
 - Recover an otherwise verified local item that omitted independent submission with one same-task submission-only closeout. Preserve source routing, checkpoints and retry/revision budgets; never approve the item or silently replace an existing review.
 - Give exact native local relay and submission-closeout tasks a minimum-interval wakeup instead of inheriting empty-queue backoff. Keep external, owner, amendment and real-failure boundaries intact.
