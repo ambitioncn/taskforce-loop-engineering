@@ -208,7 +208,9 @@ loop-engineering queue-peek --queue <installed-queue> --root . --json
 
 If the managed wrapper or queue configuration is absent, stop and run the platform installer/doctor workflow above. Product names, personal agent names, and host-specific dispatchers belong in local workspace instructions, never in this distributed skill.
 
-Replies that start with `LOOP ` (`LOOP <task:checkpoint> <answer>` to a question, `LOOP ITEM <project>:<item> accept|reject <reason>` to decide a project item) go to `route-message` unchanged; never answer or rewrite them yourself.
+Replies that start with `LOOP ` (`LOOP <task:checkpoint> <answer>` to a question, `LOOP ITEM <project>:<item> accept|reject <reason>` to decide a project item, `LOOP CR <project>:<CR-id> confirm|revise <text>|cancel|show` to answer a change request) go to `route-message` unchanged; never answer or rewrite them yourself.
+
+When the client changes a project's requirements (new or changed features, dropped scope), do not edit the PRD, backlog or acceptance record yourself, and do not send a new loop request for it in the project's conversation (it would replace the running item). Route `走 loop：需求变更 <project>：<the client's words>` unchanged: the loop drafts a proposal, the user confirms it with `LOOP CR <project>:<CR-id> confirm` and the runner applies it. Show the user the proposal (`project-change --project <p> --id <CR-id> --show`) before they confirm; never confirm on their behalf.
 
 Pass the original request faithfully. Preserve source channel, target, account, message id, and reply-to metadata so progress, human gates, and terminal results return to the originating conversation. Missing delivery routing must fail closed.
 

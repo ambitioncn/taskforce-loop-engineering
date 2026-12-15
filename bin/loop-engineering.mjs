@@ -49,6 +49,11 @@ import {
   projectPlan,
   projectRelaySetup,
   projectRelayAdvice,
+  projectChangeRequest,
+  projectChangeConfirm,
+  projectChangeRevise,
+  projectChangeCancel,
+  projectChangeShow,
   projectStatus,
   projectReconcile,
   projectItemSubmit,
@@ -163,6 +168,10 @@ function parseArgs(argv) {
     else if (a === '--no-change') args.noChange = true;
     else if (a === '--no-relay') args.relay = false;
     else if (a === '--apply') args.apply = true;
+    else if (a === '--show') args.show = true;
+    else if (a === '--confirm') args.confirm = true;
+    else if (a === '--cancel') args.cancel = true;
+    else if (a === '--revise') args.revise = value();
     else if (a === '--draft-backlog') args.draftBacklog = true;
     else if (a === '--use-draft') args.useDraft = true;
     else if (a === '--backlog') args.backlog = value();
@@ -1725,6 +1734,8 @@ Advanced compatibility commands:
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
   loop-engineering project-relay-setup --project project [--queue name] [--backlog file | --use-draft] [--apply] [--force] [--root <workspace>] [--json]   (switch a project to item-by-item relay; dry run without --apply)
+  loop-engineering project-change --project project --request "<what the client asks for>" [--queue name] [--root <workspace>] [--json]   (a change request: drafted, then confirmed, then applied)
+  loop-engineering project-change --project project [--id CR-001 [--show | --confirm | --revise "<what to change>" | --cancel]] [--root <workspace>] [--json]
   loop-engineering project-relay-setup --project project --draft-backlog [--queue name] [--source-channel c --source-target t --source-account a --source-message-id m] [--apply] [--root <workspace>] [--json]   (queue a task that drafts a relay backlog for review)
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
@@ -2135,6 +2146,38 @@ async function projectRelaySetupCommand(args) {
   if (result.draftTask) console.log(`  draft task: ${result.draftTask.taskId} (${result.draftTask.subdir})${result.draftTask.written ? `, draft ${result.draftTask.file}` : ''}`);
   for (const step of result.nextSteps) console.log(`  next: ${step}`);
   return result.ok ? 0 : 1;
+}
+
+async function projectChangeCommand(args) {
+  if (!args.project && !args.name) throw new Error('project-change requires --project.');
+  const project = args.project ?? args.name;
+  let result;
+  if (args.request) result = await projectChangeRequest(args.root, { project, request: args.request, queue: args.queue });
+  else if (!args.id) result = await projectChangeShow(args.root, { project });
+  else if (args.confirm) {
+    // Applying a change is the owner's decision: at an interactive terminal,
+    // or from the requesting conversation (LOOP CR <project>:<id> confirm).
+    if (!process.stdin.isTTY) throw new Error(`project-change --confirm needs an interactive terminal (the owner); from chat, reply LOOP CR ${project}:${args.id} confirm.`);
+    result = await projectChangeConfirm(args.root, { project, id: args.id });
+  } else if (args.cancel) result = await projectChangeCancel(args.root, { project, id: args.id });
+  else if (args.revise) result = await projectChangeRevise(args.root, { project, id: args.id, feedback: args.revise, queue: args.queue });
+  else result = await projectChangeShow(args.root, { project, id: args.id });
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
+  if (result.changes) {
+    console.log(`changes of ${result.project}: ${result.changes.length ? '' : 'none'}`);
+    for (const change of result.changes) console.log(`  ${change.id} ${change.phase}: ${change.request.replace(/\s+/g, ' ').slice(0, 100)}`);
+    return 0;
+  }
+  console.log(`change ${result.project}:${result.id}: ${result.phase ?? result.status}`);
+  if (result.request) console.log(`  request: ${result.request.replace(/\s+/g, ' ')}`);
+  for (const line of result.summary ?? []) console.log(`  ${line}`);
+  if (result.prdDiff) console.log(`  PRD ${result.prdDiff.file}: +${result.prdDiff.added}/-${result.prdDiff.removed} lines${result.prdDiff.headings.length ? `; new or changed headings: ${result.prdDiff.headings.join(' | ')}` : ''}`);
+  for (const problem of result.problems ?? []) console.log(`  problem: ${problem}`);
+  if (result.failure) console.log(`  failure: ${result.failure}`);
+  if (result.waiting) console.log(`  ${result.waiting}`);
+  if (result.draftTaskId) console.log(`  drafting task: ${result.draftTaskId}`);
+  if (result.phase === 'proposed') console.log(`  answer: ${result.answer.confirm} | ${result.answer.revise} | ${result.answer.cancel} (or project-change --id ${result.id} --confirm at a terminal)`);
+  return 0;
 }
 
 async function projectItemCommand(args, action) {
@@ -6064,6 +6107,7 @@ async function main() {
   if (command === 'project-intake') return projectIntakeCommand(args);
   if (command === 'project-plan') return projectPlanCommand(args);
   if (command === 'project-relay-setup') return projectRelaySetupCommand(args);
+  if (command === 'project-change') return projectChangeCommand(args);
   if (command === 'project-status') return projectStatusCommand(args);
   if (command === 'project-reconcile') return projectReconcileCommand(args);
   if (command === 'project-item-submit') return projectItemCommand(args, 'submit');

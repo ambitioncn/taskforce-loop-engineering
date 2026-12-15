@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Change requests: a client's new or changed requirement goes through one flow instead of hand edits to the PRD, the backlog and the acceptance record.
+  - **Request:** `走 loop：需求变更 <project>：<what changes>` in the project's conversation (or `project-change --project <p> --request "..."`) creates a change record `CR-NNN`. It also queues one drafting task. The task reads the request, the PRD, the backlog and the acceptance record, and writes a proposal file in its own runtime folder, changing no project file. The drafting task is registered for the change (only that task gets its low-risk contract) and is not bound to the project. The request never replaces the conversation's running work.
+  - **Proposal:** what the change adds, modifies and drops; the new PRD text (`prdFile` in the project config names the PRD, otherwise the proposal names an existing Markdown or text document); and the items a task is working on that the change affects. The drafting task's summary shows it in the conversation; `project-change --id CR-NNN --show` prints it from the file, with the PRD lines added and removed.
+  - **Answer:** from the requesting conversation only, reply `LOOP CR <project>:CR-NNN confirm` (or 确认), `revise <what to change>` (修改), `cancel` (取消) or `show` (查看). At an interactive terminal, use `project-change --id CR-NNN --confirm`.
+  - **Confirmation is checked.** A proposal that breaks the rules is refused with the reasons:
+    - modifying or dropping an item that is already done (a change to a finished item is a new item that depends on it);
+    - changing an item's status or its auto-run or human-gate flags (drop it and add a new one);
+    - new items with existing ids, unknown dependencies, or flags that are neither local work nor work for a person;
+    - a PRD file outside the project documents.
+  - **Applying:** on confirmation, tasks working on affected items receive the change as an amendment at once. The files change when none of the project's queues has a running task: right away, or at the next scheduler tick, never under a worker that may write the same files.
+    - The runner, not a worker, makes the edits: new items appended, modified fields set, dropped items marked `cancelled`, unmet lists updated, and the PRD replaced with a change-log line.
+    - The previous files are backed up under `runtime/loops/projects/<p>/changes/CR-NNN-backup/`.
+    - The amendments the change sent are reconciled; another conversation's pending amendment is left for its own reconcile.
+    - A proposal changed after confirmation, or one the project no longer fits, is not applied: the change is marked `failed`, with the reason.
+  - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
+
 ## 0.16.31 - 2026-12-15
 
 - Freeze submitted evidence into fresh fsynced read-only files before creating the independent review. Record sourcePath for provenance; review only the frozen bytes and SHA-256. Subsequent source/checkpoint edits do not change an existing submission.

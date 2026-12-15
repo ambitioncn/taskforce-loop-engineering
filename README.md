@@ -732,6 +732,68 @@ terminal contract or acceptance ledger still lists as unmet
 the registry and the backlog file disagree on an item's presence, `status` or
 `required`.
 
+### Change requests: when the client changes the requirements
+
+When the client asks for something new or different, do not edit the PRD, the
+backlog and the acceptance record by hand. Do not send a new loop request for
+it in the project's conversation either: that would replace the item that is
+running. Say instead:
+
+```text
+走 loop：需求变更 launch-site：下单页增加发票抬头选择，另外取消积分兑换功能
+```
+
+(`loop-engineering project-change --project launch-site --request "..."` at a
+terminal.) The project's queue gets one drafting task. It reads the request,
+the PRD, the backlog and the acceptance record, and writes a proposal in its
+own runtime folder, changing no project file. The proposal lists:
+
+- the items the change adds, modifies and drops;
+- the new PRD text, for the PRD named by `prdFile` in the project config or an existing Markdown or text document;
+- the running items the change affects.
+
+The drafting task's summary shows the proposal in the conversation. Answer it from
+that conversation:
+
+```text
+LOOP CR launch-site:CR-001 confirm
+LOOP CR launch-site:CR-001 revise 导出也要支持 Excel
+LOOP CR launch-site:CR-001 cancel
+LOOP CR launch-site:CR-001 show
+```
+
+(确认 / 修改 / 取消 / 查看 work as the verbs too.) At a terminal, use:
+
+```bash
+loop-engineering project-change --project launch-site --id CR-001 --show
+loop-engineering project-change --project launch-site --id CR-001 --confirm
+```
+
+The command without `--id` lists the project's change requests.
+
+Confirmation checks the proposal against the project as it is now. These are
+refused, with the reasons:
+
+- a change to an item that is already done (make it a new item that depends on it);
+- a change to an item's status or its auto-run or human-gate flags (drop the item and add a new one);
+- dropping an item that is already done;
+- new items with existing ids, unknown dependencies, or flags that are neither local work nor work for a person;
+- a PRD outside the project documents.
+
+Tasks working on affected items receive the change as an amendment at once.
+The files change when none of the project's queues is running a task, right
+away or at the next scheduler tick. The runner makes the edits:
+
+- new items appended, modified fields set, dropped items marked `cancelled`;
+- unmet lists updated;
+- the PRD replaced and given a change-log line;
+- the previous files backed up under `runtime/loops/projects/<project>/changes/CR-NNN-backup/`.
+
+Relay then carries on with the new backlog. `project-status` lists the change
+requests. doctor reports a proposal that waits for confirmation, a drafting
+task that wrote no usable proposal, and a confirmed change that could not be
+applied (for example, one whose proposal changed after confirmation).
+
 ### Accepting project items: submit, independent review, decision
 
 An item of the authoritative backlog is meant to be accepted only through a
