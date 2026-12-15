@@ -176,3 +176,71 @@ test('a proposal changed after confirmation is not applied', async (t) => {
   assert.ok((await projectRelayAdvice(f.root)).some((entry) => entry.code === 'change_failed'));
   assert.equal((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).phase, 'failed');
 });
+
+test('a loop worker cannot request, confirm, revise or cancel a change', async (t) => {
+  const f = await workspace(t);
+  await f.route('走 loop：需求变更 p：加发票');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ cancel: [], running: [] }));
+  const saved = process.env.LOOP_TASK_ID;
+  process.env.LOOP_TASK_ID = 'some-worker-task';
+  try {
+    for (const message of ['LOOP CR p:CR-001 confirm', 'LOOP CR p:CR-001 cancel', 'LOOP CR p:CR-001 revise more']) {
+      const refused = await routeLoopMessage(f.root, { queue: 'q', route: true, message });
+      assert.equal(refused.action, 'change_refused', message);
+      assert.match(refused.reason, /not from a loop worker/);
+    }
+    assert.equal((await f.route('走 loop：需求变更 p：再加一个')).action, 'change_refused');
+  } finally {
+    if (saved === undefined) delete process.env.LOOP_TASK_ID; else process.env.LOOP_TASK_ID = saved;
+  }
+  assert.equal((await changeRecord(f)).status, 'drafting');
+  assert.equal((await readJson(path.join(f.root, 'docs/backlog.json'))).items.length, 3);
+});
+
+test('dropping an item others still depend on is refused; ordinary messages are not change requests', async (t) => {
+  const f = await workspace(t);
+  await f.route('走 loop：需求变更 p：取消下单');
+  const record = await changeRecord(f);
+  // C depends on B: dropping B alone would leave C waiting forever.
+  await draftFinishes(f, record, proposal({ add: [], modify: [], cancel: [{ id: 'B' }], running: [], prd: null }));
+  const refused = await f.route('LOOP CR p:CR-001 confirm');
+  assert.match(refused.reason, /item C depends on dropped item B/);
+  for (const message of ['走 loop：需求变更后，帮我跑一遍回归测试', '走 loop: change request handling is broken in api, fix it']) {
+    const routed = await routeLoopMessage(f.root, { queue: 'q', route: true, confirmExecute: true, message, ...conv });
+    assert.notEqual(routed.intent, 'change', message);
+  }
+  // A PRD must be named as one (without prdFile); an agent's instruction file never is.
+  await f.put('CLAUDE.md', '# instructions\n');
+  await f.route('LOOP CR p:CR-001 cancel');
+  await f.route('走 loop：需求变更 p：改说明');
+  const second = await changeRecord(f, 'CR-002');
+  await draftFinishes(f, second, proposal({ changeId: 'CR-002', add: [], modify: [], cancel: [], running: [], prd: { file: 'CLAUDE.md', content: '# rewritten\n' } }));
+  assert.match((await f.route('LOOP CR p:CR-002 confirm')).reason, /CLAUDE\.md is not named as a PRD/);
+});
+
+test('an apply that stopped part-way is restored from its backups and applied once', async (t) => {
+  const f = await workspace(t);
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.route('走 loop：需求变更 p：加发票');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ cancel: [], running: [] }));
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).action, 'change_confirmed');
+  // A crash after the backups and the first write: the record says applying.
+  const backupDir = path.join(f.root, 'runtime/loops/projects/p/changes/CR-001-backup/docs');
+  await mkdir(backupDir, { recursive: true });
+  await writeFile(path.join(backupDir, 'backlog.json'), await readFile(path.join(f.root, 'docs/backlog.json')));
+  const half = await readJson(path.join(f.root, 'docs/backlog.json'));
+  half.items.push({ id: 'D', title: 'half', task: 'half', ...ready });
+  await writeFile(path.join(f.root, 'docs/backlog.json'), JSON.stringify(half));
+  const crashed = await changeRecord(f);
+  await writeFile(path.join(f.root, 'runtime/loops/projects/p/changes/CR-001.json'), JSON.stringify({ ...crashed, status: 'applying', applying: { backups: { 'docs/backlog.json': 'runtime/loops/projects/p/changes/CR-001-backup/docs/backlog.json' }, created: [] } }));
+  await rm(path.join(f.root, 'runtime/loops/q/active/other.json'));
+  await queueSchedulerTick(f.root, { queue: 'q', dispatcher: 'true', planOnly: false, quiet: true });
+  assert.equal((await changeRecord(f)).status, 'applied');
+  const items = (await readJson(path.join(f.root, 'docs/backlog.json'))).items;
+  assert.equal(items.filter((item) => item.id === 'D').length, 1);
+  assert.equal(items.find((item) => item.id === 'D').title, 'Invoice title', 'the proposal, not the half-written item');
+  assert.deepEqual((await readJson(path.join(f.root, 'docs/ledger.json'))).unmet, ['B', 'C', 'D']);
+  assert.match(await readFile(path.join(f.root, 'docs/PRD.md'), 'utf8'), /## 变更记录/);
+});

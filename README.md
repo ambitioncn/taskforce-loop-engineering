@@ -789,10 +789,26 @@ away or at the next scheduler tick. The runner makes the edits:
 - the PRD replaced and given a change-log line;
 - the previous files backed up under `runtime/loops/projects/<project>/changes/CR-NNN-backup/`.
 
+A proposal that drops an item that a remaining item still depends on is also
+refused: drop the dependent item too, or change its `dependsOn`.
+
+Without `prdFile`, the PRD must be a document named as one (its path contains
+`prd`, `requirement` or `需求`). An agent's instruction files (`CLAUDE.md`,
+`AGENTS.md`, `README.md`, ...) are never rewritten.
+
+An apply that stops part-way (a crash) leaves the change `applying`; the next
+attempt restores the backed-up files, then applies again.
+
 Relay then carries on with the new backlog. `project-status` lists the change
 requests. doctor reports a proposal that waits for confirmation, a drafting
 task that wrote no usable proposal, and a confirmed change that could not be
 applied (for example, one whose proposal changed after confirmation).
+
+A loop worker cannot request, confirm, revise or cancel a change (as with item
+decisions). As with every project record, a worker runs as the same user and
+could still write a change record by hand. A forged change shows in
+`project-status` and in the PRD's change log, and its backup is under
+`changes/CR-NNN-backup/`.
 
 ### Accepting project items: submit, independent review, decision
 

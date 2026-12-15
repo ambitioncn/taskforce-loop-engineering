@@ -16,6 +16,12 @@
     - The previous files are backed up under `runtime/loops/projects/<p>/changes/CR-NNN-backup/`.
     - The amendments the change sent are reconciled; another conversation's pending amendment is left for its own reconcile.
     - A proposal changed after confirmation, or one the project no longer fits, is not applied: the change is marked `failed`, with the reason.
+  - Further checks:
+    - A loop worker cannot request, confirm, revise or cancel a change.
+    - A proposal that drops an item that a remaining item still depends on is refused.
+    - Without `prdFile`, only a document named as a PRD (`prd`, `requirement` or `需求` in its path) can be rewritten, never an agent's instruction file.
+    - A change request needs a colon after the keyword (or after the project name), so "需求变更后，……" is an ordinary request.
+    - An apply that stops part-way is restored from its backups and applied again.
   - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
 
 ## 0.16.31 - 2026-12-15
