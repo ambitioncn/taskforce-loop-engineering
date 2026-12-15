@@ -544,3 +544,40 @@ test('concurrent replacements serialize distinct snapshots without overwriting e
   assert.equal(state.submissions.length, 2);
   for (const r of results) assert.equal(await readFile(path.join(root, r.submission.evidence[0].path), 'utf8'), 'metrics ok\n');
 });
+
+test('evidence with a long or multi-byte file name is frozen under a short name that keeps its extension', async () => {
+  const { root, write } = await project([{ id: 'LONG', title: 'Long names', status: 'in_progress', required: true, ...LOCAL }]);
+  const ascii = `evidence/${'a'.repeat(240)}.log`;
+  const chinese = `evidence/${'验收报告'.repeat(20)}.json`;
+  await write(ascii, 'long ascii name\n');
+  await write(chinese, '{"ok":true}');
+  const submitted = await projectItemSubmit(root, { project: 'ops', item: 'LONG', evidence: `${ascii},${chinese}`, summary: 'long names' });
+  const [first, second] = submitted.submission.evidence;
+  assert.equal(first.sourcePath, ascii);
+  assert.equal(second.sourcePath, chinese);
+  assert.match(path.basename(first.path), /^0001-[0-9a-f]{16}\.log$/);
+  assert.match(path.basename(second.path), /^0002-[0-9a-f]{16}\.json$/);
+  assert.equal(await readFile(path.join(root, first.path), 'utf8'), 'long ascii name\n');
+  // A short name keeps its own name.
+  await write('evidence/short.txt', 'short\n');
+  const short = await projectItemSubmit(root, { project: 'ops', item: 'LONG', evidence: 'evidence/short.txt', summary: 'short', replace: true });
+  assert.match(path.basename(short.submission.evidence[0].path), /^0001-short\.txt$/);
+});
+
+test('a replacement that fails after freezing leaves the previous submission, its review and no new copies', async () => {
+  const { root, read, write } = await project([{ id: 'KEEP', title: 'Keep the review', status: 'in_progress', required: true, ...LOCAL }]);
+  const first = await projectItemSubmit(root, { project: 'ops', item: 'KEEP', evidence: 'evidence/metrics.txt', summary: 'first' });
+  const { readdir } = await import('node:fs/promises');
+  const evidenceDir = path.join(root, 'runtime/loops/projects/ops/item-reviews/evidence');
+  const before = await readdir(evidenceDir);
+  // The review request cannot be written: its directory is a file now.
+  const requests = path.join(root, 'runtime/loops/projects/ops/item-reviews/requests');
+  await rename(requests, `${requests}.moved`);
+  await write('runtime/loops/projects/ops/item-reviews/requests', 'not a directory');
+  await assert.rejects(projectItemSubmit(root, { project: 'ops', item: 'KEEP', evidence: 'evidence/metrics.txt', summary: 'second', replace: true }));
+  const state = await read(path.relative(root, path.join(root, first.file)));
+  assert.equal(state.state, 'pending_review');
+  assert.equal(state.submissions.length, 1);
+  assert.ok(await read(`runtime/loops/opsq/inbox/${first.reviewTaskId}.json`), 'the previous review is still queued');
+  assert.deepEqual((await readdir(evidenceDir)).sort(), before.sort(), 'no copies of the failed submission remain');
+});

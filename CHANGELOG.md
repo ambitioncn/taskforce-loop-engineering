@@ -3,7 +3,11 @@
 ## Unreleased
 
 - Freeze submitted evidence into fresh fsynced read-only files before creating the independent review. Record sourcePath for provenance; review only the frozen bytes and SHA-256. Subsequent source/checkpoint edits do not change an existing submission.
-- Replacements retain all prior evidence and cancel obsolete queued/waiting reviews, including evidence_changed reviews. Failed input collection leaves the prior review intact. Legacy submissions retain original-path hash validation. Snapshot tampering/missing files, changed criteria and authority gates still fail closed.
+- Replacements retain all prior evidence and cancel obsolete queued/waiting reviews, including evidence_changed reviews.
+  - The previous review is canceled only once the new submission is recorded.
+  - A replacement that fails at any step (unreadable evidence, the request or review task not written) leaves the previous submission and its review as they were, and removes the failed submission's frozen copies and any review task it queued.
+- Legacy submissions retain original-path hash validation. Snapshot tampering/missing files, changed criteria and authority gates still fail closed.
+- A frozen copy keeps the evidence file's name when it fits. A long or multi-byte name (over 120 bytes) is stored as a short hash with its extension instead of failing with a name-too-long error; `sourcePath` keeps the original name.
 - Wake the exact current source-bound auto-local independent review at the absolute minimum interval rather than inheriting old human/idle backoff; owner, stale/mismatched reviews do not accelerate.
 - Regression coverage includes self-referential checkpoint edits, deleted sources, snapshot tampering/deletion, legacy records, replacement failure, concurrency and invalidated waiting reviews.
 
