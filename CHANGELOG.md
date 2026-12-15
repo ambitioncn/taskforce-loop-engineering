@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.31 - 2026-12-15
 
 - Freeze submitted evidence into fresh fsynced read-only files before creating the independent review. Record sourcePath for provenance; review only the frozen bytes and SHA-256. Subsequent source/checkpoint edits do not change an existing submission.
 - Replacements retain all prior evidence and cancel obsolete queued/waiting reviews, including evidence_changed reviews.
