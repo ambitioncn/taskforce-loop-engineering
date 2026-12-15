@@ -22,6 +22,11 @@
     - Without `prdFile`, only a document named as a PRD (`prd`, `requirement` or `需求` in its path) can be rewritten, never an agent's instruction file.
     - A change request needs a colon after the keyword (or after the project name), so "需求变更后，……" is an ordinary request.
     - An apply that stops part-way is restored from its backups and applied again.
+    - From confirmation to apply, relay starts nothing for the project: no relay item, no rework of an item sent back by its review, and "continue the project" answers `project_change_pending`. At confirmation, a dropped item's queued or running task is stopped, and a modified item's task gets its new wording as an amendment. At apply, a dropped item's task queued in the meantime is canceled. Relay then carries on from the project's last task before the change.
+    - A change request from a chat whose queue is not the project's uses the project's queue.
+    - `LOOP CR` replies accept a full-width colon and a lower-case id.
+    - An empty change request is answered instead of being routed as a broad task.
+    - `requirements*.txt` is never taken for a PRD.
   - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
 
 ## 0.16.31 - 2026-12-15

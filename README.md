@@ -780,7 +780,11 @@ refused, with the reasons:
 - new items with existing ids, unknown dependencies, or flags that are neither local work nor work for a person;
 - a PRD outside the project documents.
 
-Tasks working on affected items receive the change as an amendment at once.
+On confirmation:
+
+- tasks working on affected items receive the change as an amendment at once, including a modified item's queued or running task, which gets its new wording;
+- a dropped item's task is stopped;
+- relay starts no item for the project until the change is applied, and "continue the project" says so (`project_change_pending`).
 The files change when none of the project's queues is running a task, right
 away or at the next scheduler tick. The runner makes the edits:
 

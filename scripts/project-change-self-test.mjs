@@ -244,3 +244,36 @@ test('an apply that stopped part-way is restored from its backups and applied on
   assert.deepEqual((await readJson(path.join(f.root, 'docs/ledger.json'))).unmet, ['B', 'C', 'D']);
   assert.match(await readFile(path.join(f.root, 'docs/PRD.md'), 'utf8'), /## 变更记录/);
 });
+
+test('a confirmed change holds relay, stops a dropped item\'s task and gives a modified item\'s task its new wording', async (t) => {
+  const f = await workspace(t);
+  const task = (id, item, extra = {}) => ({ id, queue: 'q', status: 'queued', title: item, body: `[project-relay:p/${item}]\nBuild ${item}.`, projectId: 'p', backlogItemId: item, source: { channel: 'feishu', target: 'chat:1', account: 'main', message_id: 'm0' }, enqueuedAt: '2026-01-01T00:00:00Z', ...extra });
+  await f.put('runtime/loops/q/active/run-b.json', task('run-b', 'B', { status: 'running' }));
+  await f.put('runtime/loops/q/inbox/queued-c.json', task('queued-c', 'C', { enqueuedAt: '2026-01-01T00:01:00Z' }));
+  await f.route('走 loop：需求变更 p：改需求');
+  const record = await changeRecord(f);
+  // Drop C (and nothing depends on it); modify B without listing it as running.
+  await draftFinishes(f, record, proposal({ add: [], modify: [{ id: 'B', set: { task: 'Build checkout with invoices.' } }], cancel: [{ id: 'C' }], running: [], prd: null }));
+  const confirmed = await f.route('LOOP CR p:CR-001 confirm');
+  assert.equal(confirmed.action, 'change_confirmed', JSON.stringify(confirmed));
+  assert.deepEqual(confirmed.stoppedTasks.map((entry) => entry.taskId), ['queued-c'], 'the dropped item\'s task does not run');
+  assert.deepEqual(confirmed.amendedTasks.map((entry) => entry.taskId), ['run-b']);
+  assert.match((await readJson(path.join(f.root, 'runtime/loops/q/tasks/run-b/amendments/latest.json'))).instruction, /item B now reads task: Build checkout with invoices\./);
+  assert.ok((await f.queueFiles('canceled')).includes('queued-c.json'));
+  // Until the change is applied, "continue the project" starts nothing.
+  const held = await f.route('走 loop：继续项目 p');
+  assert.equal(held.action, 'project_change_pending', JSON.stringify(held));
+  assert.equal(held.change, 'CR-001');
+});
+
+test('the chat\'s own queue, a full-width colon or a lower-case id still reach the change; an empty request is answered', async (t) => {
+  const f = await workspace(t);
+  const fromOtherQueue = await routeLoopMessage(f.root, { queue: 'agent-tasks', route: true, confirmExecute: true, message: '走 loop：需求变更 p：加一个页面', ...conv });
+  assert.equal(fromOtherQueue.action, 'change_requested', JSON.stringify(fromOtherQueue));
+  assert.equal(fromOtherQueue.queue, 'q', 'the project\'s queue');
+  assert.equal((await f.route('LOOP CR p：CR-001 查看')).action, 'change_shown');
+  assert.equal((await f.route('LOOP CR p:cr-001 show')).action, 'change_shown');
+  const empty = await f.route('走 loop：需求变更 p：');
+  assert.equal(empty.action, 'change_refused');
+  assert.match(empty.reason, /Say what changes/);
+});
