@@ -277,3 +277,46 @@ test('the chat\'s own queue, a full-width colon or a lower-case id still reach t
   assert.equal(empty.action, 'change_refused');
   assert.match(empty.reason, /Say what changes/);
 });
+
+test('canceling a confirmed change runs a stopped task again and withdraws its amendments', async (t) => {
+  const f = await workspace(t);
+  const task = (id, item, extra = {}) => ({ id, queue: 'q', status: 'queued', title: item, body: `[project-relay:p/${item}]\nBuild ${item}.`, projectId: 'p', backlogItemId: item, source: { channel: 'feishu', target: 'chat:1', account: 'main', message_id: 'm0' }, enqueuedAt: '2026-01-01T00:00:00Z', ...extra });
+  await f.put('runtime/loops/q/active/run-b.json', task('run-b', 'B', { status: 'running' }));
+  await f.put('runtime/loops/q/inbox/queued-c.json', task('queued-c', 'C', { enqueuedAt: '2026-01-01T00:01:00Z' }));
+  await f.route('走 loop：需求变更 p：改需求');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ add: [], modify: [{ id: 'B', set: { task: 'Build checkout with invoices.' } }], cancel: [{ id: 'C' }], running: [], prd: null }));
+  await f.route('LOOP CR p:CR-001 confirm');
+  assert.ok((await f.queueFiles('canceled')).includes('queued-c.json'));
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.equal(canceled.status, 'canceled', JSON.stringify(canceled));
+  assert.deepEqual(canceled.resumedTasks, ['queued-c']);
+  assert.deepEqual(canceled.withdrawnFrom, ['run-b']);
+  const resumed = await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'));
+  assert.equal(resumed.status, 'queued');
+  assert.equal(resumed.cancelReason, undefined, 'relay carries on from it later');
+  assert.match((await readJson(path.join(f.root, 'runtime/loops/q/tasks/run-b/amendments/latest.json'))).instruction, /Change CR-001 was canceled: disregard/);
+  assert.equal((await projectStatus(f.root, { project: 'p' })).consistency.reconciliation.required, false, 'its amendments need no project change');
+  // Relay is no longer held for it.
+  assert.notEqual((await f.route('走 loop：继续项目 p')).action, 'project_change_pending');
+});
+
+test('a dropped item is not reported as unfinished work; an apply error is shown and keeps nothing hidden', async (t) => {
+  const f = await workspace(t);
+  const backlog = await readJson(path.join(f.root, 'docs/backlog.json'));
+  backlog.items.find((item) => item.id === 'C').status = 'cancelled';
+  await writeFile(path.join(f.root, 'docs/backlog.json'), JSON.stringify(backlog));
+  await f.put('runtime/loops/q/canceled/old-c.json', { id: 'old-c', queue: 'q', status: 'canceled', cancelReason: 'dropped_by_change_CR-009', body: '[project-relay:p/C]\nBuild C.', projectId: 'p', backlogItemId: 'C', enqueuedAt: '2026-01-01T00:00:00Z' });
+  const advice = await projectRelayAdvice(f.root);
+  assert.ok(!JSON.stringify(advice).includes('"C"'), JSON.stringify(advice));
+  // A confirmed change whose apply keeps failing is reported.
+  await f.route('走 loop：需求变更 p：加发票');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ cancel: [], running: [] }));
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.route('LOOP CR p:CR-001 confirm');
+  const confirmed = await changeRecord(f);
+  await writeFile(path.join(f.root, 'runtime/loops/projects/p/changes/CR-001.json'), JSON.stringify({ ...confirmed, lastApplyError: 'EACCES: docs/backlog.json' }));
+  assert.ok((await projectRelayAdvice(f.root)).some((entry) => entry.code === 'change_pending_apply' && /last apply failed/.test(entry.detail)));
+  assert.ok((await projectStatus(f.root, { project: 'p' })).needsAttention.includes('change_apply_blocked'));
+});

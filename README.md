@@ -785,6 +785,14 @@ On confirmation:
 - tasks working on affected items receive the change as an amendment at once, including a modified item's queued or running task, which gets its new wording;
 - a dropped item's task is stopped;
 - relay starts no item for the project until the change is applied, and "continue the project" says so (`project_change_pending`).
+
+Canceling a confirmed change (`LOOP CR <project>:CR-NNN cancel`) undoes what the confirmation did:
+
+- a dropped item's stopped task runs again;
+- the tasks that got the change are told it is withdrawn;
+- a part-applied change's files are restored from its backups.
+
+A confirmed change whose apply keeps failing is reported by doctor (`change_pending_apply`) and project-status (`change_apply_blocked`), with the error. A change applied part-way whose backups are missing is marked failed instead of holding relay.
 The files change when none of the project's queues is running a task, right
 away or at the next scheduler tick. The runner makes the edits:
 

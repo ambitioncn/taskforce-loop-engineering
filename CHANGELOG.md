@@ -27,6 +27,15 @@
     - `LOOP CR` replies accept a full-width colon and a lower-case id.
     - An empty change request is answered instead of being routed as a broad task.
     - `requirements*.txt` is never taken for a PRD.
+    - Canceling a confirmed change undoes what the confirmation did:
+      - a dropped item's stopped task is requeued;
+      - the tasks that got the change receive an amendment withdrawing it;
+      - its amendments are reconciled as needing no change;
+      - a part-applied change's files are restored from its backups.
+    - Relay and doctor treat a `cancelled` backlog row as no work (`cancelled`), not as an unfinished item.
+    - A task stopped because its item was dropped says so in its notice.
+    - An apply error is recorded on the change and reported (doctor `change_pending_apply`, project-status `change_apply_blocked`); so is a change confirmed more than six hours ago that still waits for idle queues.
+    - A part-applied change whose backups are missing is marked failed instead of retrying forever.
   - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
 
 ## 0.16.31 - 2026-12-15
