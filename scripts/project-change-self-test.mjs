@@ -480,18 +480,42 @@ test('a change left part-written keeps its amendment pending when another change
   assert.equal(pending.required, true, 'CR-001\'s instruction is still guarded');
 });
 
-test('a stopped task requeued by hand is ordinary work again when the change is canceled', async (t) => {
+test('a stopped task cannot be requeued by hand while its change waits; the cancel runs it again', async (t) => {
   const f = await workspace(t);
   await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
   await f.put('runtime/loops/q/inbox/queued-c.json', relayTask('queued-c', 'C'));
   await f.route('走 loop：需求变更 p：去掉积分');
   await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
   await f.route('LOOP CR p:CR-001 confirm');
-  await run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'queued-c', '--from', 'canceled']);
-  assert.equal((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason, undefined, 'a requeue drops the change\'s stop marker');
+  await assert.rejects(run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'queued-c', '--from', 'canceled']), (error) => /Cancel the change/.test(error.stderr + error.stdout));
+  assert.ok((await f.queueFiles('canceled')).includes('queued-c.json'));
   const canceled = await f.route('LOOP CR p:CR-001 cancel');
-  assert.deepEqual(canceled.notResumed, [{ itemId: 'C', taskId: 'queued-c', reason: 'already_requeued' }]);
+  assert.deepEqual(canceled.resumedTasks, ['queued-c']);
   assert.equal((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason, undefined, 'relay carries on from it');
+});
+
+test('a PRD that leads outside the workspace, into configs, or through a hard link is refused', async (t) => {
+  const f = await workspace(t);
+  const { symlink, link } = await import('node:fs/promises');
+  const outside = await mkdtemp(path.join(tmpdir(), 'loop-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'PRD.md'), 'outside\n');
+  await f.route('走 loop：需求变更 p：加发票');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ cancel: [], running: [] }));
+  const show = async () => (await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; ');
+  await rm(path.join(f.root, 'docs/PRD.md'));
+  await symlink(path.join(outside, 'PRD.md'), path.join(f.root, 'docs/PRD.md'));
+  assert.match(await show(), /leads outside the workspace/);
+  await rm(path.join(f.root, 'docs/PRD.md'));
+  await symlink('../configs/loops/projects/p.json', path.join(f.root, 'docs/PRD.md'));
+  assert.match(await show(), /not a PRD document/);
+  await rm(path.join(f.root, 'docs/PRD.md'));
+  await link(path.join(f.root, 'configs/loops/projects/p.json'), path.join(f.root, 'docs/PRD.md'));
+  assert.match(await show(), /hard link/);
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).action, 'change_refused');
+  assert.equal(await readFile(path.join(outside, 'PRD.md'), 'utf8'), 'outside\n');
+  assert.equal((await readJson(path.join(f.root, 'configs/loops/projects/p.json'))).project, 'p');
 });
 
 test('a change keeps a linked PRD a link and keeps its mode', async (t) => {

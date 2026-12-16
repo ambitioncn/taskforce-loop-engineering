@@ -816,7 +816,7 @@ is replaced in one step, so it holds either its old or its new content (a
 linked PRD stays a link, and a file keeps its mode); the next attempt removes
 leftover temporary files, restores the backed-up files, then applies again.
 
-Relay then carries on with the new backlog. `project-status` lists the change
+Relay then carries on with the new backlog from the project's last finished item task; if the dropped item was the only one with a task, say "继续项目 <project>" (or "continue project") to start the next item. `project-status` lists the change
 requests. doctor reports a proposal that waits for confirmation, a drafting
 task that wrote no usable proposal, and a confirmed change that could not be
 applied (for example, one whose proposal changed after confirmation).

@@ -27,18 +27,20 @@
     - `LOOP CR` replies accept a full-width colon and a lower-case id.
     - An empty change request is answered instead of being routed as a broad task.
     - `requirements*.txt` is never taken for a PRD.
+    - A PRD is checked where the write lands, through any link: it is refused when it leads outside the workspace or into `configs/`/`runtime/`, or is a hard link.
     - Canceling a confirmed change undoes what the confirmation did:
       - a dropped item's stopped task is requeued, unless its item was meanwhile cancelled, completed or given other work (`notResumed`);
       - the tasks that got the change and have not finished (failed and stopped ones, and their revisions) receive an amendment withdrawing it;
       - a task that already finished with the change's wording is listed under `finishedWithChange` in the reply and in `--show`, for a person to check;
       - its amendments are reconciled as needing no change;
-      - a part-applied change's files are restored from its backups, only where a file still holds what the backup or the apply wrote (the apply records the digest it plans to write); with a backup missing or a file changed since, nothing is restored, no task is touched and the files are listed (`filesNotRestored`). A crashed apply's retry uses the same check. The PRD and restored files are replaced atomically, so a crash never leaves a file matching neither digest; a linked PRD stays a link (its target is replaced), a file keeps its mode, and a retry removes temporary files a killed apply left.
+      - a part-applied change's files are restored from its backups, only where a file still holds what the backup or the apply wrote (the apply records the digest it plans to write); with a backup missing or a file changed since, nothing is restored, no task is touched and the files are listed (`filesNotRestored`). A crashed apply's retry uses the same check. The PRD and restored files are replaced atomically, so a crash never leaves a file matching neither digest; a linked PRD or backlog stays a link (its target is replaced), a file keeps its mode, and a retry removes temporary files a killed apply left (only this code's own temp names, only regular files).
     - Relay and doctor treat a `cancelled` backlog row as no work (`cancelled`), not as an unfinished item.
     - A task stopped because its item was dropped says so in its notice.
     - An apply error is recorded on the change and reported (doctor `change_pending_apply`, project-status `change_apply_blocked`); so is a change confirmed more than six hours ago that still waits for idle queues.
     - A part-applied change whose backups are missing is marked failed instead of retrying forever.
     - An apply that fails before writing anything undoes the confirmation at once (a dropped item's stopped task runs again, its amendments are withdrawn), so the item does not stall. Canceling a failed change undoes it if that has not happened yet.
     - Amendments sent or withdrawn by the project's resolved change requests (applied, or canceled or failed with the confirmation fully undone) count as the change requests' own when reconciling, so two changes do not leave the project waiting for a manual reconcile. A change still waiting to apply, or left part-written, keeps its amendments pending.
+    - A task stopped by a change cannot be requeued by hand while that change is still confirmed or applying (it would run on an item about to be dropped); canceling the change requeues it.
     - Requeuing a task stopped by a change (by hand, or by the undo) drops its `dropped_by_change_*` marker under the queue's gate lock, so it is ordinary work again. Relay does not carry on from a task of an item that is now `cancelled`, nor from a stopped one still in `canceled/`.
     - `project-change --cancel` and `--show` print the restarted, not restarted, withdrawn and not-told tasks in text output too.
     - A chat "continue" naming a cancelled item says it is cancelled (`已取消`).
