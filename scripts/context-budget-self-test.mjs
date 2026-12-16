@@ -69,6 +69,8 @@ try {
   const trailer = classifyDispatch({ exitCode: 0, stdout: '', stderr: `401 Unauthorized (a test fixture)\n${EMPTY_TURN_TRAILER}\n` });
   assert.equal(trailer.category, 'incomplete_turn');
   assert.equal(trailer.requiresHumanAction, false);
+  // A queue's own list (even an empty one) still reads the structured trailers.
+  assert.equal(classifyDispatch({ exitCode: 0, stdout: '', stderr: EMPTY_TURN_TRAILER }, { recoverableRuntimePatterns: [] }).category, 'incomplete_turn');
 
   // Gates by round: answered after the last finished run, before it, waiting.
   const gate = (id, status, resolved_at) => ({ gate_id: `sample:${id}`, checkpoint_id: id, status, ...(resolved_at ? { resolved_at } : {}) });
@@ -89,6 +91,14 @@ try {
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-02T00:00:00Z', '2025-02-01T00:30:00Z')] }, [run('needs_human_input', '2025-02-01T01:00:00Z')]).current, ['G1']);
   // Taken up by a run that was interrupted before finishing its turn: still current.
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run('runtime_interrupted', '2025-02-01T01:00:00Z')]).current, ['G1']);
+  // Cut off by a runner stop or a lost lease: the answer was never acted on.
+  for (const status of ['stopped', 'lease_lost']) assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run(status, '2025-02-01T01:00:00Z')]).current, ['G1']);
+  // A context handoff finished its turn, whatever its status.
+  for (const [status, category] of [['runtime_interrupted', 'context_handoff'], ['runtime_blocked', 'handoff_limit_reached']]) {
+    assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run(status, '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category } }]).historical, ['G1']);
+  }
+  // Satisfied by a later checkpoint: already acted on.
+  assert.deepEqual(classify(task, { gates: [{ ...taken('G1', '2025-02-01T00:00:00Z'), status: 'satisfied' }] }, [run('runtime_interrupted', '2025-02-01T01:00:00Z')]).historical, ['G1']);
   const dir = path.join(sandbox, 'tasks', task.id);
   await mkdir(dir, { recursive: true });
   await mkdir(path.join(sandbox, 'runs'));
