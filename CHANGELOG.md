@@ -27,6 +27,7 @@
     - `LOOP CR` replies accept a full-width colon and a lower-case id.
     - An empty change request is answered instead of being routed as a broad task.
     - `requirements*.txt` is never taken for a PRD.
+    - A proposal entry that is not an object is reported as a problem instead of breaking `show`.
     - A PRD is checked where the write lands, through any link: it is refused when it leads outside the workspace or into `configs/`/`runtime/`, or is a hard link.
     - Canceling a confirmed change undoes what the confirmation did:
       - a dropped item's stopped task is requeued, unless its item was meanwhile cancelled, completed or given other work (`notResumed`);
@@ -40,7 +41,7 @@
     - A part-applied change whose backups are missing is marked failed instead of retrying forever.
     - An apply that fails before writing anything undoes the confirmation at once (a dropped item's stopped task runs again, its amendments are withdrawn), so the item does not stall. Canceling a failed change undoes it if that has not happened yet.
     - Amendments sent or withdrawn by the project's resolved change requests (applied, or canceled or failed with the confirmation fully undone) count as the change requests' own when reconciling, so two changes do not leave the project waiting for a manual reconcile. A change still waiting to apply, or left part-written, keeps its amendments pending.
-    - A task stopped by a change cannot be requeued by hand while a change holding it, or dropping its item, is still confirmed or applying (it would run on an item about to be dropped); canceling the change requeues it. Canceling one of two changes that drop the same item hands the stopped task to the other (`dropped_by_pending_change`).
+    - A task stopped by a change cannot be requeued by hand while a change holding it, or dropping its item, is still confirmed or applying (it would run on an item about to be dropped); canceling a change that holds the stopped task requeues it, and after canceling one that only drops the item, the task can be requeued by hand. Canceling one of two changes that drop the same item hands the stopped task to the other (`dropped_by_pending_change`).
     - The backlog, and a completion record the change rewrites, are refused when they lead outside the workspace; a PRD that is, or sits under, a link that leads nowhere is refused.
     - Requeuing a task stopped by a change (by hand, or by the undo) drops its `dropped_by_change_*` marker under the queue's gate lock, so it is ordinary work again. Relay does not carry on from a task of an item that is now `cancelled`, nor from a stopped one still in `canceled/`.
     - `project-change --cancel` and `--show` print the restarted, not restarted, withdrawn and not-told tasks in text output too.

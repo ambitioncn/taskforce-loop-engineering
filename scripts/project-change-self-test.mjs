@@ -620,3 +620,14 @@ test('a PRD file that is a link leading nowhere is refused', async (t) => {
   await draftFinishes(f, await changeRecord(f), proposal({ cancel: [], running: [] }));
   assert.match((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; '), /link that leads nowhere/);
 });
+
+test('a proposal entry that is not an object is shown as a problem', async (t) => {
+  const f = await workspace(t);
+  await f.route('走 loop：需求变更 p：去掉积分');
+  await draftFinishes(f, await changeRecord(f), proposal({ add: [null], modify: [], cancel: [{ id: 'C' }, null], running: [], prd: null }));
+  const shown = await f.route('LOOP CR p:CR-001 show');
+  assert.equal(shown.action, 'change_shown', JSON.stringify(shown));
+  assert.match(shown.problems.join('; '), /cancel\[1\] is not an object/);
+  assert.match(shown.problems.join('; '), /add\[0\] is not an object/);
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).action, 'change_refused');
+});
