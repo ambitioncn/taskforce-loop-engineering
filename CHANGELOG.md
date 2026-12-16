@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.32 - 2026-12-16
 
 - Change requests: a client's new or changed requirement goes through one flow instead of hand edits to the PRD, the backlog and the acceptance record.
   - **Request:** `走 loop：需求变更 <project>：<what changes>` in the project's conversation (or `project-change --project <p> --request "..."`) creates a change record `CR-NNN`. It also queues one drafting task. The task reads the request, the PRD, the backlog and the acceptance record, and writes a proposal file in its own runtime folder, changing no project file. The drafting task is registered for the change (only that task gets its low-risk contract) and is not bound to the project. The request never replaces the conversation's running work.
