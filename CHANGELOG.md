@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+- Change requests: a client's new or changed requirement goes through one flow instead of hand edits to the PRD, the backlog and the acceptance record.
+  - **Request:** `走 loop：需求变更 <project>：<what changes>` in the project's conversation (or `project-change --project <p> --request "..."`) creates a change record `CR-NNN`. It also queues one drafting task. The task reads the request, the PRD, the backlog and the acceptance record, and writes a proposal file in its own runtime folder, changing no project file. The drafting task is registered for the change (only that task gets its low-risk contract) and is not bound to the project. The request never replaces the conversation's running work.
+  - **Proposal:** what the change adds, modifies and drops; the new PRD text (`prdFile` in the project config names the PRD, otherwise the proposal names an existing Markdown or text document); and the items a task is working on that the change affects. The drafting task's summary shows it in the conversation; `project-change --id CR-NNN --show` prints it from the file, with the PRD lines added and removed.
+  - **Answer:** from the requesting conversation only, reply `LOOP CR <project>:CR-NNN confirm` (or 确认), `revise <what to change>` (修改), `cancel` (取消) or `show` (查看). At an interactive terminal, use `project-change --id CR-NNN --confirm`.
+  - **Confirmation is checked.** A proposal that breaks the rules is refused with the reasons:
+    - modifying or dropping an item that is already done (a change to a finished item is a new item that depends on it);
+    - changing an item's status or its auto-run or human-gate flags (drop it and add a new one);
+    - new items with existing ids, unknown dependencies, or flags that are neither local work nor work for a person;
+    - a PRD file outside the project documents.
+  - **Applying:** on confirmation, tasks working on affected items receive the change as an amendment at once. The files change when none of the project's queues has a running task: right away, or at the next scheduler tick, never under a worker that may write the same files.
+    - The runner, not a worker, makes the edits: new items appended, modified fields set, dropped items marked `cancelled`, unmet lists updated, and the PRD replaced with a change-log line.
+    - The previous files are backed up under `runtime/loops/projects/<p>/changes/CR-NNN-backup/`.
+    - The amendments the change sent are reconciled; another conversation's pending amendment is left for its own reconcile.
+    - A proposal changed after confirmation, or one the project no longer fits, is not applied: the change is marked `failed`, with the reason.
+  - Further checks:
+    - A loop worker cannot request, confirm, revise or cancel a change.
+    - A proposal that drops an item that a remaining item still depends on is refused.
+    - Without `prdFile`, only a document named as a PRD (`prd`, `requirement` or `需求` in its path) can be rewritten, never an agent's instruction file.
+    - A change request needs a colon after the keyword (or after the project name), so "需求变更后，……" is an ordinary request.
+    - An apply that stops part-way is restored from its backups and applied again.
+    - From confirmation to apply, relay starts nothing for the project: no relay item, no rework of an item sent back by its review, and "continue the project" answers `project_change_pending`. At confirmation, a dropped item's queued or running task is stopped, and a modified item's task gets its new wording as an amendment. At apply, a dropped item's task queued in the meantime is canceled. Relay then carries on from the project's last task before the change.
+    - A change request from a chat whose queue is not the project's uses the project's queue.
+    - `LOOP CR` replies accept a full-width colon and a lower-case id.
+    - An empty change request is answered instead of being routed as a broad task.
+    - `requirements*.txt` is never taken for a PRD.
+    - A proposal entry that is not an object is reported as a problem instead of breaking `show`.
+    - A PRD is checked where the write lands, through any link: it is refused when it leads outside the workspace or into `configs/`/`runtime/`, or is a hard link.
+    - Canceling a confirmed change undoes what the confirmation did:
+      - a dropped item's stopped task is requeued, unless its item was meanwhile cancelled, completed or given other work (`notResumed`);
+      - the tasks that got the change and have not finished (failed and stopped ones, and their revisions) receive an amendment withdrawing it;
+      - a task that already finished with the change's wording is listed under `finishedWithChange` in the reply and in `--show`, for a person to check;
+      - its amendments are reconciled as needing no change;
+      - a part-applied change's files are restored from its backups, only where a file still holds what the backup or the apply wrote (the apply records the digest it plans to write); with a backup missing or a file changed since, nothing is restored, no task is touched and the files are listed (`filesNotRestored`). A crashed apply's retry uses the same check. The PRD and restored files are replaced atomically, so a crash never leaves a file matching neither digest; a linked PRD or backlog stays a link (its target is replaced), a file keeps its mode, and a retry removes temporary files a killed apply left (only this code's own `.change-<pid>-<uuid>.tmp` names, only regular files).
+    - Relay and doctor treat a `cancelled` backlog row as no work (`cancelled`), not as an unfinished item.
+    - A task stopped because its item was dropped says so in its notice.
+    - An apply error is recorded on the change and reported (doctor `change_pending_apply`, project-status `change_apply_blocked`); so is a change confirmed more than six hours ago that still waits for idle queues.
+    - A part-applied change whose backups are missing is marked failed instead of retrying forever.
+    - An apply that fails before writing anything undoes the confirmation at once (a dropped item's stopped task runs again, its amendments are withdrawn), so the item does not stall. Canceling a failed change undoes it if that has not happened yet.
+    - Amendments sent or withdrawn by the project's resolved change requests (applied, or canceled or failed with the confirmation fully undone) count as the change requests' own when reconciling, so two changes do not leave the project waiting for a manual reconcile. A change still waiting to apply, or left part-written, keeps its amendments pending.
+    - A task stopped by a change cannot be requeued by hand while a change holding it, or dropping its item, is still confirmed or applying (it would run on an item about to be dropped); canceling a change that holds the stopped task requeues it, and after canceling one that only drops the item, the task can be requeued by hand. Canceling one of two changes that drop the same item hands the stopped task to the other (`dropped_by_pending_change`).
+    - The backlog, and a completion record the change rewrites, are refused when they lead outside the workspace; a PRD that is, or sits under, a link that leads nowhere is refused.
+    - Requeuing a task stopped by a change (by hand, or by the undo) drops its `dropped_by_change_*` marker under the queue's gate lock, so it is ordinary work again. Relay does not carry on from a task of an item that is now `cancelled`, nor from a stopped one still in `canceled/`.
+    - `project-change --cancel` and `--show` print the restarted, not restarted, withdrawn and not-told tasks in text output too.
+    - A chat "continue" naming a cancelled item says it is cancelled (`已取消`).
+  - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
+
 ## 0.16.31 - 2026-12-15
 
 - Freeze submitted evidence into fresh fsynced read-only files before creating the independent review. Record sourcePath for provenance; review only the frozen bytes and SHA-256. Subsequent source/checkpoint edits do not change an existing submission.

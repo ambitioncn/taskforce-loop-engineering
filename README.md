@@ -732,6 +732,101 @@ terminal contract or acceptance ledger still lists as unmet
 the registry and the backlog file disagree on an item's presence, `status` or
 `required`.
 
+### Change requests: when the client changes the requirements
+
+When the client asks for something new or different, do not edit the PRD, the
+backlog and the acceptance record by hand. Do not send a new loop request for
+it in the project's conversation either: that would replace the item that is
+running. Say instead:
+
+```text
+走 loop：需求变更 launch-site：下单页增加发票抬头选择，另外取消积分兑换功能
+```
+
+(`loop-engineering project-change --project launch-site --request "..."` at a
+terminal.) The project's queue gets one drafting task. It reads the request,
+the PRD, the backlog and the acceptance record, and writes a proposal in its
+own runtime folder, changing no project file. The proposal lists:
+
+- the items the change adds, modifies and drops;
+- the new PRD text, for the PRD named by `prdFile` in the project config or an existing Markdown or text document;
+- the running items the change affects.
+
+The drafting task's summary shows the proposal in the conversation. Answer it from
+that conversation:
+
+```text
+LOOP CR launch-site:CR-001 confirm
+LOOP CR launch-site:CR-001 revise 导出也要支持 Excel
+LOOP CR launch-site:CR-001 cancel
+LOOP CR launch-site:CR-001 show
+```
+
+(确认 / 修改 / 取消 / 查看 work as the verbs too.) At a terminal, use:
+
+```bash
+loop-engineering project-change --project launch-site --id CR-001 --show
+loop-engineering project-change --project launch-site --id CR-001 --confirm
+```
+
+The command without `--id` lists the project's change requests.
+
+Confirmation checks the proposal against the project as it is now. These are
+refused, with the reasons:
+
+- a change to an item that is already done (make it a new item that depends on it);
+- a change to an item's status or its auto-run or human-gate flags (drop the item and add a new one);
+- dropping an item that is already done;
+- new items with existing ids, unknown dependencies, or flags that are neither local work nor work for a person;
+- a PRD outside the project documents.
+
+On confirmation:
+
+- tasks working on affected items receive the change as an amendment at once, including a modified item's queued or running task, which gets its new wording;
+- a dropped item's task is stopped;
+- relay starts no item for the project until the change is applied, and "continue the project" says so (`project_change_pending`).
+
+Canceling a confirmed change (`LOOP CR <project>:CR-NNN cancel`) undoes what the confirmation did:
+
+- a dropped item's stopped task runs again, unless the item has meanwhile been cancelled, completed or given other work, or another confirmed change drops it too (then it is listed under `notResumed`, and in the last case handed to that change);
+- the tasks that got the change and have not finished, including failed or stopped ones and their revisions, are told it is withdrawn;
+- a task that already finished with the change's wording cannot be told: the cancel reply and `--show` list it under `finishedWithChange`, so a person checks its work against the item as it stands;
+- a part-applied change's files are restored from its backups, but only if each file still holds what the backup or the apply wrote. If a backup is missing or a file changed since, nothing is restored and no task is touched: the reply lists the files (`filesNotRestored`) for a person to check by hand; once they are right, `project-reconcile` (with `--no-change` if nothing else needs changing) clears the change's pending amendments.
+
+When an apply fails before writing anything (the proposal changed, or the project no longer fits it), the change is marked failed and the same undo runs at once, so the project carries on as it was.
+
+A confirmed change whose apply keeps failing is reported by doctor (`change_pending_apply`) and project-status (`change_apply_blocked`), with the error. A change applied part-way whose files cannot be restored safely (a backup is missing, or a file changed since) is marked failed instead of holding relay.
+The files change when none of the project's queues is running a task, right
+away or at the next scheduler tick. The runner makes the edits:
+
+- new items appended, modified fields set, dropped items marked `cancelled`;
+- unmet lists updated;
+- the PRD replaced and given a change-log line;
+- the previous files backed up under `runtime/loops/projects/<project>/changes/CR-NNN-backup/`.
+
+A proposal that drops an item that a remaining item still depends on is also
+refused: drop the dependent item too, or change its `dependsOn`.
+
+Without `prdFile`, the PRD must be a document named as one (its path contains
+`prd`, `requirement` or `需求`). An agent's instruction files (`CLAUDE.md`,
+`AGENTS.md`, `README.md`, ...) are never rewritten.
+
+An apply that stops part-way (a crash) leaves the change `applying`. Each file
+is replaced in one step, so it holds either its old or its new content (a
+linked PRD stays a link, and a file keeps its mode); the next attempt removes
+leftover temporary files, restores the backed-up files, then applies again.
+
+Relay then carries on with the new backlog from the project's last finished item task; if the dropped item was the only one with a task, say "继续项目 <project>" (or "continue project") to start the next item. `project-status` lists the change
+requests. doctor reports a proposal that waits for confirmation, a drafting
+task that wrote no usable proposal, and a confirmed change that could not be
+applied (for example, one whose proposal changed after confirmation).
+
+A loop worker cannot request, confirm, revise or cancel a change (as with item
+decisions). As with every project record, a worker runs as the same user and
+could still write a change record by hand. A forged change shows in
+`project-status` and in the PRD's change log, and its backup is under
+`changes/CR-NNN-backup/`.
+
 ### Accepting project items: submit, independent review, decision
 
 An item of the authoritative backlog is meant to be accepted only through a

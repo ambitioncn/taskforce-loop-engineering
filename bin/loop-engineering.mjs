@@ -49,6 +49,11 @@ import {
   projectPlan,
   projectRelaySetup,
   projectRelayAdvice,
+  projectChangeRequest,
+  projectChangeConfirm,
+  projectChangeRevise,
+  projectChangeCancel,
+  projectChangeShow,
   projectStatus,
   projectReconcile,
   projectItemSubmit,
@@ -163,6 +168,10 @@ function parseArgs(argv) {
     else if (a === '--no-change') args.noChange = true;
     else if (a === '--no-relay') args.relay = false;
     else if (a === '--apply') args.apply = true;
+    else if (a === '--show') args.show = true;
+    else if (a === '--confirm') args.confirm = true;
+    else if (a === '--cancel') args.cancel = true;
+    else if (a === '--revise') args.revise = value();
     else if (a === '--draft-backlog') args.draftBacklog = true;
     else if (a === '--use-draft') args.useDraft = true;
     else if (a === '--backlog') args.backlog = value();
@@ -1725,6 +1734,8 @@ Advanced compatibility commands:
   loop-engineering project-plan --project project [--root <workspace>] [--json] [--force]
   loop-engineering project-status --project project [--root <workspace>] [--json]
   loop-engineering project-relay-setup --project project [--queue name] [--backlog file | --use-draft] [--apply] [--force] [--root <workspace>] [--json]   (switch a project to item-by-item relay; dry run without --apply)
+  loop-engineering project-change --project project --request "<what the client asks for>" [--queue name] [--root <workspace>] [--json]   (a change request: drafted, then confirmed, then applied)
+  loop-engineering project-change --project project [--id CR-001 [--show | --confirm | --revise "<what to change>" | --cancel]] [--root <workspace>] [--json]
   loop-engineering project-relay-setup --project project --draft-backlog [--queue name] [--source-channel c --source-target t --source-account a --source-message-id m] [--apply] [--root <workspace>] [--json]   (queue a task that drafts a relay backlog for review)
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
   loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
@@ -2137,6 +2148,45 @@ async function projectRelaySetupCommand(args) {
   return result.ok ? 0 : 1;
 }
 
+async function projectChangeCommand(args) {
+  if (!args.project && !args.name) throw new Error('project-change requires --project.');
+  const project = args.project ?? args.name;
+  let result;
+  if (args.request) result = await projectChangeRequest(args.root, { project, request: args.request, queue: args.queue });
+  else if (!args.id) result = await projectChangeShow(args.root, { project });
+  else if (args.confirm) {
+    // Applying a change is the owner's decision: at an interactive terminal,
+    // or from the requesting conversation (LOOP CR <project>:<id> confirm).
+    if (!process.stdin.isTTY) throw new Error(`project-change --confirm needs an interactive terminal (the owner); from chat, reply LOOP CR ${project}:${args.id} confirm.`);
+    result = await projectChangeConfirm(args.root, { project, id: args.id });
+  } else if (args.cancel) result = await projectChangeCancel(args.root, { project, id: args.id });
+  else if (args.revise) result = await projectChangeRevise(args.root, { project, id: args.id, feedback: args.revise, queue: args.queue });
+  else result = await projectChangeShow(args.root, { project, id: args.id });
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
+  if (result.changes) {
+    console.log(`changes of ${result.project}: ${result.changes.length ? '' : 'none'}`);
+    for (const change of result.changes) console.log(`  ${change.id} ${change.phase}: ${change.request.replace(/\s+/g, ' ').slice(0, 100)}`);
+    return 0;
+  }
+  console.log(`change ${result.project}:${result.id}: ${result.phase ?? result.status}`);
+  if (result.request) console.log(`  request: ${result.request.replace(/\s+/g, ' ')}`);
+  for (const line of result.summary ?? []) console.log(`  ${line}`);
+  if (result.prdDiff) console.log(`  PRD ${result.prdDiff.file}: +${result.prdDiff.added}/-${result.prdDiff.removed} lines${result.prdDiff.headings.length ? `; new or changed headings: ${result.prdDiff.headings.join(' | ')}` : ''}`);
+  for (const problem of result.problems ?? []) console.log(`  problem: ${problem}`);
+  if (result.failure) console.log(`  failure: ${result.failure}`);
+  if (result.waiting) console.log(`  ${result.waiting}`);
+  if (result.draftTaskId) console.log(`  drafting task: ${result.draftTaskId}`);
+  const resumedTasks = result.resumedTasks ?? [];
+  if (resumedTasks.length) console.log(`  stopped tasks running again: ${resumedTasks.join(', ')}`);
+  for (const entry of result.notResumed ?? []) console.log(`  not restarted: ${entry.taskId} (item ${entry.itemId}: ${entry.reason.replace(/_/g, ' ')}${entry.change ? ` ${entry.change}` : ''})`);
+  if (result.withdrawnFrom?.length) console.log(`  told the change is withdrawn: ${result.withdrawnFrom.join(', ')}`);
+  for (const entry of result.finishedWithChange ?? []) console.log(`  not told (${entry.state}): ${entry.taskId} (item ${entry.itemId}); check its work against the item as it stands`);
+  if (result.filesNotRestored?.length) console.log(`  not restored (a backup is missing or a file changed since): ${result.filesNotRestored.join(', ')}`);
+  if (result.note) console.log(`  note: ${result.note}`);
+  if (result.phase === 'proposed') console.log(`  answer: ${result.answer.confirm} | ${result.answer.revise} | ${result.answer.cancel} (or project-change --id ${result.id} --confirm at a terminal)`);
+  return 0;
+}
+
 async function projectItemCommand(args, action) {
   // A review names its submission by the request file it was given (no item
   // text on the command line).
@@ -2246,7 +2296,7 @@ async function routeMessageCommand(args) {
       project_complete: zh ? `项目 ${result.project} 已经验收完成，没有新建任务。` : `Project ${result.project} is already accepted; nothing was queued.`,
       project_all_items_complete: zh ? `项目 ${result.project} 的 backlog 条目都已完成，没有新建任务。` : `All backlog items of project ${result.project} are complete; nothing was queued.`,
       project_item_ambiguous: zh ? '消息里提到了不止一个条目，请只说一个。' : 'The message names more than one backlog item; name one.',
-      project_item_not_startable: zh ? `条目 ${result.itemId} 现在不能自动开始（${({ has_task: `已有任务 ${result.taskId ?? ''}，要重做请用 queue-requeue`, needs_person: '需要人工处理或审批', not_local_only: '涉及对外操作', not_ready: '还没标记为 ready/autoRun', dependencies_pending: '依赖的条目还没完成', pending_amendment: '有未同步的补充要求', already_complete: '已经完成', incomplete_item: '缺少标题或任务说明', ambiguous_id: '条目 ID 重复' })[result.reason] ?? result.reason}）。` : `Item ${result.itemId} cannot start automatically (${({ has_task: `it already has task ${result.taskId ?? ''}; requeue it to run again`, needs_person: 'it needs a person', not_local_only: 'it involves external actions', not_ready: 'it is not marked ready/autoRun', dependencies_pending: 'its dependencies are not complete', pending_amendment: 'an amendment is not yet reconciled', already_complete: 'it is complete', incomplete_item: 'it has no title or task text', ambiguous_id: 'its id is duplicated' })[result.reason] ?? result.reason}).`,
+      project_item_not_startable: zh ? `条目 ${result.itemId} 现在不能自动开始（${({ has_task: `已有任务 ${result.taskId ?? ''}，要重做请用 queue-requeue`, needs_person: '需要人工处理或审批', not_local_only: '涉及对外操作', not_ready: '还没标记为 ready/autoRun', cancelled: '已取消', dependencies_pending: '依赖的条目还没完成', pending_amendment: '有未同步的补充要求', already_complete: '已经完成', incomplete_item: '缺少标题或任务说明', ambiguous_id: '条目 ID 重复' })[result.reason] ?? result.reason}）。` : `Item ${result.itemId} cannot start automatically (${({ has_task: `it already has task ${result.taskId ?? ''}; requeue it to run again`, needs_person: 'it needs a person', not_local_only: 'it involves external actions', not_ready: 'it is not marked ready/autoRun', cancelled: 'it is cancelled', dependencies_pending: 'its dependencies are not complete', pending_amendment: 'an amendment is not yet reconciled', already_complete: 'it is complete', incomplete_item: 'it has no title or task text', ambiguous_id: 'its id is duplicated' })[result.reason] ?? result.reason}).`,
       project_no_startable_item: zh ? `项目 ${result.project} 现在没有可以自动开始的条目：${Object.entries(result.waiting ?? {}).map(([reason, ids]) => `${({ has_task: '已有任务', needs_person: '需要人处理', not_local_only: '涉及对外操作', not_ready: '未标记 ready/autoRun', dependencies_pending: '等待依赖', pending_amendment: '等待补充同步', incomplete_item: '缺少说明', ambiguous_id: 'ID 重复' })[reason] ?? reason} ${ids.join('、')}`).join('；')}。` : `Project ${result.project} has no item that can start automatically: ${Object.entries(result.waiting ?? {}).map(([reason, ids]) => `${reason.replace(/_/g, ' ')}: ${ids.join(', ')}`).join('; ')}.`,
       handle_directly: zh ? '没有入队：这不是明确的 Loop 请求。如果用户确实要求走 loop，请以"走 loop："开头重新路由。' : 'Not queued: not an explicit Loop Engineering request. If the user did ask for it, route again starting with "Use Loop Engineering:".',
       gate_answered: zh ? '已记录回答，任务会继续。' : 'Answer recorded; the task resumes.',
@@ -6064,6 +6114,7 @@ async function main() {
   if (command === 'project-intake') return projectIntakeCommand(args);
   if (command === 'project-plan') return projectPlanCommand(args);
   if (command === 'project-relay-setup') return projectRelaySetupCommand(args);
+  if (command === 'project-change') return projectChangeCommand(args);
   if (command === 'project-status') return projectStatusCommand(args);
   if (command === 'project-reconcile') return projectReconcileCommand(args);
   if (command === 'project-item-submit') return projectItemCommand(args, 'submit');
