@@ -77,6 +77,18 @@ try {
   assert.deepEqual(classify(task, ctx, runs), { historical: ['cp1'], pending: ['cp4'], current: ['M2-deploy'] });
   assert.deepEqual(classify(task, ctx, []).current, ['cp1', 'M2-deploy']);
   assert.throws(() => classify(task, { ...ctx, task_id: 'other' }, runs));
+  // Rounds by when an answer was taken up (consumed), against the last run
+  // that finished its turn, whatever its outcome.
+  const taken = (id, consumed_at, resolved_at = '2025-01-01T00:00:00Z') => ({ gate_id: `sample:${id}`, checkpoint_id: id, status: 'consumed', resolved_at, consumed_at });
+  const run = (status, finishedAt) => ({ taskId: task.id, status, finishedAt });
+  // Run B used G1 and asked G2; run C takes up G2.
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z'), taken('G2', '2025-02-03T00:00:00Z', '2025-02-02T12:00:00Z')] }, [run('needs_human_input', '2025-02-01T01:00:00Z'), run('needs_human_input', '2025-02-02T00:00:00Z')]), { historical: ['G1'], pending: [], current: ['G2'] });
+  // Used by a project continuation or a review stop: an earlier round's.
+  for (const status of ['project_in_progress', 'ready_for_human_review']) assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run(status, '2025-02-01T01:00:00Z')]).historical, ['G1']);
+  // Answered while a run was active, first taken up by the next run: current.
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-02T00:00:00Z', '2025-02-01T00:30:00Z')] }, [run('needs_human_input', '2025-02-01T01:00:00Z')]).current, ['G1']);
+  // Taken up by a run that was interrupted before finishing its turn: still current.
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run('runtime_interrupted', '2025-02-01T01:00:00Z')]).current, ['G1']);
   const dir = path.join(sandbox, 'tasks', task.id);
   await mkdir(dir, { recursive: true });
   await mkdir(path.join(sandbox, 'runs'));
