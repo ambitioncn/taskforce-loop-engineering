@@ -588,3 +588,35 @@ test('a backlog linked outside the workspace, or a PRD under a dangling link, is
   await writeFile(path.join(f.root, record.proposalFile ?? path.join('runtime/loops/q/tasks', record.draftTask.taskId, 'change-proposal.json')), JSON.stringify(proposal({ cancel: [], running: [], prd: { file: 'docs/new/prd.md', content: '# PRD\n' } })));
   assert.match((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; '), /a link that leads nowhere/);
 });
+
+test('a pending change that drops an item refuses a hand requeue of its stopped task; an untouched linked ledger is fine', async (t) => {
+  const f = await workspace(t);
+  const { symlink } = await import('node:fs/promises');
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.put('runtime/loops/q/canceled/tc.json', relayTask('tc', 'C', { status: 'canceled', cancelReason: 'dropped_by_change_CR-009' }));
+  await f.route('走 loop：需求变更 p：去掉积分');
+  await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).status, 'confirmed');
+  await assert.rejects(run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'tc', '--from', 'canceled']), (error) => /change CR-001 drops its item C/.test(error.stderr + error.stdout));
+  // A ledger linked outside that this change does not rewrite does not block it.
+  const outside = await mkdtemp(path.join(tmpdir(), 'loop-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'ledger.json'), JSON.stringify({ status: 'in_progress', unmet: ['B'] }));
+  await rm(path.join(f.root, 'docs/ledger.json'));
+  await symlink(path.join(outside, 'ledger.json'), path.join(f.root, 'docs/ledger.json'));
+  await f.route('走 loop：需求变更 p：改下单标题');
+  await draftFinishes(f, await changeRecord(f, 'CR-002'), { ...proposal({ add: [], modify: [{ id: 'B', set: { title: 'Checkout v2' } }], cancel: [], running: [], prd: null }), changeId: 'CR-002' });
+  assert.deepEqual((await projectChangeShow(f.root, { project: 'p', id: 'CR-002' })).problems, []);
+});
+
+test('a PRD file that is a link leading nowhere is refused', async (t) => {
+  const f = await workspace(t);
+  const { symlink } = await import('node:fs/promises');
+  await rm(path.join(f.root, 'docs/PRD.md'));
+  await symlink(path.join(f.root, 'gone/PRD.md'), path.join(f.root, 'docs/PRD.md'));
+  const config = await readJson(path.join(f.root, 'configs/loops/projects/p.json'));
+  await writeFile(path.join(f.root, 'configs/loops/projects/p.json'), JSON.stringify({ ...config, prdFile: 'docs/PRD.md' }));
+  await f.route('走 loop：需求变更 p：加发票');
+  await draftFinishes(f, await changeRecord(f), proposal({ cancel: [], running: [] }));
+  assert.match((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; '), /link that leads nowhere/);
+});

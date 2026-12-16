@@ -2178,7 +2178,7 @@ async function projectChangeCommand(args) {
   if (result.draftTaskId) console.log(`  drafting task: ${result.draftTaskId}`);
   const resumedTasks = result.resumedTasks ?? [];
   if (resumedTasks.length) console.log(`  stopped tasks running again: ${resumedTasks.join(', ')}`);
-  for (const entry of result.notResumed ?? []) console.log(`  not restarted: ${entry.taskId} (item ${entry.itemId}: ${entry.reason.replace(/_/g, ' ')})`);
+  for (const entry of result.notResumed ?? []) console.log(`  not restarted: ${entry.taskId} (item ${entry.itemId}: ${entry.reason.replace(/_/g, ' ')}${entry.change ? ` ${entry.change}` : ''})`);
   if (result.withdrawnFrom?.length) console.log(`  told the change is withdrawn: ${result.withdrawnFrom.join(', ')}`);
   for (const entry of result.finishedWithChange ?? []) console.log(`  not told (${entry.state}): ${entry.taskId} (item ${entry.itemId}); check its work against the item as it stands`);
   if (result.filesNotRestored?.length) console.log(`  not restored (a backup is missing or a file changed since): ${result.filesNotRestored.join(', ')}`);
