@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { classify, lifecycleHint } from '../lib/task-lifecycle.mjs';
-import { emptyLoopTurn, contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
+import { EMPTY_TURN_TRAILER, emptyLoopTurn, contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
 import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel, loadQueueConfig } from '../lib/core.mjs';
 
 const policy = contextPolicy();
@@ -28,38 +28,72 @@ assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 3
 assert.equal(unboundProjectHandoffLimit({ projectId: 'p', backlogItemId: 'A', contextHandoffCount: 9 }, relaySpec, 'test'), null);
 assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 9 }, { ...relaySpec, queues: [{ queue: 'test', autostart: false }] }, 'test'), null);
 
-const measure = lastCallUsage => openClawContextUsage({ meta: { agentMeta: { contextTokens: 100, lastCallUsage } } });
+const measure = (lastCallUsage, extra = {}) => openClawContextUsage({ meta: { agentMeta: { contextTokens: 100, lastCallUsage, ...extra } } });
+// Explicit prompt telemetry wins over the other (possibly whole-run) counters.
 assert.equal(measure({ input: 900, contextUsage: { state: 'available', promptTokens: 42 } }).usedTokens, 42);
-assert.equal(measure({ input: 900 }), null);
+assert.equal(measure({ input: 900 }, { promptTokens: 37 }).usedTokens, 37);
+assert.equal(measure({ input: 900 }, { promptTokens: 37 }).source, 'openclaw.agentMeta.promptTokens');
+// Explicit telemetry that is unavailable: unknown, never the other counters.
 assert.equal(measure({ input: 60, contextUsage: { state: 'unavailable' } }), null);
+// Legacy envelopes: a prompt reported over the window is a full context.
+assert.equal(measure({ input: 900 }).usedTokens, 100);
+assert.equal(contextRotation(measure({ input: 900 }), 1, policy).reason, 'context_hard_limit');
+assert.equal(measure({ input: 50, cacheRead: 10 }).usedTokens, 60);
 
 const sandbox = await mkdtemp(path.join(tmpdir(), 'loop-turn-'));
 try {
   const task = { id: 'sample' };
-  const env = { LOOP_TASK_ID: task.id, LOOP_RUN_ID: 'current', LOOP_CHECKPOINTS_DIR: sandbox,
-    LOOP_DEV_PLAN_FILE: path.join(sandbox, 'plan.json') };
+  const checkpoints = path.join(sandbox, 'checkpoints');
+  await mkdir(checkpoints);
+  const env = { LOOP_TASK_ID: task.id, LOOP_RUN_ID: 'current', LOOP_CHECKPOINTS_DIR: checkpoints, LOOP_DEV_PLAN_FILE: path.join(sandbox, 'plan.json') };
   const envelope = { status: 'ok', result: { payloads: [] } };
   await writeFile(env.LOOP_DEV_PLAN_FILE, JSON.stringify({ checkpoint_schema: { checkpoint_id: 'cp2' } }));
-  assert.equal(await emptyLoopTurn(envelope, env), true);
-  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_ITEM_REVIEW_TOKEN: 'test' }), false);
-  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_CONTEXT_HANDOFF_FILE: env.LOOP_DEV_PLAN_FILE }), false);
-  for (const loop_run_id of ['old', 'current']) {
-    await writeFile(path.join(sandbox, 'cp2.json'), JSON.stringify({ task_id: task.id, loop_run_id }));
-    assert.equal(await emptyLoopTurn(envelope, env), loop_run_id === 'old');
-  }
-  const gate = { gate_id: 'sample:cp1', checkpoint_id: 'cp1', status: 'consumed', resolved_at: '2025-01-01T00:00:00Z' };
-  const ctx = { task_id: task.id, gates: [gate] };
-  const runs = [{ status: 'needs_revision', finishedAt: '2025-01-02T00:00:00Z' }];
-  assert.deepEqual(classify(task, ctx, runs).historical, ['cp1']);
-  assert.deepEqual(classify(task, ctx, []).review, ['cp1']);
+  // An older checkpoint of an earlier run is no work of this turn.
+  await writeFile(path.join(checkpoints, 'cp1.json'), JSON.stringify({ task_id: task.id }));
+  const startedAtMs = Date.now() + 5000;
+  assert.equal(await emptyLoopTurn(envelope, env, { startedAtMs }), true);
+  assert.equal(await emptyLoopTurn({ status: 'ok', result: { payloads: [{ text: 'done' }] } }, env, { startedAtMs }), false);
+  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_ITEM_REVIEW_TOKEN: 'test' }, { startedAtMs }), false);
+  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_CONTEXT_HANDOFF_FILE: env.LOOP_DEV_PLAN_FILE }, { startedAtMs }), false);
+  // The assigned checkpoint, written as the schema says (no loop_run_id), is work.
+  await writeFile(path.join(checkpoints, 'cp2.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp2', status: 'ready_for_acceptance' }));
+  assert.equal(await emptyLoopTurn(envelope, env, { startedAtMs }), false);
+  await rm(path.join(checkpoints, 'cp2.json'));
+  // So is a checkpoint written under another name during the turn.
+  await writeFile(path.join(checkpoints, 'other-name.json'), JSON.stringify({ task_id: task.id }));
+  assert.equal(await emptyLoopTurn(envelope, env, { startedAtMs: 0 }), false);
+  await rm(path.join(checkpoints, 'other-name.json'));
+  // The trailer is a recoverable incomplete turn even with exit code 0, and a
+  // human-action word elsewhere in the output does not turn it into a gate.
+  const { dispatchFailureClassification: classifyDispatch } = await import('../lib/dispatch-classification.mjs');
+  const trailer = classifyDispatch({ exitCode: 0, stdout: '', stderr: `401 Unauthorized (a test fixture)\n${EMPTY_TURN_TRAILER}\n` });
+  assert.equal(trailer.category, 'incomplete_turn');
+  assert.equal(trailer.requiresHumanAction, false);
+
+  // Gates by round: answered after the last finished run, before it, waiting.
+  const gate = (id, status, resolved_at) => ({ gate_id: `sample:${id}`, checkpoint_id: id, status, ...(resolved_at ? { resolved_at } : {}) });
+  const ctx = { task_id: task.id, gates: [gate('cp1', 'consumed', '2025-01-01T00:00:00Z'), gate('M2-deploy', 'resolved', '2025-01-03T00:00:00Z'), gate('cp4', 'waiting_for_human'), { gate_id: 'other:cp9', checkpoint_id: 'cp9', status: 'consumed' }] };
+  const runs = [{ taskId: task.id, status: 'needs_revision', finishedAt: '2025-01-02T00:00:00Z' }, { taskId: 'x_sample', status: 'completed', finishedAt: '2026-01-01T00:00:00Z' }, { taskId: task.id, status: 'completed', finishedAt: 'bad' }];
+  assert.deepEqual(classify(task, ctx, runs), { historical: ['cp1'], pending: ['cp4'], current: ['M2-deploy'] });
+  assert.deepEqual(classify(task, ctx, []).current, ['cp1', 'M2-deploy']);
   assert.throws(() => classify(task, { ...ctx, task_id: 'other' }, runs));
   const dir = path.join(sandbox, 'tasks', task.id);
   await mkdir(dir, { recursive: true });
   await mkdir(path.join(sandbox, 'runs'));
-  await writeFile(path.join(sandbox, 'runs', 'previous_sample.json'), JSON.stringify(runs[0]));
+  await writeFile(path.join(sandbox, 'runs', `2025-01-02_${task.id}.json`), JSON.stringify(runs[0]));
+  await writeFile(path.join(sandbox, 'runs', '2026-01-01_x_sample.json'), JSON.stringify(runs[1]));
   const file = path.join(dir, 'human_input_context.json');
   await writeFile(file, JSON.stringify(ctx));
-  assert.match(await lifecycleHint(task, file), /"historical":\["cp1"\]/);
+  const hint = await lifecycleHint(task, file);
+  assert.match(hint, /answered for this round: M2-deploy; act on them/);
+  assert.match(hint, /earlier rounds: cp1; already used/);
+  assert.match(hint, /still waiting for a person: cp4/);
+  assert.doesNotMatch(hint, /NOT permission|grant no action/);
+  assert.match(await lifecycleHint(task, file, 'zh'), /本轮的回答：M2-deploy/);
+  // No gates, or no readable context: no note at all.
+  await writeFile(file, JSON.stringify({ task_id: task.id, gates: [] }));
+  assert.equal(await lifecycleHint(task, file), null);
+  assert.equal(await lifecycleHint(task, path.join(dir, 'missing.json')), null);
 } finally {
   await rm(sandbox, { recursive: true, force: true });
 }

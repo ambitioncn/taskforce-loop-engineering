@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- OpenClaw workers:
+  - Context use is read from OpenClaw's explicit prompt telemetry (`lastCallUsage.contextUsage.promptTokens`, or `agentMeta.promptTokens`) when present, because newer versions may report whole-run counters in the other `lastCallUsage` fields. Older envelopes keep the `input + cacheRead` reading, and a value above the window still counts as a full context, so the session rotates.
+  - A turn that ends with an empty successful envelope and leaves nothing behind (no checkpoint written during the turn, no context handoff) is reported with a structured `incomplete_turn` trailer. The runner recovers it in a fresh session instead of judging an empty run. A checkpoint written as the schema says, under its assigned id or any other name, counts as work. A human-action word elsewhere in the output does not turn this into a person's gate.
+  - When a task has answered or waiting questions, the worker prompt sorts them by round: answered for this round (act on them within their stated scope), answered in earlier rounds (already used; don't ask again or reuse a single-use or expired approval), and still waiting. The note is in the prompt's language and is only a reading aid; the answers stay authoritative. Reinstall the OpenClaw integration to get it.
+
 ## 0.16.32 - 2026-12-16
 
 - Change requests: a client's new or changed requirement goes through one flow instead of hand edits to the PRD, the backlog and the acceptance record.

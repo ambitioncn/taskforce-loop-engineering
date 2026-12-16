@@ -203,7 +203,7 @@ const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(lang
   ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
   ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(CURRENT_STATE_LABEL[language === 'zh' ? 'zh' : 'en'])} + ': ' + process.env.LOOP_CURRENT_STATE_FILE] : []),
   \`${labels.checkpoints}: \${process.env.LOOP_CHECKPOINTS_DIR || ${JSON.stringify(labels.missing)}}\`,
-  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`, await lifecycleHint(task, process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE)] : []),
+  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`, ...[await lifecycleHint(task, process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE, ${JSON.stringify(language === 'zh' ? 'zh' : 'en')})].filter(Boolean)] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   contextWorkerInstructions(),
   // Only with a current state file to read (the runner drops it if it
