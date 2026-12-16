@@ -320,3 +320,53 @@ test('a dropped item is not reported as unfinished work; an apply error is shown
   assert.ok((await projectRelayAdvice(f.root)).some((entry) => entry.code === 'change_pending_apply' && /last apply failed/.test(entry.detail)));
   assert.ok((await projectStatus(f.root, { project: 'p' })).needsAttention.includes('change_apply_blocked'));
 });
+
+test('a change whose apply fails runs its stopped task again instead of stalling the item', async (t) => {
+  const f = await workspace(t);
+  const task = (id, item, extra = {}) => ({ id, queue: 'q', status: 'queued', title: item, body: `[project-relay:p/${item}]\nBuild ${item}.`, projectId: 'p', backlogItemId: item, source: { channel: 'feishu', target: 'chat:1', account: 'main', message_id: 'm0' }, enqueuedAt: '2026-01-01T00:00:00Z', ...extra });
+  await f.put('runtime/loops/q/active/run-b.json', task('run-b', 'B', { status: 'running' }));
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.route('走 loop：需求变更 p：去掉下单');
+  const record = await changeRecord(f);
+  // Drop C first so B has no dependents, then drop B too.
+  await draftFinishes(f, record, proposal({ add: [], modify: [], cancel: [{ id: 'B' }, { id: 'C' }], running: [], prd: null }));
+  const confirmed = await f.route('LOOP CR p:CR-001 confirm');
+  assert.deepEqual(confirmed.stoppedTasks.map((entry) => entry.taskId), ['run-b'], JSON.stringify(confirmed));
+  const saved = await changeRecord(f);
+  await writeFile(path.join(f.root, saved.proposalFile), JSON.stringify(proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null })));
+  await rm(path.join(f.root, 'runtime/loops/q/active/other.json'));
+  await queueSchedulerTick(f.root, { queue: 'q', dispatcher: 'true', planOnly: false, quiet: true });
+  const failed = await changeRecord(f);
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual(failed.resumedTasks, ['run-b'], 'the item carries on as it was');
+  assert.ok(!(await f.queueFiles('canceled')).includes('run-b.json'));
+  assert.equal((await readJson(path.join(f.root, 'docs/backlog.json'))).items.find((item) => item.id === 'B').status, 'ready');
+  // Canceling the failed change does not run it a second time.
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.equal(canceled.status, 'canceled');
+  assert.equal(canceled.resumedTasks, undefined);
+});
+
+test('canceling tells a failed task the change is withdrawn and lists a finished one for a person', async (t) => {
+  const f = await workspace(t);
+  const task = (id, item, extra = {}) => ({ id, queue: 'q', status: 'queued', title: item, body: `[project-relay:p/${item}]\nBuild ${item}.`, projectId: 'p', backlogItemId: item, source: { channel: 'feishu', target: 'chat:1', account: 'main', message_id: 'm0' }, enqueuedAt: '2026-01-01T00:00:00Z', ...extra });
+  await f.put('runtime/loops/q/active/run-b.json', task('run-b', 'B', { status: 'running' }));
+  await f.put('runtime/loops/q/inbox/queued-c.json', task('queued-c', 'C', { enqueuedAt: '2026-01-01T00:01:00Z' }));
+  await f.route('走 loop：需求变更 p：改需求');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ add: [], modify: [{ id: 'B', set: { task: 'Build the NEW B.' } }, { id: 'C', set: { task: 'Build the NEW C.' } }], cancel: [], running: [], prd: null }));
+  const confirmed = await f.route('LOOP CR p:CR-001 confirm');
+  assert.deepEqual(confirmed.amendedTasks.map((entry) => entry.taskId).sort(), ['queued-c', 'run-b']);
+  // B's task fails (it may be revised), C's finishes, before the cancel.
+  await mkdir(path.join(f.root, 'runtime/loops/q/failed'), { recursive: true });
+  await mkdir(path.join(f.root, 'runtime/loops/q/done'), { recursive: true });
+  await rename(path.join(f.root, 'runtime/loops/q/active/run-b.json'), path.join(f.root, 'runtime/loops/q/failed/run-b.json'));
+  await rename(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'), path.join(f.root, 'runtime/loops/q/done/queued-c.json'));
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.deepEqual(canceled.withdrawnFrom, ['run-b'], JSON.stringify(canceled));
+  assert.match((await readJson(path.join(f.root, 'runtime/loops/q/tasks/run-b/amendments/latest.json'))).instruction, /Change CR-001 was canceled: disregard/);
+  assert.deepEqual(canceled.finishedWithChange.map((entry) => [entry.taskId, entry.state]), [['queued-c', 'done']]);
+  const shown = await projectChangeShow(f.root, { project: 'p', id: 'CR-001' });
+  assert.deepEqual(shown.finishedWithChange.map((entry) => entry.taskId), ['queued-c']);
+  assert.match(shown.finishedNote, /check their work/);
+});

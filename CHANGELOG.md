@@ -29,13 +29,16 @@
     - `requirements*.txt` is never taken for a PRD.
     - Canceling a confirmed change undoes what the confirmation did:
       - a dropped item's stopped task is requeued;
-      - the tasks that got the change receive an amendment withdrawing it;
+      - the tasks that got the change and have not finished (failed ones included) receive an amendment withdrawing it;
+      - a task that already finished with the change's wording is listed under `finishedWithChange` in the reply and in `--show`, for a person to check;
       - its amendments are reconciled as needing no change;
       - a part-applied change's files are restored from its backups.
     - Relay and doctor treat a `cancelled` backlog row as no work (`cancelled`), not as an unfinished item.
     - A task stopped because its item was dropped says so in its notice.
     - An apply error is recorded on the change and reported (doctor `change_pending_apply`, project-status `change_apply_blocked`); so is a change confirmed more than six hours ago that still waits for idle queues.
     - A part-applied change whose backups are missing is marked failed instead of retrying forever.
+    - An apply that fails before writing anything undoes the confirmation at once (a dropped item's stopped task runs again, its amendments are withdrawn), so the item does not stall. Canceling a failed change undoes it if that has not happened yet.
+    - A chat "continue" naming a cancelled item says it is cancelled (`已取消`).
   - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.
 
 ## 0.16.31 - 2026-12-15
