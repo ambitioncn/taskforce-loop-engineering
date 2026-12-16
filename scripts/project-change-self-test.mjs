@@ -548,3 +548,43 @@ test('relay does not carry on from a task of an item a change dropped', async (t
   const resumed = await projectRelayResume(f.root, { queue: 'q', project: 'p' }).catch((error) => ({ error: error.message }));
   assert.equal(resumed?.itemId, 'D', JSON.stringify(resumed));
 });
+
+test('canceling one of two changes that drop an item hands its stopped task to the other', async (t) => {
+  const f = await workspace(t);
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.put('runtime/loops/q/inbox/queued-c.json', relayTask('queued-c', 'C'));
+  await f.route('走 loop：需求变更 p：去掉积分');
+  await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
+  await f.route('LOOP CR p:CR-001 confirm');
+  await f.route('走 loop：需求变更 p：还是去掉积分');
+  await draftFinishes(f, await changeRecord(f, 'CR-002'), { ...proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }), changeId: 'CR-002' });
+  await f.route('LOOP CR p:CR-002 confirm');
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.deepEqual(canceled.notResumed, [{ itemId: 'C', taskId: 'queued-c', reason: 'dropped_by_pending_change', change: 'CR-002' }], JSON.stringify(canceled));
+  assert.ok((await f.queueFiles('canceled')).includes('queued-c.json'), 'it does not run on an item still being dropped');
+  await assert.rejects(run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'queued-c', '--from', 'canceled']), (error) => /CR-002/.test(error.stderr + error.stdout));
+  assert.deepEqual((await f.route('LOOP CR p:CR-002 cancel')).resumedTasks, ['queued-c']);
+});
+
+test('a backlog linked outside the workspace, or a PRD under a dangling link, is refused', async (t) => {
+  const f = await workspace(t);
+  const { symlink } = await import('node:fs/promises');
+  const outside = await mkdtemp(path.join(tmpdir(), 'loop-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'backlog.json'), await readFile(path.join(f.root, 'docs/backlog.json')));
+  await rm(path.join(f.root, 'docs/backlog.json'));
+  await symlink(path.join(outside, 'backlog.json'), path.join(f.root, 'docs/backlog.json'));
+  await f.route('走 loop：需求变更 p：加发票');
+  await draftFinishes(f, await changeRecord(f), proposal({ cancel: [], running: [] }));
+  assert.match((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; '), /docs\/backlog\.json leads outside the workspace/);
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).action, 'change_refused');
+  // A new PRD under a link that leads nowhere.
+  await rm(path.join(f.root, 'docs/backlog.json'));
+  await writeFile(path.join(f.root, 'docs/backlog.json'), await readFile(path.join(outside, 'backlog.json')));
+  const config = await readJson(path.join(f.root, 'configs/loops/projects/p.json'));
+  await writeFile(path.join(f.root, 'configs/loops/projects/p.json'), JSON.stringify({ ...config, prdFile: 'docs/new/prd.md' }));
+  await symlink(path.join(outside, 'gone'), path.join(f.root, 'docs/new'));
+  const record = await changeRecord(f);
+  await writeFile(path.join(f.root, record.proposalFile ?? path.join('runtime/loops/q/tasks', record.draftTask.taskId, 'change-proposal.json')), JSON.stringify(proposal({ cancel: [], running: [], prd: { file: 'docs/new/prd.md', content: '# PRD\n' } })));
+  assert.match((await projectChangeShow(f.root, { project: 'p', id: 'CR-001' })).problems.join('; '), /a link that leads nowhere/);
+});
