@@ -186,6 +186,7 @@ export function dispatcherSource({ workerAgent, openclawBin, language, workerRun
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { lifecycleHint } from ${JSON.stringify(new URL('../lib/task-lifecycle.mjs', import.meta.url).href)};
 import { contextWorkerInstructions, observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
 ${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\n` : ''}const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const sessionGeneration = Number.parseInt(process.env.LOOP_SESSION_GENERATION || '0', 10) || 0;
@@ -202,7 +203,7 @@ const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(lang
   ...(process.env.LOOP_ITEM_REVIEW_TOKEN ? ['Review token (pass it to project-item-review as --review-token): ' + process.env.LOOP_ITEM_REVIEW_TOKEN] : []),
   ...(process.env.LOOP_CURRENT_STATE_FILE ? [${JSON.stringify(CURRENT_STATE_LABEL[language === 'zh' ? 'zh' : 'en'])} + ': ' + process.env.LOOP_CURRENT_STATE_FILE] : []),
   \`${labels.checkpoints}: \${process.env.LOOP_CHECKPOINTS_DIR || ${JSON.stringify(labels.missing)}}\`,
-  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`] : []),
+  ...(process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE ? [\`${labels.humanInput}: \${process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE}\`, await lifecycleHint(task, process.env.LOOP_HUMAN_INPUT_CONTEXT_FILE)] : []),
   '', Buffer.byteLength(String(task.body || ''), 'utf8') <= 8192 ? task.body : 'Read the full task in bounded ranges from: ' + process.env.LOOP_TASK_FILE, '',
   contextWorkerInstructions(),
   // Only with a current state file to read (the runner drops it if it

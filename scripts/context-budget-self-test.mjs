@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
+import { classify, lifecycleHint } from '../lib/task-lifecycle.mjs';
+import { emptyLoopTurn, contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
 import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel, loadQueueConfig } from '../lib/core.mjs';
 
 const policy = contextPolicy();
@@ -26,6 +27,42 @@ assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 2
 assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 3 }, relaySpec, 'test'), 3);
 assert.equal(unboundProjectHandoffLimit({ projectId: 'p', backlogItemId: 'A', contextHandoffCount: 9 }, relaySpec, 'test'), null);
 assert.equal(unboundProjectHandoffLimit({ projectId: 'p', contextHandoffCount: 9 }, { ...relaySpec, queues: [{ queue: 'test', autostart: false }] }, 'test'), null);
+
+const measure = lastCallUsage => openClawContextUsage({ meta: { agentMeta: { contextTokens: 100, lastCallUsage } } });
+assert.equal(measure({ input: 900, contextUsage: { state: 'available', promptTokens: 42 } }).usedTokens, 42);
+assert.equal(measure({ input: 900 }), null);
+assert.equal(measure({ input: 60, contextUsage: { state: 'unavailable' } }), null);
+
+const sandbox = await mkdtemp(path.join(tmpdir(), 'loop-turn-'));
+try {
+  const task = { id: 'sample' };
+  const env = { LOOP_TASK_ID: task.id, LOOP_RUN_ID: 'current', LOOP_CHECKPOINTS_DIR: sandbox,
+    LOOP_DEV_PLAN_FILE: path.join(sandbox, 'plan.json') };
+  const envelope = { status: 'ok', result: { payloads: [] } };
+  await writeFile(env.LOOP_DEV_PLAN_FILE, JSON.stringify({ checkpoint_schema: { checkpoint_id: 'cp2' } }));
+  assert.equal(await emptyLoopTurn(envelope, env), true);
+  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_ITEM_REVIEW_TOKEN: 'test' }), false);
+  assert.equal(await emptyLoopTurn(envelope, { ...env, LOOP_CONTEXT_HANDOFF_FILE: env.LOOP_DEV_PLAN_FILE }), false);
+  for (const loop_run_id of ['old', 'current']) {
+    await writeFile(path.join(sandbox, 'cp2.json'), JSON.stringify({ task_id: task.id, loop_run_id }));
+    assert.equal(await emptyLoopTurn(envelope, env), loop_run_id === 'old');
+  }
+  const gate = { gate_id: 'sample:cp1', checkpoint_id: 'cp1', status: 'consumed', resolved_at: '2025-01-01T00:00:00Z' };
+  const ctx = { task_id: task.id, gates: [gate] };
+  const runs = [{ status: 'needs_revision', finishedAt: '2025-01-02T00:00:00Z' }];
+  assert.deepEqual(classify(task, ctx, runs).historical, ['cp1']);
+  assert.deepEqual(classify(task, ctx, []).review, ['cp1']);
+  assert.throws(() => classify(task, { ...ctx, task_id: 'other' }, runs));
+  const dir = path.join(sandbox, 'tasks', task.id);
+  await mkdir(dir, { recursive: true });
+  await mkdir(path.join(sandbox, 'runs'));
+  await writeFile(path.join(sandbox, 'runs', 'previous_sample.json'), JSON.stringify(runs[0]));
+  const file = path.join(dir, 'human_input_context.json');
+  await writeFile(file, JSON.stringify(ctx));
+  assert.match(await lifecycleHint(task, file), /"historical":\["cp1"\]/);
+} finally {
+  await rm(sandbox, { recursive: true, force: true });
+}
 
 const roots = [];
 try {
