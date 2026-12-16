@@ -2176,6 +2176,12 @@ async function projectChangeCommand(args) {
   if (result.failure) console.log(`  failure: ${result.failure}`);
   if (result.waiting) console.log(`  ${result.waiting}`);
   if (result.draftTaskId) console.log(`  drafting task: ${result.draftTaskId}`);
+  const resumedTasks = result.resumedTasks ?? [];
+  if (resumedTasks.length) console.log(`  stopped tasks running again: ${resumedTasks.join(', ')}`);
+  for (const entry of result.notResumed ?? []) console.log(`  not restarted: ${entry.taskId} (item ${entry.itemId}: ${entry.reason.replace(/_/g, ' ')})`);
+  if (result.withdrawnFrom?.length) console.log(`  told the change is withdrawn: ${result.withdrawnFrom.join(', ')}`);
+  for (const entry of result.finishedWithChange ?? []) console.log(`  not told (${entry.state}): ${entry.taskId} (item ${entry.itemId}); check its work against the item as it stands`);
+  if (result.filesNotRestored?.length) console.log(`  not restored (backup missing): ${result.filesNotRestored.join(', ')}; check these files and the change's tasks by hand`);
   if (result.phase === 'proposed') console.log(`  answer: ${result.answer.confirm} | ${result.answer.revise} | ${result.answer.cancel} (or project-change --id ${result.id} --confirm at a terminal)`);
   return 0;
 }
