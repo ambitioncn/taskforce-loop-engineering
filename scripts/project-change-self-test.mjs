@@ -431,3 +431,50 @@ test('a revision of an amended task hears the withdrawal; two changes\' amendmen
   assert.match((await readJson(path.join(f.root, 'runtime/loops/q/tasks/run-b-r1/amendments/latest.json'))).instruction, /was canceled: disregard/);
   assert.equal((await projectStatus(f.root, { project: 'p' })).consistency.reconciliation.required, false);
 });
+
+test('a part-applied file changed since is not overwritten by a restore', async (t) => {
+  const f = await workspace(t);
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.put('runtime/loops/q/inbox/queued-c.json', relayTask('queued-c', 'C'));
+  await f.route('走 loop：需求变更 p：去掉积分');
+  const record = await changeRecord(f);
+  await draftFinishes(f, record, proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
+  await f.route('LOOP CR p:CR-001 confirm');
+  // A crash after the backlog was written as planned ...
+  const backupDir = path.join(f.root, 'runtime/loops/projects/p/changes/CR-001-backup/docs');
+  await mkdir(backupDir, { recursive: true });
+  await writeFile(path.join(backupDir, 'backlog.json'), await readFile(path.join(f.root, 'docs/backlog.json')));
+  const written = await readJson(path.join(f.root, 'docs/backlog.json'));
+  written.items.find((item) => item.id === 'C').status = 'cancelled';
+  const text = `${JSON.stringify(written, null, 2)}\n`;
+  await writeFile(path.join(f.root, 'docs/backlog.json'), text);
+  const { createHash } = await import('node:crypto');
+  const planned = { 'docs/backlog.json': createHash('sha256').update(text).digest('hex') };
+  const crashed = await changeRecord(f);
+  await writeFile(path.join(f.root, 'runtime/loops/projects/p/changes/CR-001.json'), JSON.stringify({ ...crashed, status: 'applying', applying: { backups: { 'docs/backlog.json': 'runtime/loops/projects/p/changes/CR-001-backup/docs/backlog.json' }, created: [], planned } }));
+  // ... and then a person accepted B in the file.
+  written.items.find((item) => item.id === 'B').status = 'accepted';
+  await writeFile(path.join(f.root, 'docs/backlog.json'), JSON.stringify(written));
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.deepEqual(canceled.filesNotRestored, ['docs/backlog.json'], JSON.stringify(canceled));
+  assert.equal((await readJson(path.join(f.root, 'docs/backlog.json'))).items.find((item) => item.id === 'B').status, 'accepted', 'their edit is kept');
+  assert.equal(canceled.resumedTasks, undefined);
+});
+
+test('a change left part-written keeps its amendment pending when another change applies', async (t) => {
+  const f = await workspace(t);
+  await f.put('runtime/loops/q/active/run-b.json', relayTask('run-b', 'B', { status: 'running' }));
+  await f.route('走 loop：需求变更 p：改下单');
+  await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [{ id: 'B', set: { task: 'Build checkout v2.' } }], cancel: [], running: [], prd: null }));
+  await f.route('LOOP CR p:CR-001 confirm');
+  const first = await changeRecord(f);
+  await writeFile(path.join(f.root, 'runtime/loops/projects/p/changes/CR-001.json'), JSON.stringify({ ...first, status: 'failed', failure: 'part-written', undone: { at: new Date().toISOString(), why: 'failed', skipped: 'files part-written' } }));
+  await rm(path.join(f.root, 'runtime/loops/q/active/run-b.json'));
+  // An unrelated change applies.
+  await f.route('走 loop：需求变更 p：加发票');
+  const second = await changeRecord(f, 'CR-002');
+  await draftFinishes(f, second, { ...proposal({ modify: [], cancel: [], running: [], prd: null }), changeId: 'CR-002' });
+  assert.equal((await f.route('LOOP CR p:CR-002 confirm')).status, 'applied');
+  const pending = (await projectStatus(f.root, { project: 'p' })).consistency.reconciliation;
+  assert.equal(pending.required, true, 'CR-001\'s instruction is still guarded');
+});

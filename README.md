@@ -791,7 +791,7 @@ Canceling a confirmed change (`LOOP CR <project>:CR-NNN cancel`) undoes what the
 - a dropped item's stopped task runs again, unless the item has meanwhile been cancelled, completed or given other work (then it is listed under `notResumed`);
 - the tasks that got the change and have not finished, including failed or stopped ones and their revisions, are told it is withdrawn;
 - a task that already finished with the change's wording cannot be told: the cancel reply and `--show` list it under `finishedWithChange`, so a person checks its work against the item as it stands;
-- a part-applied change's files are restored from its backups. If a backup is missing, nothing is restored and no task is touched: the reply lists the files (`filesNotRestored`) for a person to check by hand.
+- a part-applied change's files are restored from its backups, but only if each file still holds what the backup or the apply wrote. If a backup is missing or a file changed since, nothing is restored and no task is touched: the reply lists the files (`filesNotRestored`) for a person to check by hand.
 
 When an apply fails before writing anything (the proposal changed, or the project no longer fits it), the change is marked failed and the same undo runs at once, so the project carries on as it was.
 
