@@ -812,8 +812,9 @@ Without `prdFile`, the PRD must be a document named as one (its path contains
 `AGENTS.md`, `README.md`, ...) are never rewritten.
 
 An apply that stops part-way (a crash) leaves the change `applying`. Each file
-is replaced in one step, so it holds either its old or its new content; the
-next attempt restores the backed-up files, then applies again.
+is replaced in one step, so it holds either its old or its new content (a
+linked PRD stays a link, and a file keeps its mode); the next attempt removes
+leftover temporary files, restores the backed-up files, then applies again.
 
 Relay then carries on with the new backlog. `project-status` lists the change
 requests. doctor reports a proposal that waits for confirmation, a drafting

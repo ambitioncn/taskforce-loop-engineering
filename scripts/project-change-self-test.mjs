@@ -488,8 +488,39 @@ test('a stopped task requeued by hand is ordinary work again when the change is 
   await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
   await f.route('LOOP CR p:CR-001 confirm');
   await run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'queued-c', '--from', 'canceled']);
-  assert.match((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason ?? '', /dropped_by_change_CR-001/);
+  assert.equal((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason, undefined, 'a requeue drops the change\'s stop marker');
   const canceled = await f.route('LOOP CR p:CR-001 cancel');
   assert.deepEqual(canceled.notResumed, [{ itemId: 'C', taskId: 'queued-c', reason: 'already_requeued' }]);
   assert.equal((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason, undefined, 'relay carries on from it');
+});
+
+test('a change keeps a linked PRD a link and keeps its mode', async (t) => {
+  const f = await workspace(t);
+  const { symlink, lstat: lstatFile, chmod: chmodFile, stat: statFile } = await import('node:fs/promises');
+  await f.put('shared/REAL-PRD.md', '# 商城 PRD\n\n## 1 范围\n登录、下单、积分。\n');
+  await chmodFile(path.join(f.root, 'shared/REAL-PRD.md'), 0o600);
+  await rm(path.join(f.root, 'docs/PRD.md'));
+  await symlink('../shared/REAL-PRD.md', path.join(f.root, 'docs/PRD.md'));
+  await f.route('走 loop：需求变更 p：加发票');
+  await draftFinishes(f, await changeRecord(f), proposal({ cancel: [], running: [] }));
+  assert.equal((await f.route('LOOP CR p:CR-001 confirm')).status, 'applied');
+  assert.ok((await lstatFile(path.join(f.root, 'docs/PRD.md'))).isSymbolicLink());
+  assert.match(await readFile(path.join(f.root, 'shared/REAL-PRD.md'), 'utf8'), /## 2 发票/);
+  assert.equal((await statFile(path.join(f.root, 'shared/REAL-PRD.md'))).mode & 0o777, 0o600);
+});
+
+test('relay does not carry on from a task of an item a change dropped', async (t) => {
+  const f = await workspace(t);
+  const { projectRelayResume } = await import('../lib/core.mjs');
+  const backlog = await readJson(path.join(f.root, 'docs/backlog.json'));
+  backlog.items.find((item) => item.id === 'B').status = 'completed';
+  backlog.items.find((item) => item.id === 'C').status = 'cancelled';
+  backlog.items.find((item) => item.id === 'C').dependsOn = [];
+  backlog.items.push({ id: 'D', title: 'D', task: 'Build D.', ...ready });
+  await writeFile(path.join(f.root, 'docs/backlog.json'), JSON.stringify(backlog));
+  await f.put('runtime/loops/q/done/old-b.json', relayTask('old-b', 'B', { status: 'completed', enqueuedAt: '2026-01-01T00:00:00Z' }));
+  await f.put('runtime/loops/q/done/late-c.json', relayTask('late-c', 'C', { status: 'completed', enqueuedAt: '2026-01-02T00:00:00Z' }));
+  for (const id of ['old-b', 'late-c']) await f.put(`runtime/loops/q/tasks/${id}/final_judgement.json`, { outcome: 'ready_to_apply' });
+  const resumed = await projectRelayResume(f.root, { queue: 'q', project: 'p' }).catch((error) => ({ error: error.message }));
+  assert.equal(resumed?.itemId, 'D', JSON.stringify(resumed));
 });
