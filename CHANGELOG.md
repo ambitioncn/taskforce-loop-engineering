@@ -32,13 +32,14 @@
       - the tasks that got the change and have not finished (failed and stopped ones, and their revisions) receive an amendment withdrawing it;
       - a task that already finished with the change's wording is listed under `finishedWithChange` in the reply and in `--show`, for a person to check;
       - its amendments are reconciled as needing no change;
-      - a part-applied change's files are restored from its backups, only where a file still holds what the backup or the apply wrote (the apply records the digest it plans to write); with a backup missing or a file changed since, nothing is restored, no task is touched and the files are listed (`filesNotRestored`). A crashed apply's retry uses the same check.
+      - a part-applied change's files are restored from its backups, only where a file still holds what the backup or the apply wrote (the apply records the digest it plans to write); with a backup missing or a file changed since, nothing is restored, no task is touched and the files are listed (`filesNotRestored`). A crashed apply's retry uses the same check. The PRD and restored files are replaced atomically, so a crash never leaves a file matching neither digest.
     - Relay and doctor treat a `cancelled` backlog row as no work (`cancelled`), not as an unfinished item.
     - A task stopped because its item was dropped says so in its notice.
     - An apply error is recorded on the change and reported (doctor `change_pending_apply`, project-status `change_apply_blocked`); so is a change confirmed more than six hours ago that still waits for idle queues.
     - A part-applied change whose backups are missing is marked failed instead of retrying forever.
     - An apply that fails before writing anything undoes the confirmation at once (a dropped item's stopped task runs again, its amendments are withdrawn), so the item does not stall. Canceling a failed change undoes it if that has not happened yet.
     - Amendments sent or withdrawn by the project's resolved change requests (applied, or canceled or failed with the confirmation fully undone) count as the change requests' own when reconciling, so two changes do not leave the project waiting for a manual reconcile. A change still waiting to apply, or left part-written, keeps its amendments pending.
+    - A stopped task that a person requeued by hand loses its `dropped_by_change_*` marker when the change is undone, and relay carries on from it.
     - `project-change --cancel` and `--show` print the restarted, not restarted, withdrawn and not-told tasks in text output too.
     - A chat "continue" naming a cancelled item says it is cancelled (`已取消`).
   - `project-status` lists change requests. doctor reports `change_awaiting_confirmation`, `change_draft_failed` and `change_failed`.

@@ -791,11 +791,11 @@ Canceling a confirmed change (`LOOP CR <project>:CR-NNN cancel`) undoes what the
 - a dropped item's stopped task runs again, unless the item has meanwhile been cancelled, completed or given other work (then it is listed under `notResumed`);
 - the tasks that got the change and have not finished, including failed or stopped ones and their revisions, are told it is withdrawn;
 - a task that already finished with the change's wording cannot be told: the cancel reply and `--show` list it under `finishedWithChange`, so a person checks its work against the item as it stands;
-- a part-applied change's files are restored from its backups, but only if each file still holds what the backup or the apply wrote. If a backup is missing or a file changed since, nothing is restored and no task is touched: the reply lists the files (`filesNotRestored`) for a person to check by hand.
+- a part-applied change's files are restored from its backups, but only if each file still holds what the backup or the apply wrote. If a backup is missing or a file changed since, nothing is restored and no task is touched: the reply lists the files (`filesNotRestored`) for a person to check by hand; once they are right, `project-reconcile` (with `--no-change` if nothing else needs changing) clears the change's pending amendments.
 
 When an apply fails before writing anything (the proposal changed, or the project no longer fits it), the change is marked failed and the same undo runs at once, so the project carries on as it was.
 
-A confirmed change whose apply keeps failing is reported by doctor (`change_pending_apply`) and project-status (`change_apply_blocked`), with the error. A change applied part-way whose backups are missing is marked failed instead of holding relay.
+A confirmed change whose apply keeps failing is reported by doctor (`change_pending_apply`) and project-status (`change_apply_blocked`), with the error. A change applied part-way whose files cannot be restored safely (a backup is missing, or a file changed since) is marked failed instead of holding relay.
 The files change when none of the project's queues is running a task, right
 away or at the next scheduler tick. The runner makes the edits:
 
@@ -811,8 +811,9 @@ Without `prdFile`, the PRD must be a document named as one (its path contains
 `prd`, `requirement` or `需求`). An agent's instruction files (`CLAUDE.md`,
 `AGENTS.md`, `README.md`, ...) are never rewritten.
 
-An apply that stops part-way (a crash) leaves the change `applying`; the next
-attempt restores the backed-up files, then applies again.
+An apply that stops part-way (a crash) leaves the change `applying`. Each file
+is replaced in one step, so it holds either its old or its new content; the
+next attempt restores the backed-up files, then applies again.
 
 Relay then carries on with the new backlog. `project-status` lists the change
 requests. doctor reports a proposal that waits for confirmation, a drafting

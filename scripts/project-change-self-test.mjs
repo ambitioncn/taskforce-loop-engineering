@@ -411,6 +411,7 @@ test('canceling a part-applied change with a missing backup touches no task and 
   assert.equal(canceled.status, 'canceled', JSON.stringify(canceled));
   assert.deepEqual(canceled.filesNotRestored, ['docs/backlog.json']);
   assert.match(canceled.note, /backup is missing/);
+  assert.match(canceled.note, /project-reconcile/, 'says how to clear its pending amendments');
   assert.equal(canceled.resumedTasks, undefined, 'no task is restarted against part-written files');
   assert.ok((await f.queueFiles('canceled')).includes('queued-c.json'));
 });
@@ -477,4 +478,18 @@ test('a change left part-written keeps its amendment pending when another change
   assert.equal((await f.route('LOOP CR p:CR-002 confirm')).status, 'applied');
   const pending = (await projectStatus(f.root, { project: 'p' })).consistency.reconciliation;
   assert.equal(pending.required, true, 'CR-001\'s instruction is still guarded');
+});
+
+test('a stopped task requeued by hand is ordinary work again when the change is canceled', async (t) => {
+  const f = await workspace(t);
+  await f.put('runtime/loops/q/active/other.json', { id: 'other', queue: 'q', status: 'running', title: 'x', body: 'x' });
+  await f.put('runtime/loops/q/inbox/queued-c.json', relayTask('queued-c', 'C'));
+  await f.route('走 loop：需求变更 p：去掉积分');
+  await draftFinishes(f, await changeRecord(f), proposal({ add: [], modify: [], cancel: [{ id: 'C' }], running: [], prd: null }));
+  await f.route('LOOP CR p:CR-001 confirm');
+  await run(process.execPath, [cli, 'queue-requeue', '--root', f.root, '--queue', 'q', '--task-id', 'queued-c', '--from', 'canceled']);
+  assert.match((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason ?? '', /dropped_by_change_CR-001/);
+  const canceled = await f.route('LOOP CR p:CR-001 cancel');
+  assert.deepEqual(canceled.notResumed, [{ itemId: 'C', taskId: 'queued-c', reason: 'already_requeued' }]);
+  assert.equal((await readJson(path.join(f.root, 'runtime/loops/q/inbox/queued-c.json'))).cancelReason, undefined, 'relay carries on from it');
 });

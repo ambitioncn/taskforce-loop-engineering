@@ -2181,7 +2181,8 @@ async function projectChangeCommand(args) {
   for (const entry of result.notResumed ?? []) console.log(`  not restarted: ${entry.taskId} (item ${entry.itemId}: ${entry.reason.replace(/_/g, ' ')})`);
   if (result.withdrawnFrom?.length) console.log(`  told the change is withdrawn: ${result.withdrawnFrom.join(', ')}`);
   for (const entry of result.finishedWithChange ?? []) console.log(`  not told (${entry.state}): ${entry.taskId} (item ${entry.itemId}); check its work against the item as it stands`);
-  if (result.filesNotRestored?.length) console.log(`  not restored (backup missing): ${result.filesNotRestored.join(', ')}; check these files and the change's tasks by hand`);
+  if (result.filesNotRestored?.length) console.log(`  not restored (a backup is missing or a file changed since): ${result.filesNotRestored.join(', ')}`);
+  if (result.note) console.log(`  note: ${result.note}`);
   if (result.phase === 'proposed') console.log(`  answer: ${result.answer.confirm} | ${result.answer.revise} | ${result.answer.cancel} (or project-change --id ${result.id} --confirm at a terminal)`);
   return 0;
 }
