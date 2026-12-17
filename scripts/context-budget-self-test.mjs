@@ -92,7 +92,16 @@ try {
   // Taken up by a run that was interrupted before finishing its turn: still current.
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run('runtime_interrupted', '2025-02-01T01:00:00Z')]).current, ['G1']);
   // Cut off by a runner stop or a lost lease: the answer was never acted on.
-  for (const status of ['stopped', 'lease_lost']) assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run(status, '2025-02-01T01:00:00Z')]).current, ['G1']);
+  const stoppedRun = (status, result) => ({ ...run(status, '2025-02-01T01:00:00Z'), leaseLost: true, ...(result ? { dispatchAttempts: [{ result }] } : {}) });
+  for (const status of ['stopped', 'lease_lost']) {
+    // Cut off while the worker ran (or no attempt recorded): not acted on.
+    assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [stoppedRun(status, { exitCode: 128, aborted: true })]).current, ['G1']);
+    assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [stoppedRun(status)]).current, ['G1']);
+    // Stopped after the worker ended its turn: the answer was used.
+    assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [stoppedRun(status, { exitCode: 0 })]).historical, ['G1']);
+  }
+  // A handoff left by a worker killed at its timeout did not finish the turn.
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run('runtime_blocked', '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category: 'handoff_invalid' }, dispatchAttempts: [{ result: { exitCode: 128, timedOut: true } }] }]).current, ['G1']);
   // A context handoff finished its turn, whatever its status.
   for (const [status, category] of [['runtime_interrupted', 'context_handoff'], ['runtime_blocked', 'handoff_limit_reached']]) {
     assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run(status, '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category } }]).historical, ['G1']);
