@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.33 - 2026-12-17
 
 - OpenClaw workers:
   - Context use is read from OpenClaw's explicit prompt telemetry (`lastCallUsage.contextUsage.promptTokens`, or `agentMeta.promptTokens`) when present, because newer versions may report whole-run counters in the other `lastCallUsage` fields. Older envelopes keep the `input + cacheRead` reading, and a value above the window still counts as a full context, so the session rotates.
