@@ -113,6 +113,10 @@ try {
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run('runtime_interrupted', '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category: 'context_handoff', recoverableRuntime: true }, dispatchAttempts: [{ result: { exitCode: 0, timedOut: true } }] }]).historical, ['G1']);
   // A queue pattern named handoff_* for a recoverable interruption is no handoff.
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run('runtime_interrupted', '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category: 'handoff_custom', recoverableRuntime: true }, dispatchAttempts: [{ result: { exitCode: 1 } }] }]).current, ['G1']);
+  // The runner failed after a clean worker exit (no evidenceError): used; with
+  // no attempt at all (failed before dispatch): not used.
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run('runtime_error', '2025-02-01T01:00:00Z'), dispatchAttempts: [{ result: { exitCode: 0 }, failureClassification: { category: 'ok', recoverableRuntime: false } }] }]).historical, ['G1']);
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run('runtime_error', '2025-02-01T01:00:00Z')]).current, ['G1']);
   // A handoff left by a worker killed at its timeout did not finish the turn.
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [{ ...run('runtime_blocked', '2025-02-01T01:00:00Z'), dispatchFailureClassification: { category: 'handoff_invalid' }, dispatchAttempts: [{ result: { exitCode: 128, timedOut: true } }] }]).current, ['G1']);
   // A context handoff finished its turn, whatever its status.
