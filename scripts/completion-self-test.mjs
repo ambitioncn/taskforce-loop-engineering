@@ -251,12 +251,29 @@ test('a later checkpoint recording the authorization settles the same gate on an
   const judge = (reviews) => buildFinalJudgement({ task_id: 't1', task_scope: 'project', requires_human_gate: false }, plan,
     { checkpoints: reviews.map((r) => ({ id: r.checkpointId })) }, { count: reviews.length }, { reviews }, { dispatchStatus: 'completed' });
   const open = review(1, { deferredGates: [gate], projectCompletion: { status: 'in_progress' } });
-  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production'] })]).outcome, 'ready_to_apply');
+  assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production'] })]).outcome, 'project_in_progress');
   // Silence is not an authorization.
   assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' } })]).outcome, 'project_in_progress');
   // An authorization for another authority does not settle it.
   assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production\u0000finance sign-off'] })]).outcome, 'project_in_progress');
   assert.equal(judge([open, review(2, { projectCompletion: { status: 'accepted' }, settledGateActions: ['deploy to production\u0000owner'] })]).outcome, 'ready_to_apply');
+});
+
+for (const [ref, expected] of [
+  ['owner/receipt-1', 'ready_for_human_review'],
+  ['finance/receipt-1', 'project_in_progress'],
+  ['receipt-1', 'project_in_progress']
+]) test('omitted authority across milestones with ' + ref, async t => {
+  const request = { action: 'deploy', required_authority: 'owner approval', authorization_state: 'missing', needed_when: 'now' };
+  const receipt = { action: 'deploy', authorization_state: 'authorized', authority_ref: ref };
+  const box = await setup(`tick => ({
+    project_completion: { status: tick ? 'accepted' : 'in_progress', summary: 'project' },
+    deferred_gates: [tick ? ${JSON.stringify(receipt)} : ${JSON.stringify(request)}]
+  })`);
+  t.after(() => rm(box.root, { recursive: true, force: true }));
+  await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
+  assert.equal((await box.run()).status, 'project_in_progress');
+  assert.equal((await box.run()).status, expected);
 });
 
 test('a checkpoint asking for a human review stops the task for review instead of finishing or continuing', async () => {

@@ -779,15 +779,19 @@ async function beforeNotification(t, gates = [gate]) {
   return { ...f, x };
 }
 
-for (const later of [false, true]) test('settle before notification, replacement checkpoint=' + later, async (t) => {
-  const { root, task, x } = await beforeNotification(t);
+async function recordReceipt(x, receipt, later) {
   if (later) {
     const cp = await json(x.cp);
     await writeFile(path.join(x.dir, 'checkpoints/cp2.json'), JSON.stringify({
       ...cp, checkpoint_id: 'cp2', sequence: 2, revises_checkpoint_id: 'cp1',
-      created_at: new Date(Date.parse(cp.created_at) + 1000).toISOString(), deferred_gates: [grant]
+      created_at: new Date(Date.parse(cp.created_at) + 1000).toISOString(), deferred_gates: [receipt]
     }));
-  } else await update(x.cp, { deferred_gates: [grant] });
+  } else await update(x.cp, { deferred_gates: [receipt] });
+}
+
+for (const later of [false, true]) test('settle before notification, replacement checkpoint=' + later, async (t) => {
+  const { root, task, x } = await beforeNotification(t);
+  await recordReceipt(x, grant, later);
   assert.equal((await x.refresh()).status, 'ready_for_human_review');
   assert.equal((await x.read()).coverage.deferred_gates, 0);
   const sent = await current.notifyHumanInputRequests(root, { queue, notifyCommand: 'true' });
@@ -808,6 +812,43 @@ for (const [reason, gates] of [
   await assert.rejects(x.approve(), /Cannot approve/);
   assert.equal((await x.refresh()).status, 'needs_human_input');
   await update(x.cp, { deferred_gates: [grant] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+const scopedGrant = { action: gate.action, authorization_state: 'authorized', authority_ref: 'owner/receipt-1' };
+
+for (const later of [false, true]) test('omitted authority with a scoped receipt, successor=' + later, async t => {
+  const { x } = await beforeNotification(t);
+  await recordReceipt(x, scopedGrant, later);
+  await unlink(x.judge);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  assert.equal((await x.read()).pending_authorizations, undefined);
+  await x.approve();
+});
+
+for (const [reason, patch] of [
+  ['opaque reference', { authority_ref: 'receipt-1' }],
+  ['different authority', { authority_ref: 'finance/receipt-1' }],
+  ['different action', { action: 'publish' }],
+  ['empty receipt id', { authority_ref: 'owner/ ' }],
+  ['missing reference', { authority_ref: undefined }],
+  ['conflicting legacy field', { human_action_required: 'finance' }]
+]) test('omitted authority stays blocked with ' + reason, async t => {
+  const { x } = await beforeNotification(t);
+  await update(x.cp, { deferred_gates: [{ ...scopedGrant, ...patch }] });
+  assert.equal((await x.refresh()).status, 'needs_human_input');
+  assert.match((await x.read()).next_actions[0], /required_authority/);
+  await assert.rejects(x.approve(), /Cannot approve/);
+  await update(x.cp, { deferred_gates: [{ ...scopedGrant, human_action_required: 'Owner Approval' }] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+test('omitted authority cannot settle two matching requests for the same action', async t => {
+  const { x } = await beforeNotification(t, [gate, { ...gate, required_authority: 'owner' }]);
+  await update(x.cp, { deferred_gates: [scopedGrant] });
+  assert.equal((await x.refresh()).status, 'needs_human_input');
+  assert.equal((await x.read()).pending_authorizations.length, 2);
+  await update(x.cp, { deferred_gates: [grant, { ...grant, required_authority: 'owner' }] });
   assert.equal((await x.refresh()).status, 'ready_for_human_review');
 });
 

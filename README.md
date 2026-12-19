@@ -1423,6 +1423,13 @@ An outstanding authorization that stopped a run stays blocked until
 resolved. An ordinary approval cannot override it or failed verification.
 Before notification, refresh can recognize a matching authorization with
 a nonempty `authority_ref` in the corrected checkpoint or a later one.
+Match the original action and `required_authority` (or legacy
+`human_action_required`). If the receipt omits the authority, a reference
+of the form `<authority>/<receipt-id>` must identify exactly one matching
+request for that action. For example, `owner/receipt-1` can match `owner`
+or `owner approval`. If both are requested, or the reference is opaque,
+supply the exact `required_authority`. This checks the recorded identity
+locally and does not verify the receipt with its issuer.
 Deleting the request does not grant authorization. Once a gate is raised,
 use `queue-human-input-resolve` to answer it. An external condition also
 requires verified `queue-wait-resume`. The two events can arrive in either
