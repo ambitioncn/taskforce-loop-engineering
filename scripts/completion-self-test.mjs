@@ -5,7 +5,7 @@
 // runs stop changing files is handed to a human review.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildFinalJudgement, enqueueTask, runQueueOnce } from '../lib/core.mjs';
@@ -169,6 +169,28 @@ test('an idle project waiting on an authorization needed now stops as blocked, n
   assert.match(judgement.next_actions[0], /authorization/);
   const { queueHumanDecision } = await import('../lib/core.mjs');
   await assert.rejects(queueHumanDecision(box.root, 'cq', task.id, { decision: 'approve' }), /Cannot approve/);
+});
+
+for (const edit of [false, true]) test('refresh preserves a stop for authorization, edit=' + edit, async t => {
+  const { refreshTaskAcceptance } = await import('../lib/core.mjs');
+  const gate = { action:'deploy to production', required_authority:'owner approval', authorization_state:'missing', needed_when:'now' };
+  const box = await setup(`() => ({ deferred_gates: [${JSON.stringify(gate)}], project_completion: { status:'accepted', summary:'done' }, next_action:'complete' })`);
+  t.after(() => rm(box.root, { recursive:true, force:true }));
+  const { task } = await enqueueTask(box.root, { queue:'cq', title:'project', task:PROJECT });
+  const dir = path.join(box.root, 'runtime/loops/cq/tasks', task.id);
+  const statuses = [];
+  for (let i = 0; i < 3; i++) statuses.push((await box.run()).status);
+  assert.equal(statuses.at(-1), 'needs_human_input');
+  if (edit) {
+    const file = path.join(dir, 'checkpoints/cp3.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file)), summary:'fixed typo' }));
+  }
+  const after = await refreshTaskAcceptance(box.root, { queue:'cq', taskId:task.id });
+  assert.equal(after.status, 'needs_human_input');
+  assert.deepEqual(await box.where(task.id), ['failed']);
+  const judge = JSON.parse(await readFile(path.join(dir, 'final_judgement.json')));
+  assert.equal(judge.outcome, 'blocked');
+  assert.ok(judge.coverage.deferred_gates > 0);
 });
 
 test('idle counts restart after any outcome that is not a continuation, and bad limits fall back to defaults', async () => {

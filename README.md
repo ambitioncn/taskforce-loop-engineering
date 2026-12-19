@@ -1413,9 +1413,18 @@ file cannot turn a failed run into a successful dispatch. Removing the
 last checkpoint invalidates a previously completed delivery. Restoring
 the evidence leaves any independent review or operator approval due.
 An item reviewer must record a verdict for its submission before the
-review task can pass. For older approvals without a combined digest,
-migration checks the recorded decision, plan coverage, human gate and
-the original checkpoint digests before retaining the approval.
+review task can pass. Refresh checks the current submission and owner
+decision for a bound item even if the checkpoint bytes have not changed.
+An outstanding authorization that stopped a run stays blocked until
+resolved. An ordinary approval cannot override it or failed verification.
+
+An ordinary approval records the run path and the digest of the plans
+and checkpoints reviewed at approval time. Rebuilding a lost judgement
+uses this receipt, so rolling back to an earlier checkpoint requires a
+fresh approval. For older decisions, refresh checks the last judgement
+digest when available. For runs predating combined digests, migration
+requires a matching decision, reproducible plans and the original
+checkpoint digests. If the evidence cannot be matched, review it again.
 
 For a case-sensitive literal substring, end the line with e.g. `create file
 offline containing ok.` (optional final period). The token must be 1–128 ASCII

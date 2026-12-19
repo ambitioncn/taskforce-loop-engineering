@@ -13,7 +13,7 @@ test('a project contract cannot use item metadata to bypass project completion',
 test('human authorization remains a gate',()=>assert.equal(judge({...c,requires_human_gate:true}).outcome,'ready_for_human_review'));
 test('an actual item deferred gate is not ignored',()=>assert.equal(judge(c,{...review,deferredGates:[{action:'production deployment',required_authority:'owner'}]}).outcome,'project_in_progress'));
 test('unfinished item work continues even with a submission',()=>assert.equal(judge(c,{...review,checkpointNextAction:'fix missing item clause'}).outcome,'project_in_progress'));
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce, writeTaskContract, writeAcceptancePlan, writeDevPlan } from '../lib/core.mjs';
@@ -55,13 +55,49 @@ test('bound planner does not assign another historical rejected item as work',as
 
 test('an accepted partial item milestone is not forced to submit prematurely',()=>assert.equal(judge(c,{...review,checkpointNextAction:'finish remaining item clause'},{dispatchStatus:'completed'}).outcome,'project_in_progress'));
 
-import { projectItemSubmit, writeFinalJudgement } from '../lib/core.mjs';
+import { projectItemSubmit, projectItemDecide, refreshTaskAcceptance, writeFinalJudgement } from '../lib/core.mjs';
 test('acceptance refresh resolves the durable submission without a live run context',async()=>{
  const {root,task,put}=await fixture();await put('proof.json',{ok:true});
  await projectItemSubmit(root,{project:'p',item:'R-02',taskId:task.id,queue:'q',evidence:'proof.json',summary:'Local proof'});
  const result=await writeFinalJudgement(root,'q',task,{contract:{...c,task_id:task.id}},{plan:{rubric:[],automation:[]}},{plan:{checkpoints:[{id:'cp1'}]}},{count:1},{reviews:[{...review,taskId:task.id}]},{dispatchStatus:'completed'});
  assert.equal(result.judgement.outcome,'ready_to_apply');
 });
+
+// Submissions and decisions can change independently of checkpoint bytes.
+for (const reject of [false, true]) for (const edit of [false, true]) {
+  test(`refresh reads the live item submission, rejected=${reject}, edit=${edit}`, async t => {
+    const { root, task } = await fixture();
+    t.after(() => rm(root, { recursive:true, force:true }));
+    const dir = path.join(root, 'runtime/loops/q/tasks', task.id);
+    const refresh = () => refreshTaskAcceptance(root, { queue:'q', taskId:task.id });
+    const update = async summary => {
+      const file = path.join(dir, 'checkpoints/cp1.json');
+      await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file)), summary }));
+    };
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      const s = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE)).checkpoint_schema;
+      fs.writeFileSync('report.txt', 'ready');
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/cp1.json', JSON.stringify({
+        ...s, sequence:1, created_at:new Date().toISOString(), status:'ready_for_acceptance', summary:'reviewed report',
+        files_changed:['report.txt'], verification:['report exists'], blockers:[], risks:[], deferred_gates:[],
+        next_action:'complete', project_completion:'in_progress'
+      }));`);
+    const initial = await runQueueOnce(root, { queue:'q', dispatcher:'node worker.mjs', checkpointPollMs:0, progressHeartbeatMs:0 });
+    assert.equal(initial.status, 'needs_revision');
+    assert.match(initial.run.finalJudgement.reasons.join(' '), /no current independent/);
+    const item = { project:'p', item:'R-02' };
+    assert.equal((await projectItemSubmit(root, { ...item, evidence:'report.txt' })).state, 'pending_review');
+    if (reject) {
+      await update('submitted report');
+      assert.equal((await refresh()).status, 'completed');
+      const result = await projectItemDecide(root, { ...item, decision:'reject', reason:'missing reviewed figures' });
+      assert.equal(result.state, 'rejected');
+    }
+    if (edit) await update('reworded report summary');
+    assert.equal((await refresh()).status, reject ? 'needs_revision' : 'completed');
+  });
+}
 
 // A project that does not use item review finishes a bound item as before:
 // the accepted task completes it (relay reconciliation), with no idle
