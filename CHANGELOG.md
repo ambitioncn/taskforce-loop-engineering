@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.34 - 2026-12-20
+
+- Chat requests now append to the queue by default. Use an explicit replacement request to supersede eligible work in the same conversation. Retried messages recover the original request without creating duplicate tasks or change drafts.
+- Acceptance refresh preserves review requirements, pending authorizations and external waits. A human reply and verified recovery can arrive in either order. Authorization receipts must identify the matching action and authority.
+- Approval receipts record SHA-256 digests for explicitly required files in the current delivery workspace. Changing the contents requires fresh review. Rewriting identical bytes preserves approval. Older approvals for named files need one new review if they lack file digests.
+- Saved revision plans recheck live evidence before enqueueing. Regenerate an outdated plan if a revision is still needed. Batch application skips stale plans and reports the reason.
+- Verification rejects failed TAP results, nonzero exit codes with leading zeros and contradictory failure summaries. Checkpoints acknowledge the exact amendment version they applied.
+- Upgrade notes and regression coverage are in [#120](https://github.com/ambitioncn/taskforce-loop-engineering/pull/120), [#123](https://github.com/ambitioncn/taskforce-loop-engineering/pull/123) and [#124](https://github.com/ambitioncn/taskforce-loop-engineering/pull/124).
+
 ## 0.16.33 - 2026-12-17
 
 - OpenClaw workers:
