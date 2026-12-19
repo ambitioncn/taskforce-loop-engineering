@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir, unlink, rm, readdir } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as current from '../lib/core.mjs';
+import { sealCheckpoints } from '../lib/checkpoint-fence.mjs';
 import { refreshMode, refreshTransition, revisionSource, canApprove } from '../lib/acceptance-state.mjs';
 const { queueHumanDecision, refreshTaskAcceptance } = current;
 const queue = 'q';
@@ -763,4 +764,133 @@ test('legacy plan without a digest is rejected even before a change and a new pr
   await writeFile(path.join(root, 'new.json'), JSON.stringify(fresh));
   await current.queueRevisionApplyPlan(root, 'new.json');
   assert.equal((await readdir(path.join(root, 'runtime/loops/q/inbox'))).length, 1);
+});
+
+// A stop can precede the first notification. There is no gate id to answer
+// yet, so an explicit receipt must also work on this path.
+const grant = { ...gate, authorization_state: 'authorized', authority_ref: 'owner/receipt-1' };
+
+async function beforeNotification(t, gates = [gate]) {
+  const f = await fixture(t, 'Check a local file.');
+  const x = access(f.root, f.task.id);
+  assert.equal((await f.run('', { requiresHumanGate: true })).status, 'ready_for_human_review');
+  await update(x.cp, { deferred_gates: gates });
+  assert.equal((await x.refresh()).status, 'needs_human_input');
+  return { ...f, x };
+}
+
+for (const later of [false, true]) test('settle before notification, replacement checkpoint=' + later, async (t) => {
+  const { root, task, x } = await beforeNotification(t);
+  if (later) {
+    const cp = await json(x.cp);
+    await writeFile(path.join(x.dir, 'checkpoints/cp2.json'), JSON.stringify({
+      ...cp, checkpoint_id: 'cp2', sequence: 2, revises_checkpoint_id: 'cp1',
+      created_at: new Date(Date.parse(cp.created_at) + 1000).toISOString(), deferred_gates: [grant]
+    }));
+  } else await update(x.cp, { deferred_gates: [grant] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  assert.equal((await x.read()).coverage.deferred_gates, 0);
+  const sent = await current.notifyHumanInputRequests(root, { queue, notifyCommand: 'true' });
+  assert.deepEqual(sent.results, []);
+  await x.approve();
+  assert.equal(await state(root, task), 'done/completed');
+});
+
+for (const [reason, gates] of [
+  ['removed', []],
+  ['blank receipt', [{ ...grant, authority_ref: '  ' }]],
+  ['another action', [{ ...grant, action: 'publish' }]],
+  ['another authority', [{ ...grant, required_authority: 'finance' }]]
+]) test('a pending authorization survives ' + reason, async (t) => {
+  const { x } = await beforeNotification(t);
+  await update(x.cp, { deferred_gates: gates });
+  await unlink(x.judge);
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal((await x.refresh()).status, 'needs_human_input');
+  await update(x.cp, { deferred_gates: [grant] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+test('all required actions must have authorization evidence', async (t) => {
+  const second = { ...gate, action: 'publish' };
+  const { x } = await beforeNotification(t, [gate, second]);
+  await update(x.cp, { deferred_gates: [grant] });
+  assert.equal((await x.refresh()).status, 'needs_human_input');
+  await update(x.cp, { deferred_gates: [grant, { ...grant, action: second.action }] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+for (const stuck of [false, true]) test('pre-upgrade authorization, already refreshed=' + stuck, async (t) => {
+  const { root, task, x } = await beforeNotification(t);
+  const file = path.join(root, 'runtime/loops/q/failed', task.id + '.json');
+  const record = await json(file);
+  delete record.pendingAuthorizations;
+  await writeFile(file, JSON.stringify(record));
+  const prior = await x.read();
+  delete prior.pending_authorizations;
+  prior.acceptance_policy_version = 2;
+  if (stuck) prior.coverage.deferred_gates = 0;
+  await writeFile(x.judge, JSON.stringify(prior));
+  await update(x.cp, { deferred_gates: [grant] });
+  if (stuck) await sealCheckpoints(x.dir, path.dirname(x.cp));
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+for (const order of ['reply first', 'recovery first', 'concurrent']) {
+  test('authorization and external recovery both required: ' + order, async (t) => {
+    const { root, task, run } = await fixture(t, 'Check a local file.');
+    const x = access(root, task.id);
+    assert.equal((await run(pending)).status, 'project_in_progress');
+    const sent = await current.notifyHumanInputRequests(root, { queue, notifyCommand: 'true' });
+    const gateId = sent.results[0].gateId;
+    const args = { queue, taskId: task.id };
+    await current.parkQueueTask(root, { ...args, kind: 'external_condition', reason: 'vendor outage' });
+    const reply = () => current.resolveHumanInput(root, { queue, gateId, input: 'authorized' });
+    const resume = () => current.resumeParkedTask(root, { ...args, verified: true, recoverySignal: 'vendor recovered' });
+    if (order === 'concurrent') await Promise.all([reply(), resume()]);
+    else {
+      const [first, last] = order === 'reply first' ? [reply, resume] : [resume, reply];
+      await first();
+      await first();
+      await x.refresh();
+      assert.match(await state(root, task), /^waiting\//);
+      assert.equal((await run("fs.writeFileSync('early', 'ran');")).status, 'empty');
+      await assert.rejects(readFile(path.join(root, 'early')), { code: 'ENOENT' });
+      await last();
+    }
+    const queued = await json(path.join(root, 'runtime/loops/q/inbox', task.id + '.json'));
+    assert.ok(queued.parked.recovery.verified_at);
+    assert.equal(queued.humanInput.gate_id, gateId);
+    assert.equal((await reply()).outcome, 'already_resolved');
+    assert.equal((await resume()).outcome, 'already_resumed');
+    assert.equal((await run('cp.deferred_gates=' + JSON.stringify([grant]) + ';')).processed, true);
+    assert.equal((await run('')).status, 'empty');
+  });
+}
+
+for (const [report, ok] of [
+  ['not ok 1 - can load dashboard', false],
+  ['TAP version 13\n    not ok 2 - nested test', false],
+  ['ok 1 - can load dashboard', true],
+  ['not ok 3 - pending # TODO implement', true],
+  ['npm test: exit code 01', false],
+  ['exit status -002', false],
+  ['退出码：001', false],
+  ['return code 000', true]
+]) test('verification receipt: ' + JSON.stringify(report), async (t) => {
+  const { run } = await fixture(t, 'Check a local file.');
+  const result = await run('cp.verification=' + JSON.stringify([report]) + ';');
+  assert.equal(result.status, ok ? 'completed' : 'needs_revision');
+});
+
+test('recovering an external condition before notification preserves the authorization stop', async (t) => {
+  const { root, task, x } = await beforeNotification(t);
+  const args = { queue, taskId: task.id };
+  await current.parkQueueTask(root, { ...args, kind: 'external_condition' });
+  const recovery = { ...args, verified: true, recoverySignal: 'vendor recovered' };
+  assert.equal((await current.resumeParkedTask(root, recovery)).outcome, 'verified_waiting_for_human');
+  assert.equal((await current.resumeParkedTask(root, recovery)).outcome, 'already_resumed');
+  assert.equal(await state(root, task), 'failed/needs_human_input');
+  await update(x.cp, { deferred_gates: [grant] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
 });

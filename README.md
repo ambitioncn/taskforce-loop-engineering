@@ -1421,9 +1421,13 @@ review task can pass. Refresh checks the current submission and owner
 decision for a bound item even if the checkpoint bytes have not changed.
 An outstanding authorization that stopped a run stays blocked until
 resolved. An ordinary approval cannot override it or failed verification.
-Refreshing a parked task never resumes it. Use verified `queue-wait-resume`
-for an operator park and `queue-human-input-resolve` for a pending
-authorization. An ordinary question may still be superseded by a newer
+Before notification, refresh can recognize a matching authorization with
+a nonempty `authority_ref` in the corrected checkpoint or a later one.
+Deleting the request does not grant authorization. Once a gate is raised,
+use `queue-human-input-resolve` to answer it. An external condition also
+requires verified `queue-wait-resume`. The two events can arrive in either
+order, and refresh alone never resumes a parked task.
+An ordinary question may still be superseded by a newer
 checkpoint for the same milestone. A historical review requirement cannot
 make an unfinished item with a missing or rejected submission approvable.
 
@@ -1445,8 +1449,8 @@ letters, digits, underscores or hyphens; unsupported inline `containing`
 clauses and files over 1 MiB fail this check. No regex or shell expansion is
 performed. Checkpoint commands are evidence only, never executed by this check.
 Use a registered independent outcome check to verify business behavior.
-Verification strings reporting failure or nonzero exit codes are rejected;
-prefer structured receipts such as `{"command":"npm test","outcome":"passed","exitCode":0}`.
+Verification rejects failed TAP results such as `not ok 1 - smoke` and
+nonzero exit codes even with leading zeros. Prefer structured receipts such as `{"command":"npm test","outcome":"passed","exitCode":0}`.
 
 Acceptance review includes a deterministic multi-critic baseline. Each
 checkpoint review writes `critic_reviews` for correctness, safety, regression,
