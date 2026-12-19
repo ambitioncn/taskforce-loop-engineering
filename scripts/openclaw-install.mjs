@@ -176,7 +176,7 @@ export function dispatcherSource({ workerAgent, openclawBin, language, workerRun
     taskId: '任务 ID', taskContract: '任务合同', devPlan: '开发计划', acceptancePlan: '验收计划',
     amendments: '实时补充要求', checkpoints: '检查点目录', missing: '未提供', humanInput: '人对本任务提问的回答（继续之前先读取，以此为准）',
     reread: '写入每个检查点以及最终完成前，如果实时补充要求文件存在，请重新读取。所有已记录的补充要求都是任务合同和验收标准的一部分。',
-    finish: '尽可能写入检查点，并包含最新已应用的 amendment_version。最终报告必须包含状态、证据、验证、阻塞和下一步。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。'
+    finish: '尽可能写入检查点，并包含最新已应用的 amendment_version 及对应的 amendment_ack（从最新 dev_plan.checkpoint_schema 原样复制，不要猜测）。最终报告必须包含状态、证据、验证、阻塞和下一步。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。'
   } : {
     taskId: 'Task id', taskContract: 'Task contract', devPlan: 'Development plan', acceptancePlan: 'Acceptance plan',
     amendments: 'Live amendments', checkpoints: 'Checkpoints dir', missing: 'not provided', humanInput: "Answers a person gave to this task's questions (read them before continuing; they are authoritative)",

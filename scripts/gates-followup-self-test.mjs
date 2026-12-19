@@ -441,8 +441,9 @@ for (const fault of ['latest.json', 'dev_plan.json', 'receipt']) {
   });
 }
 
-for (const fault of [false, true]) {
-  test('completion covers late amendment exactly once: ' + (fault ? 'interrupted append' : 'live application'), async () => {
+for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) {
+  const fault = claim !== 'live';
+  test('completion covers late amendment exactly once: ' + JSON.stringify(claim), async () => {
     const { runQueueOnce } = await import('../lib/core.mjs');
     const { default: fs } = await import('node:fs/promises');
     const { syncBuiltinESMExports } = await import('node:module');
@@ -461,7 +462,9 @@ for (const fault of [false, true]) {
       if (version === 1 && plan.supplemental_instructions.some(x => x.includes('offline mode'))) fs.appendFileSync('offline', 'ok');
       fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({
         checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'readme complete',
-        files_changed: ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done', amendment_version: version
+        files_changed: ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done',
+        amendment_version: version || ${JSON.stringify(['live','interrupted'].includes(claim) ? 0 : claim)},
+        amendment_ack: plan.checkpoint_schema.amendment_ack
       }));
     `);
     const tick = () => runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0, timeoutMs: 12000 });
@@ -501,3 +504,32 @@ for (const fault of [false, true]) {
     assert.deepEqual(await where(root, queue, task.id), ['done']);
   });
 }
+
+test('published amendment requires both the exact integer and its own acknowledgement', async () => {
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  for (const [version, ack] of [[99, 'copy'], [1.5, 'copy'], ['1', 'copy'], [true, 'copy'],
+    ['Infinity', 'copy'], [1, 'wrong'], [1, null], [1, 'copy']]) {
+    const root = await tempRoot('confirm'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Update README and verify' });
+    await routeLoopMessage(root, { ...source, queue, route: true, confirmExecute: true, amendActive: true,
+      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode.' });
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE));
+      const s = plan.checkpoint_schema;
+      if (!s.amendment_ack || s.amendment_version !== 1) throw Error('missing template acknowledgement');
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json', JSON.stringify({
+        task_id: plan.task_id, checkpoint_id: s.checkpoint_id, status: 'ready_for_acceptance',
+        summary: 'readme complete', files_changed: [], verification: ['test: ok'], blockers: [], risks: [],
+        next_action: 'done', amendment_version: ${JSON.stringify(version)},
+        amendment_ack: ${ack === 'copy' ? 's.amendment_ack' : ack ? JSON.stringify(ack) : 'undefined'}
+      }));
+    `);
+    const result = await runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0,
+      progressHeartbeatMs: 0, timeoutMs: 12000 });
+    const valid = version === 1 && ack === 'copy';
+    assert.equal(result.status, valid ? 'completed' : 'ready_for_human_review', JSON.stringify([version, ack]));
+    assert.deepEqual(await where(root, queue, task.id), [valid ? 'done' : 'failed']);
+  }
+});

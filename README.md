@@ -1672,7 +1672,12 @@ queue-only wording still creates ordinary queued work. `Continue the current
 loop with this amendment: ...` uses the amendment path instead: it keeps the same task and worker session,
 writes `amendments/NNNN.json`, increments `amendment_version` in the task
 contract, acceptance plan, and dev plan, and requires the worker to reread the
-latest amendment before each checkpoint and final completion. Both commands use a lease lock so overlapping ticks do not process the same
+latest amendment before each checkpoint and final completion. After applying
+the instruction, copy the exact integer `amendment_version` and matching
+`amendment_ack` from the refreshed dev plan's `checkpoint_schema`. The ack
+binds the checkpoint to a published amendment, not proof of the work itself:
+verification evidence is still required. Legacy amendments without an ack
+retain integer-version confirmation. Both commands use a lease lock so overlapping ticks do not process the same
 task. A task left in `active/` by a runner that died is requeued when the next
 runner takes the lock, up to `retry.orphanRecoveryMaxAttempts` (default 3)
 times, then moved to `failed/` as `orphan_recovery_exhausted`. `staleActiveMs`
