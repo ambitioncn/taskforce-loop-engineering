@@ -410,3 +410,33 @@ test('two simultaneous distinct requests cannot replace the same active task twi
   assert.deepEqual(await inbox(), [winner + '.json']);
   assert.equal(JSON.parse(await readFile(stop, 'utf8')).replacementTaskId, winner);
 });
+
+for (const fault of ['latest.json', 'dev_plan.json', 'receipt']) {
+  test('amendment resumes without duplicating records or plan entries after failure at ' + fault, async () => {
+    const { root, opts, stop } = await replacementFixture();
+    const dir = path.dirname(stop);
+    await mkdir(dir, { recursive: true });
+    for (const name of ['dev_plan.json', 'task_contract.json']) await writeFile(path.join(dir, name), '{}');
+    const request = { ...opts, amendActive: true, message: 'Continue the current loop with this amendment: test offline mode' };
+    const { spawnSync } = await import('node:child_process');
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { routeLoopMessage } from ${JSON.stringify(coreUrl)};
+      const rename = fs.rename, fault = ${JSON.stringify(fault)};
+      fs.rename = async (from, to) => {
+        if (fault === 'receipt' ? to.includes('route-receipts') && to.endsWith('.json') : to.endsWith(fault)) process.exit(73);
+        return rename(from, to);
+      };
+      syncBuiltinESMExports();
+      await routeLoopMessage(${JSON.stringify(root)}, ${JSON.stringify(request)});
+    `], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(child.status, 73, child.stderr);
+    assert.equal((await routeLoopMessage(root, request)).action, 'duplicate_message');
+    assert.deepEqual((await readdir(path.join(dir, 'amendments'))).filter(f => /^\d+\.json$/.test(f)), ['0001.json']);
+    for (const name of ['dev_plan.json', 'task_contract.json']) {
+      const plan = JSON.parse(await readFile(path.join(dir, name), 'utf8'));
+      assert.deepEqual(plan.amendments.map(a => a.sequence), [1]);
+    }
+  });
+}

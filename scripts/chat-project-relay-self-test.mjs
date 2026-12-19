@@ -216,3 +216,39 @@ test('a dangling task file does not break "continue"; a stopped broad task\'s re
   assert.equal(stop.kind, 'replaced');
   assert.equal(stop.replacementTaskId, replaced.taskId);
 });
+
+test('relay retries failed stop publication before marking the active task canceled', async t => {
+  const { enqueueTask, runQueueOnce } = await import('../lib/core.mjs');
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { existsSync } = await import('node:fs');
+  const { root, route, inbox } = await workspace(t, items);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  const q = path.join(root, 'runtime/loops/q');
+  const stop = path.join(q, 'tasks', task.id, 'supersede_request.json');
+  await writeFile(path.join(root, 'worker.mjs'), "import fs from 'node:fs';fs.writeFileSync('started','1');setTimeout(()=>fs.writeFileSync('unexpected','1'),4000)");
+  const running = runQueueOnce(root, { queue: 'q', dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0, timeoutMs: 12000 });
+  for (let i = 0; i < 150 && !existsSync(path.join(root, 'started')); i++) await new Promise(r => setTimeout(r, 30));
+  assert.ok(existsSync(path.join(root, 'started')));
+  const go = () => route('走 loop：替换当前任务：继续项目 app', { sourceMessageId: 'relay-stop' });
+  const original = fs.rename;
+  try {
+    fs.rename = async (a, b) => {
+      if (b === stop) throw new Error('simulated stop write failure');
+      return original(a, b);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(go(), /simulated stop write failure/);
+    assert.ok(existsSync(path.join(q, 'active', task.id + '.json')));
+  } finally {
+    fs.rename = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal((await go()).action, 'duplicate_message');
+  const outcome = await running;
+  assert.equal(outcome.status, 'superseded');
+  assert.equal(existsSync(path.join(root, 'unexpected')), false);
+  const queued = await inbox();
+  assert.equal(queued.length, 1);
+  assert.equal(JSON.parse(await readFile(stop, 'utf8')).replacementTaskId, queued[0].id);
+});
