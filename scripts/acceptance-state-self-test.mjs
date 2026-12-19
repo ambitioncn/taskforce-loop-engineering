@@ -549,3 +549,218 @@ for (const [text, ok] of [
     );
   });
 }
+
+// Keep the two historical formats reproducible without Git or a second
+// installation. 9c0ae72 refreshed the judgement but left the original goals
+// in place and its saved plans carried no revisionDigest.
+async function legacyFailure(t, refreshed) {
+  const f = await fixture(t, 'Check the local result.');
+  const x = access(f.root, f.task.id);
+  assert.equal((await f.run("cp.verification=['1 failed'];")).status, 'needs_revision');
+  const original = path.join(x.dir, 'revision_request.json');
+  const request = await json(original);
+  delete request.evidence_digest;
+  await writeFile(original, JSON.stringify(request));
+  await update(x.cp, { verification: ['passed'], files_changed: ['missing.txt'] });
+  if (refreshed) {
+    assert.equal((await x.refresh()).status, 'needs_revision');
+    await unlink(path.join(x.dir, 'refreshed_revision_request.json'));
+  }
+  const prior = await x.read();
+  delete prior.acceptance_policy_version;
+  delete prior.refreshed_revision;
+  await writeFile(x.judge, JSON.stringify(prior));
+  return { ...f, x };
+}
+
+for (const [report, ok] of [
+  ['Tests not passed: 1', false],
+  ['not passed=2', false],
+  ['Tests: 1 failed, 0 passed', false],
+  ['0 passed, 1 failed', false],
+  ['1 passed, 0 failed', true],
+  ['1 passed, 0 skipped, 2 errors', false]
+]) test('verification counters: ' + report, async (t) => {
+  const { run } = await fixture(t, 'Check the local result.');
+  assert.equal((await run('cp.verification=' + JSON.stringify([report]) + ';')).status,
+    ok ? 'completed' : 'needs_revision');
+});
+
+async function correctedApproval(t) {
+  const f = await fixture(t, 'Check the local result.');
+  const x = access(f.root, f.task.id);
+  assert.equal((await f.run("cp.verification=['1 failed'];")).status, 'needs_revision');
+  await update(x.cp, { verification: ['all passed'], next_action: 'await human review' });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  return { ...f, x };
+}
+
+for (const loss of [false, true]) test('edited correction must be reapproved, lost judgement=' + loss, async (t) => {
+  const { root, task, x } = await correctedApproval(t);
+  if (loss) await unlink(x.judge);
+  await update(x.cp, { summary: 'new evidence', next_action: 'complete' });
+  await x.refresh();
+  assert.equal(await state(root, task), 'failed/ready_for_human_review');
+  await unlink(x.judge);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  assert.equal((await x.refresh()).status, 'completed');
+});
+
+for (const legacy of [true, false]) test('replace failure after saving a plan, legacy=' + legacy, async (t) => {
+  const { root, task, run } = await fixture(t, 'Check the local result.');
+  const x = access(root, task.id);
+  assert.equal((await run("cp.verification=['1 failed'];")).status, 'needs_revision');
+  const plan = await current.queueRevisionPlan(root, queue, task.id);
+  if (legacy) delete plan.revisionDigest;
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+  await update(x.cp, { verification: ['passed'], files_changed: ['missing.txt'] });
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  const fresh = await current.queueRevisionPlan(root, queue, task.id);
+  assert.match(fresh.plannedTask.body, /check=checkpoint_submission_protocol/);
+  assert.doesNotMatch(fresh.plannedTask.body, /check=verification_evidence/);
+  for (const force of [false, true]) {
+    await assert.rejects(current.queueRevisionApplyPlan(root, 'plan.json', { force }), /stale/);
+  }
+  assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/inbox')), []);
+});
+
+for (const action of ['complete', 'continue implementation']) test('owner veto after stage approval: ' + action, async (t) => {
+  const { root, task, x } = await submitted(t);
+  await update(x.cp, { next_action: 'await human review' });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  const rejected = await current.projectItemDecide(root, {
+    project: 'p', item: 'R-02', decision: 'reject', reason: 'missing metrics'
+  });
+  assert.equal(rejected.state, 'rejected');
+  await update(x.cp, { next_action: action });
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal(await state(root, task), 'failed/needs_revision');
+});
+
+for (const phase of ['', batch]) test('preserve first authorization wait, batch=' + Boolean(phase), async (t) => {
+  const { root, task, run } = await fixture(t, 'Check the local result.');
+  const x = access(root, task.id);
+  await run(phase + pending);
+  const sent = await current.notifyHumanInputRequests(root, { queue, notifyCommand: 'true' });
+  assert.equal(await state(root, task), 'waiting/waiting_for_human');
+  await x.refresh();
+  assert.equal(await state(root, task), 'waiting/waiting_for_human');
+  const reply = await current.resolveHumanInput(root, { queue, gateId: sent.results[0].gateId, input: 'authorized' });
+  assert.equal(reply.outcome, 'resolved_and_requeued');
+  await x.refresh();
+  assert.equal(await state(root, task), 'inbox/queued');
+});
+
+for (const manual of [false, true]) test('no dispatch before verified recovery or reply, park=' + manual, async (t) => {
+  const { root, task, run } = await fixture(t, 'Check the local result.');
+  const x = access(root, task.id);
+  const r = await run(manual ? 'cp.project_completion="in_progress";cp.next_action="keep working";' : pending);
+  assert.equal(r.status, 'project_in_progress');
+  if (manual) {
+    const result = await current.parkQueueTask(root, { queue, taskId: task.id, kind: 'external_condition' });
+    assert.equal(result.outcome, 'parked');
+    await update(x.cp, { summary: 'clarified' });
+  } else {
+    await current.notifyHumanInputRequests(root, { queue, notifyCommand: 'true' });
+  }
+  assert.equal((await x.refresh()).outcome, 'not_refreshable');
+  assert.equal((await run("fs.writeFileSync('started.txt','ran');")).status, 'empty');
+  await assert.rejects(readFile(path.join(root, 'started.txt')), { code: 'ENOENT' });
+});
+
+for (const refreshed of [false, true]) test('9c0ae72 failure changed, already refreshed=' + refreshed, async (t) => {
+  const { root, task, x } = await legacyFailure(t, refreshed);
+  if (refreshed) await assert.rejects(current.queueRevisionPlan(root, queue, task.id), /stale/);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  const plan = await current.queueRevisionPlan(root, queue, task.id);
+  const request = await json(path.join(root, plan.revisionRequest));
+  assert.equal(request.evidence_digest, (await x.read()).evidence_digest);
+  assert.ok(request.revision_goals.some(g => g.check === 'checkpoint_submission_protocol'));
+  assert.ok(!request.revision_goals.some(g => g.check === 'verification_evidence'));
+});
+
+for (const lost of ['receipt', 'judgement', 'both']) test('upgrade corrected approval with missing ' + lost, async (t) => {
+  const { root, task, x } = await correctedApproval(t);
+  const done = path.join(root, 'runtime/loops/q/done', task.id + '.json');
+  const record = await json(done);
+  // a0b507f recorded the approval time, but no durable review requirement.
+  delete record.reviewRequiredForRun;
+  await writeFile(done, JSON.stringify(record));
+  if (lost !== 'receipt') await unlink(x.judge);
+  if (lost !== 'judgement') await unlink(path.join(x.dir, 'human_review_decision.json'));
+  await update(x.cp, { next_action: 'complete', summary: 'changed after upgrade' });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await update(x.cp, { verification: ['Tests not passed: 1'] });
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await unlink(x.judge);
+  await update(x.cp, { verification: ['all passed'] });
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  assert.equal(await state(root, task), 'done/completed');
+});
+
+test('lost revision evidence can be rebuilt without changing the original request', async (t) => {
+  const { root, task, x } = await legacyFailure(t, true);
+  const original = path.join(x.dir, 'revision_request.json');
+  const bytes = await readFile(original);
+  await x.refresh();
+  const before = await current.queueRevisionPlan(root, queue, task.id);
+  await unlink(path.join(root, before.revisionRequest));
+  await assert.rejects(current.queueRevisionPlan(root, queue, task.id), { code: 'ENOENT' });
+  await x.refresh();
+  const after = await current.queueRevisionPlan(root, queue, task.id);
+  assert.equal(after.revisionDigest, before.revisionDigest);
+  assert.deepEqual(await readFile(original), bytes);
+});
+
+test('authorization plus rejected submission and a lost judgement cannot be approved', async (t) => {
+  const { root, task, x } = await submitted(t);
+  await update(x.cp, { next_action: 'await human review' });
+  await x.refresh();
+  await x.approve();
+  await current.projectItemDecide(root, { project: 'p', item: 'R-02', decision: 'reject', reason: 'missing tests' });
+  await unlink(x.judge);
+  await update(x.cp, { next_action: 'continue implementation', deferred_gates: [gate] });
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal(await state(root, task), 'failed/needs_human_input');
+  await update(x.cp, { deferred_gates: [] });
+  await unlink(x.judge);
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal(await state(root, task), 'failed/needs_human_input');
+});
+
+for (const kind of ['human_input', 'external_condition']) test('park, lose judgement, verify, resume once: ' + kind, async (t) => {
+  const { root, task, run } = await fixture(t, 'Check the local result.');
+  const x = access(root, task.id);
+  await run(batch);
+  await current.parkQueueTask(root, { queue, taskId: task.id, kind });
+  await unlink(x.judge);
+  await update(x.cp, { status: 'ready_for_acceptance', next_action: 'complete' });
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal((await x.refresh()).outcome, 'not_refreshable');
+  assert.equal(await state(root, task), 'waiting/parked');
+  const options = { queue, taskId: task.id, verified: true, recoverySignal: 'local check passed' };
+  await current.resumeParkedTask(root, options);
+  assert.equal((await current.resumeParkedTask(root, options)).outcome, 'already_resumed');
+  await x.refresh();
+  assert.equal(await state(root, task), 'inbox/queued');
+  assert.equal((await run('')).processed, true);
+  assert.equal((await run('')).status, 'empty');
+});
+
+test('legacy plan without a digest is rejected even before a change and a new preview works', async (t) => {
+  const { root, task, run } = await fixture(t, 'Check the local result.');
+  await run("cp.verification=['1 failed'];");
+  const fresh = await current.queueRevisionPlan(root, queue, task.id);
+  const { revisionDigest, ...legacy } = fresh;
+  assert.ok(revisionDigest);
+  await writeFile(path.join(root, 'old.json'), JSON.stringify(legacy));
+  await assert.rejects(current.queueRevisionApplyPlan(root, 'old.json', { force: true }), /stale/);
+  await writeFile(path.join(root, 'new.json'), JSON.stringify(fresh));
+  await current.queueRevisionApplyPlan(root, 'new.json');
+  assert.equal((await readdir(path.join(root, 'runtime/loops/q/inbox'))).length, 1);
+});

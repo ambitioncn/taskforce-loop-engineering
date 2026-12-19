@@ -1421,6 +1421,11 @@ review task can pass. Refresh checks the current submission and owner
 decision for a bound item even if the checkpoint bytes have not changed.
 An outstanding authorization that stopped a run stays blocked until
 resolved. An ordinary approval cannot override it or failed verification.
+Refreshing a parked task never resumes it. Use verified `queue-wait-resume`
+for an operator park and `queue-human-input-resolve` for a pending
+authorization. An ordinary question may still be superseded by a newer
+checkpoint for the same milestone. A historical review requirement cannot
+make an unfinished item with a missing or rejected submission approvable.
 
 An ordinary approval records the run path and the digest of the plans
 and checkpoints reviewed at approval time. Rebuilding a lost judgement
@@ -1429,6 +1434,10 @@ fresh approval. For older decisions, refresh checks the last judgement
 digest when available. For runs predating combined digests, migration
 requires a matching decision, reproducible plans and the original
 checkpoint digests. If the evidence cannot be matched, review it again.
+A review requested during refresh stays bound to that run on the queue
+task, even if the judgement is lost or a prior receipt is archived.
+Refreshing a judgement made under older rules rechecks its evidence,
+including negated counters such as `Tests not passed: 1`.
 
 For a case-sensitive literal substring, end the line with e.g. `create file
 offline containing ok.` (optional final period). The token must be 1–128 ASCII
@@ -1515,6 +1524,10 @@ describes any remaining failure. The original run keeps its own request.
 A completed task cannot start a revision for a superseded failure.
 New saved plans bind the source run, decision, evidence and goals.
 Applying a stale plan requires a new preview even with `--force`.
+This includes saved plans for a local run that predate `revisionDigest`.
+If an older refresh left goals from a previous failure, run
+`queue-acceptance-refresh` before regenerating the preview. Refresh
+rebuilds the current request without modifying the original run's goals.
 Pass `--output plan.json` or `--output plan.md` to save one preview artifact, or
 pass `--output-dir` to write both
 `runtime/loops/<queue>/revision-plans/<source-task-id>.json` and `.md` with a
