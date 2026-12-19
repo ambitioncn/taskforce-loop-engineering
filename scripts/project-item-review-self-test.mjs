@@ -5,7 +5,7 @@
 // the item did not change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, writeFile, chmod, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile, chmod, unlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, issueItemReviewToken, projectItemDecide, projectItemReview, projectItemSubmit, projectStatus, routeLoopMessage, writeDevPlan, writeTaskContract, writeAcceptancePlan } from '../lib/core.mjs';
@@ -348,6 +348,32 @@ test('an accept is refused when an amendment naming the item was reconciled afte
   await write('state/terminal.json', { status: 'in_progress', unmet: ['OPS-51'], note: 'rollback added' });
   await projectReconcile(root, { project: 'ops', note: 'rollback' });
   await assert.rejects(projectItemDecide(root, { project: 'ops', item: 'OPS-51', decision: 'accept' }), /its evidence predates it\. Submit the item again with --replace/);
+});
+
+for (const edit of [true, false]) test('a review without a verdict cannot be approved, summary edited=' + edit, async t => {
+  const { root, read, write } = await project([{ id:'OPS-52', title:'A', status:'in_progress', required:true }]);
+  t.after(() => rm(root, { recursive:true, force:true }));
+  const { runQueueOnce, queueHumanDecision } = await import('../lib/core.mjs');
+  const submission = await projectItemSubmit(root, { project:'ops', item:'OPS-52', evidence:'evidence/metrics.txt' });
+  const taskId = submission.reviewTaskId;
+  await write('reader.mjs', `import { readFile, writeFile } from 'node:fs/promises';
+    const plan = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE));
+    const s = plan.checkpoint_schema;
+    await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json', JSON.stringify({
+      ...s, task_id:plan.task_id, created_at:new Date().toISOString(), status:'ready_for_acceptance',
+      summary:'read it', files_changed:[], verification:['read'], blockers:[], risks:[], next_action:'complete'
+    }));`);
+  const queue = 'opsq';
+  await runQueueOnce(root, { queue, dispatcher:'node reader.mjs', checkpointPollMs:0, progressHeartbeatMs:0 });
+  const dir = 'runtime/loops/opsq/tasks/' + taskId;
+  const judgement = () => read(dir + '/final_judgement.json');
+  assert.match((await judgement()).reasons.join(' '), /review recorded no verdict/);
+  const file = dir + '/checkpoints/cp1.json';
+  if (edit) await write(file, { ...await read(file), summary:'corrected wording' });
+  await assert.rejects(queueHumanDecision(root, queue, taskId, { decision:'approve' }), /Cannot approve/);
+  assert.equal((await judgement()).outcome, 'needs_revision');
+  assert.equal((await read(submission.file)).state, 'pending_review');
+  assert.equal((await read('runtime/loops/opsq/failed/' + taskId + '.json')).status, 'needs_revision');
 });
 
 test('a review run that records no verdict needs revision, and project-status says to resubmit', async () => {

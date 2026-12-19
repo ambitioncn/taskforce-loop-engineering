@@ -479,7 +479,7 @@ async function reviewableDelivery(t, worker = '', requiresHumanGate = false) {
     const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'Required-File: report.txt');
   const initial = await runQueueOnce(root, { ...options, requiresHumanGate });
   return {
-    initial: initial.status,
+    root, options: { ...options, requiresHumanGate }, initial: initial.status,
     dir: taskRuntimeDirFor(root, 'q', task.id),
     output: path.join(root, 'report.txt'),
     refresh: () => refreshTaskAcceptance(root, { queue:'q', taskId:task.id }),
@@ -488,6 +488,120 @@ async function reviewableDelivery(t, worker = '', requiresHumanGate = false) {
     state: async subdir => JSON.parse(await readFile(path.join(root, 'runtime/loops/q', subdir, task.id + '.json')))
   };
 }
+
+// ccce421 stored checkpoint digests in the run but had neither a plan
+// digest nor a separate snapshot of execution constraints. Replaying that
+// shape keeps migration tests runnable without an old checkout or Git.
+async function legacyApproval(t) {
+  const x = await reviewableDelivery(t, '', true);
+  const { artifact } = await x.approve();
+  const judgement = path.join(x.dir, 'final_judgement.json');
+  const { evidence_digest, ...legacy } = JSON.parse(await readFile(judgement));
+  const runFile = path.join(x.root, (await x.state('done')).runPath);
+  const run = JSON.parse(await readFile(runFile));
+  const { path: file, generatedBy, outcome, requiresHumanGate, reasons, nextActions } = run.finalJudgement;
+  run.finalJudgement = { path: file, generatedBy, outcome, requiresHumanGate, reasons, nextActions };
+  await writeFile(runFile, JSON.stringify(run));
+  await writeFile(judgement, JSON.stringify(legacy));
+  return { ...x, artifact };
+}
+
+for (const legacy of [true, false]) test('preserve an unchanged approval across refresh: ' + (legacy ? 'ccce421' : 'current'), async t => {
+  const x = legacy ? await legacyApproval(t) : await reviewableDelivery(t, '', true);
+  const artifact = legacy ? x.artifact : (await x.approve()).artifact;
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await x.refresh()).status, 'completed');
+    assert.equal((await x.state('done')).humanApprovedAt, artifact.created_at);
+    assert.deepEqual(JSON.parse(await readFile(path.join(x.dir, 'human_review_decision.json'))), artifact);
+    assert.ok(JSON.parse(await readFile(path.join(x.dir, 'final_judgement.json'))).evidence_digest);
+  }
+});
+
+test('upgrade does not carry an old approval across a changed checkpoint', async t => {
+  const x = await legacyApproval(t);
+  const file = path.join(x.dir, 'checkpoints/cp1.json');
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file)), summary:'edited after approval' }));
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  assert.equal((await x.state('failed')).humanApprovedAt, undefined);
+  await x.approve();
+  assert.equal((await x.state('done')).status, 'completed');
+});
+
+for (const [fault, status] of [
+  ['process.exitCode = 1;', 'failed'],
+  ['console.error("Permission denied"); process.exitCode = 1;', 'needs_human_input']
+]) test('missing judgement cannot erase dispatch status ' + status, async t => {
+  const x = await reviewableDelivery(t, fault);
+  assert.equal(x.initial, status);
+  await rm(path.join(x.dir, 'final_judgement.json'));
+  await assert.rejects(x.approve(), /Cannot approve/);
+  await x.refresh();
+  assert.equal((await x.state('failed')).status, status);
+  await assert.rejects(readFile(path.join(x.dir, 'human_review_decision.json')), { code:'ENOENT' });
+});
+
+test('losing the final checkpoint and output invalidates completion', async t => {
+  const x = await reviewableDelivery(t);
+  assert.equal(x.initial, 'completed');
+  await rm(path.join(x.dir, 'checkpoints/cp1.json'));
+  await rm(x.output);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await assert.rejects(x.approve(), /Cannot approve/);
+  assert.equal((await x.state('failed')).status, 'needs_revision');
+});
+
+test('restoring the file preserves the separate review of a queue settings change', async t => {
+  const x = await reviewableDelivery(t, `
+    await mkdir('configs/loops/queues', { recursive:true });
+    await writeFile('configs/loops/queues/q.json', JSON.stringify({retry:{maxIdleContinuations:2}}));`);
+  const judgement = async () => JSON.parse(await readFile(path.join(x.dir, 'final_judgement.json')));
+  assert.equal(x.initial, 'ready_for_human_review');
+  const issues = (await judgement()).integrity_issues;
+  assert.ok(issues.length);
+  await rm(x.output);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await assert.rejects(x.approve(), /Cannot approve/);
+  await writeFile(x.output, 'ok');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  assert.deepEqual((await judgement()).integrity_issues, issues);
+  await x.approve();
+  assert.equal((await x.state('done')).status, 'completed');
+});
+
+test('full lifecycle: upgrade, lose evidence, restore, approve, requeue and run again', async t => {
+  const x = await legacyApproval(t);
+  assert.equal((await x.refresh()).status, 'completed');
+  const file = path.join(x.dir, 'checkpoints/cp1.json');
+  const saved = await readFile(file);
+  await rm(file);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await assert.rejects(x.approve(), /Cannot approve/);
+  await writeFile(file, saved);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  const previous = await x.state('done');
+  await x.requeue();
+  await x.refresh();
+  assert.equal((await x.state('inbox')).status, 'queued');
+  await assert.rejects(x.approve(), /queued to run again/);
+  const rerun = await runQueueOnce(x.root, x.options);
+  assert.equal(rerun.status, 'ready_for_human_review');
+  await x.approve();
+  const latest = await x.state('done');
+  assert.notEqual(latest.runPath, previous.runPath);
+  assert.equal((await x.refresh()).status, 'completed');
+});
+
+for (const [text, passed] of [
+  ['passed: 12 failed: 0', true], ['pass 2 fail 0', true], ['tests: 8 errors: 0', true],
+  ['pass 2, fail 0', true], ['1 failed 0 skipped', false], ['12 passed 0 failed', true],
+  ['0 failed 1 error', false], ['npm test: 0 failed, 1 error', false],
+  ['exit 1 passed 0 failed', false], ['passed: 12 failed: 1', false]
+]) test('mixed verification counters: ' + text, async t => {
+  const { root, options } = await fixture(t, `
+    const fields = { status:'ready_for_acceptance', verification:[${JSON.stringify(text)}], files_changed:[] };`, 'Check the local result.');
+  assert.equal((await runQueueOnce(root, options)).status, passed ? 'completed' : 'needs_revision');
+});
 
 test('refresh detects a missing file during human review', async t => {
   const x = await reviewableDelivery(t, '', true);

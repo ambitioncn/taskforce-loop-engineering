@@ -118,6 +118,31 @@ for (const retry of ['same queue', 'different queue', 'original queue removed', 
   });
 }
 
+for (const interrupted of [false, true]) test('retry after adding a second auto-start queue, interrupted=' + interrupted, async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const route = () => f.route(message, { ...conv, queue:'chat' });
+  const first = await route();
+  assert.equal(first.action, 'change_requested');
+  const record = 'runtime/loops/projects/p/changes/CR-001.json';
+  if (interrupted) {
+    const { draftTask, ...incomplete } = await readJson(path.join(f.root, record));
+    await f.put(record, incomplete);
+  }
+  const config = 'configs/loops/projects/p.json';
+  const spec = await readJson(path.join(f.root, config));
+  spec.queues.push({ queue:'other', kind:'standard', autostart:true });
+  await f.put(config, spec);
+  const replay = await route();
+  assert.equal(replay.draftTaskId, first.draftTaskId);
+  assert.equal(replay.queue, 'q');
+  assert.equal((await route()).action, 'duplicate_message');
+  assert.deepEqual(await f.queueFiles('inbox'), [first.draftTaskId + '.json']);
+  const fresh = await f.route(message, { ...conv, queue:'chat', sourceMessageId:'different' });
+  assert.equal(fresh.action, 'change_refused');
+  assert.match(fresh.reason, /several queues/);
+});
+
 // The drafting task "runs": it writes the proposal and finishes.
 async function draftFinishes(f, record, proposal) {
   const dir = path.join(f.root, 'runtime/loops/q/tasks', record.draftTask.taskId);

@@ -778,7 +778,9 @@ was interrupted, retrying resumes the same request and reuses any matching
 draft already in the queue. The change record saves the original draft
 queue before publication, so a retry through a different queue can find
 the same draft even after project routing changes. Send a new message to
-request a separate change.
+request a separate change. The router checks the original receipt before
+selecting a new queue. Adding another auto-start queue does not make
+redelivery of a known request ambiguous.
 
 Confirmation checks the proposal against the project as it is now. These are
 refused, with the reasons:
@@ -1404,6 +1406,16 @@ Required files are checked again during human review, including when the
 operator approves directly. If a delivery fails review after approval, the
 old decision is archived. Restore the file, refresh and approve the corrected
 delivery without `--force`.
+
+The run record retains the dispatch outcome, review requirements and
+integrity findings independently of `final_judgement.json`. Losing that
+file cannot turn a failed run into a successful dispatch. Removing the
+last checkpoint invalidates a previously completed delivery. Restoring
+the evidence leaves any independent review or operator approval due.
+An item reviewer must record a verdict for its submission before the
+review task can pass. For older approvals without a combined digest,
+migration checks the recorded decision, plan coverage, human gate and
+the original checkpoint digests before retaining the approval.
 
 For a case-sensitive literal substring, end the line with e.g. `create file
 offline containing ok.` (optional final period). The token must be 1–128 ASCII
