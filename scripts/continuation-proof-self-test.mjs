@@ -405,6 +405,72 @@ test('refresh rechecks required files even when checkpoint and plan timestamps a
   assert.equal((await refresh()).status, 'needs_revision');
 });
 
+for (const [scenario, worker, status, subdir] of [
+  ['failed dispatch', 'process.exitCode = 1;', 'failed', 'failed'],
+  ['runtime interruption', 'console.error(JSON.stringify({kind:"incomplete_turn"}));', 'runtime_interrupted', 'inbox'],
+  ['permission blocker', 'console.error("Permission denied"); process.exitCode = 1;', 'needs_human_input', 'failed'],
+  ['operator requeue', '', 'completed', 'inbox'],
+  ['human approval', '', 'ready_for_human_review', 'done'],
+  ['normal completion', '', 'completed', 'done']
+]) test('unchanged delivery preserves ' + scenario + ' on refresh', async t => {
+  const { queueRequeue, queueHumanDecision, refreshTaskAcceptance } = await import('../lib/core.mjs');
+  const { root, task, options } = await fixture(t, `
+    await writeFile('report.txt', 'ok');
+    ${worker}
+    const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'Required-File: report.txt');
+  if (scenario === 'human approval') options.requiresHumanGate = true;
+  assert.equal((await runQueueOnce(root, options)).status, status);
+  if (scenario === 'operator requeue') await queueRequeue(root, 'q', task.id, { from:'done' });
+  if (scenario === 'human approval') await queueHumanDecision(root, 'q', task.id, { decision:'approve' });
+
+  const file = path.join(root, 'runtime/loops/q', subdir, task.id + '.json');
+  const before = JSON.parse(await readFile(file));
+  const refresh = () => refreshTaskAcceptance(root, { queue:'q', taskId:task.id });
+  for (let i = 0; i < 2; i++) {
+    await refresh();
+    const after = JSON.parse(await readFile(file));
+    assert.equal(after.status, before.status);
+    assert.equal(after.requeueGeneration, before.requeueGeneration);
+    assert.equal(after.humanApprovedAt, before.humanApprovedAt);
+  }
+  if (scenario === 'human approval') {
+    await rm(path.join(root, 'report.txt'));
+    assert.equal((await refresh()).status, 'needs_revision');
+  }
+});
+
+for (const [init, changed] of [[false, false], [true, false], [true, true]]) {
+  test(`first delivery with git init=${init} requires a content change (changed=${changed})`, async t => {
+    const { root, options } = await fixture(t, `
+      if (${init}) (await import('node:child_process')).execFileSync('git', ['init', '-q']);
+      if (${changed}) await writeFile('summary.txt', 'ok revised');
+      const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'create file summary.txt containing ok.');
+    await writeFile(path.join(root, 'summary.txt'), 'ok');
+    const result = await runQueueOnce(root, options);
+    if (init) await readFile(path.join(root, '.git/HEAD'));
+    assert.equal(result.status, changed ? 'completed' : 'needs_revision');
+    if (!changed) assert.match(JSON.stringify(result.run.acceptanceReviews), /no observed change/);
+  });
+}
+
+for (const declared of [false, true]) {
+  test(`refresh rejects added file claims after an initially ${declared ? 'nonempty' : 'empty'} list`, async t => {
+    const { refreshTaskAcceptance, taskRuntimeDirFor } = await import('../lib/core.mjs');
+    const { root, task, options } = await fixture(t, `
+      if (${declared}) await writeFile('real.txt', 'ok');
+      const fields = { status:'ready_for_acceptance', files_changed:${declared} ? ['real.txt'] : [] };`, 'Check the local result.');
+    assert.equal((await runQueueOnce(root, options)).status, 'completed');
+    const file = path.join(taskRuntimeDirFor(root, 'q', task.id), 'checkpoints/cp1.json');
+    const checkpoint = JSON.parse(await readFile(file));
+    checkpoint.files_changed.push('never-created.txt');
+    await writeFile(file, JSON.stringify(checkpoint));
+    const later = new Date(Date.now() + 2000);
+    await utimes(file, later, later);
+    const result = await refreshTaskAcceptance(root, { queue:'q', taskId:task.id });
+    assert.equal(result.status, 'needs_revision');
+  });
+}
+
 test('directory requests, punctuation in filenames and permission-only changes', async t => {
   for (const [request, action, expected] of [
     ['创建文件夹 reports', "await mkdir('reports')", 'completed'],

@@ -4,7 +4,7 @@
 // conversation's running work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -49,6 +49,40 @@ test('redelivery of a change request creates one draft per conversation and mess
   assert.equal((await f.queueFiles('inbox')).length, 1);
   assert.equal((await f.route(message, { ...conv, sourceAccount: 'other' })).id, 'CR-002');
   assert.equal((await f.route(message, { ...conv, sourceMessageId: 'new' })).id, 'CR-003');
+});
+
+test('redelivery resumes an incomplete change after a draft rules write failed', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const changes = path.join(f.root, 'runtime/loops/projects/p/changes');
+  const rules = path.join(changes, 'CR-001.rules.md');
+  await mkdir(rules, { recursive:true });
+  assert.equal((await f.route(message, conv)).action, 'change_refused');
+  const record = path.join(changes, 'CR-001.json');
+  assert.equal((await readJson(record)).draftTask, undefined);
+  await rmdir(rules);
+  const resumed = await f.route(message, conv);
+  assert.equal(resumed.action, 'change_requested');
+  assert.equal(resumed.id, 'CR-001');
+  assert.equal((await readJson(record)).draftTask.taskId, resumed.draftTaskId);
+  assert.equal((await f.route(message, conv)).action, 'duplicate_message');
+  assert.deepEqual(await f.queueFiles('inbox'), [resumed.draftTaskId + '.json']);
+  assert.deepEqual((await readdir(changes)).filter(name => name.endsWith('.json')), ['CR-001.json']);
+});
+
+test('redelivery rebinds an already published draft when the final record write was lost', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const first = await f.route(message, conv);
+  const file = 'runtime/loops/projects/p/changes/CR-001.json';
+  const { draftTask, ...incomplete } = await readJson(path.join(f.root, file));
+  await f.put(file, incomplete);
+  const name = first.draftTaskId + '.json';
+  await rename(path.join(f.root, 'runtime/loops/q/inbox', name), path.join(f.root, 'runtime/loops/q/active', name));
+  const replay = await f.route(message, conv);
+  assert.equal(replay.draftTaskId, first.draftTaskId);
+  assert.deepEqual((await readJson(path.join(f.root, file))).draftTask, draftTask);
+  assert.deepEqual(await f.queueFiles('inbox'), []);
 });
 
 // The drafting task "runs": it writes the proposal and finishes.
