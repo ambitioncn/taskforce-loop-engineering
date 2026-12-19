@@ -17,8 +17,8 @@ async function fixture(t, body) {
 const s=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')).checkpoint_schema;
 ${body}
 await writeFile(process.env.LOOP_CHECKPOINTS_DIR+'/'+s.checkpoint_id+'.json',JSON.stringify({...s,loop_run_id:process.env.LOOP_RUN_ID,sequence:Number(s.checkpoint_id.slice(2)),created_at:new Date().toISOString(),summary:'verified stage',verification:['stage-specific evidence '+s.checkpoint_id],blockers:[],risks:[],...fields}));`);
-  await enqueueTask(root,{queue:'q',title:'local stages',task:'Implement local stages',taskScope:'scoped_task'});
-  return {root,options:{queue:'q',dispatcher:`node '${worker}'`,checkpointPollMs:0,progressHeartbeatMs:0}};
+  const {task}=await enqueueTask(root,{queue:'q',title:'local stages',task:'Implement local stages',taskScope:'scoped_task'});
+  return {root,task,options:{queue:'q',dispatcher:`node '${worker}'`,checkpointPollMs:0,progressHeartbeatMs:0}};
 }
 
 test('annotated paths are rejected in the current run, not silently counted as idle',async t=>{
@@ -342,4 +342,34 @@ test('oversize ignored file cannot turn identical rewrites into progress', async
   assert.deepEqual(await changes(), []);
   await writeFile(small, 'b');
   assert.deepEqual(await changes(), ['small.out']);
+});
+
+test('ready checkpoints require meaningful evidence in every entry', async t => {
+  for (const verification of [['   '], [null], [{}], [{command:'test',outcome:'failed'}], [{command:' ',result:'passed'}], ['passed', false]]) {
+    const {root,options}=await fixture(t,`const fields={status:'ready_for_acceptance',verification:${JSON.stringify(verification)}};`);
+    const result=await runQueueOnce(root,options);
+    assert.equal(result.status,'needs_revision');
+    assert.match(JSON.stringify(result.run.acceptanceReviews),/verification_evidence/);
+  }
+});
+
+test('a claimed delivery needs runner evidence, including after acceptance refresh', async t => {
+  const {refreshTaskAcceptance,taskRuntimeDirFor}=await import('../lib/core.mjs');
+  for (const mode of ['missing','unchanged','rewrite','changed','new','deleted']) {
+    const {root,task,options}=await fixture(t,`
+      const mode='${mode}';
+      if (mode==='deleted') await unlink('output');
+      if (['rewrite','changed','new'].includes(mode)) await writeFile('output',mode==='rewrite'?'old':'new');
+      const fields={status:'ready_for_acceptance',files_changed:['output'],verification:['test -f output passed']};`);
+    if (!['missing','new'].includes(mode)) await writeFile(path.join(root,'output'),'old');
+    const result=await runQueueOnce(root,options);
+    if (['missing','unchanged','rewrite'].includes(mode)) {
+      assert.equal(result.status,'needs_revision',mode);
+      assert.match(JSON.stringify(result.run.acceptanceReviews),/files_changed/);
+      const later=new Date(Date.now()+2000);
+      await utimes(path.join(taskRuntimeDirFor(root,'q',task.id),'dev_plan.json'),later,later);
+      const refreshed=await refreshTaskAcceptance(root,{queue:'q',taskId:task.id});
+      assert.equal(refreshed.status,'needs_revision');
+    } else assert.equal(result.run.acceptanceReviews.accepted,1,mode);
+  }
 });

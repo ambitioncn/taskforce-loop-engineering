@@ -35,6 +35,7 @@ if (process.env.MOCK_NO_OUTPUT === '1') process.exit(0);
 if (process.env.MOCK_CHECKPOINT) {
   const fs = require('fs'); const path = require('path');
   const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE, 'utf8')); const s = plan.checkpoint_schema;
+  if (!Object.hasOwn(JSON.parse(process.env.MOCK_CHECKPOINT), 'files_changed')) fs.appendFileSync('README.md', 'fixed ' + s.checkpoint_id);
   fs.writeFileSync(path.join(process.env.LOOP_CHECKPOINTS_DIR, s.checkpoint_id + '.json'), JSON.stringify({ task_id: plan.task_id, checkpoint_id: s.checkpoint_id, milestone_id: s.milestone_id,
     revises_checkpoint_id: s.revises_checkpoint_id, sequence: Number(s.checkpoint_id.slice(2)), created_at: new Date().toISOString(), status: 'ready_for_acceptance', summary: 'fixed the typo',
     files_changed: ['README.md'], verification: ['checked README.md'], blockers: [], risks: [], deferred_gates: [], next_action: 'complete', ...JSON.parse(process.env.MOCK_CHECKPOINT) }));

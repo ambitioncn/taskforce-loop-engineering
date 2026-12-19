@@ -186,28 +186,29 @@ test('idle counts restart after any outcome that is not a continuation, and bad 
   assert.equal((await box.run()).status, 'project_in_progress', 'the first run after the answer is not a false idle stop');
 });
 
-test('idle is measured, not claimed: in git a run that changes nothing is idle whatever files_changed says', async () => {
+test('missing delivery claims require revision; no claims still use the idle budget', async () => {
   const { execFileSync } = await import('node:child_process');
-  // Claims a ledger it never writes, then "none": both are idle.
-  for (const claim of [['PROJECT_LEDGER.md'], ['none']]) {
-    const box = await setup(`() => ({ files_changed: [], project_completion: { status: 'in_progress' } })`);
+  // Claims a ledger it never writes, then "none": both are invalid. No claims is idle.
+  for (const claim of [['PROJECT_LEDGER.md'], ['none'], []]) {
+    const box = await setup(`() => ({ project_completion: { status: 'in_progress' } })`);
     // The fake worker would create claimed files; claim them only in the checkpoint here.
     await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", `files_changed: ${JSON.stringify(claim)}, verification`));
     const git = (...args) => execFileSync('git', args, { cwd: box.root, stdio: 'ignore' });
     git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
     await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
     await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-    const statuses = [];
-    for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-    assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], JSON.stringify(claim));
+    if (claim.length) assert.equal((await box.run()).status, 'needs_revision');
+    else {
+      const statuses = [];
+      for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+      assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review']);
+    }
   }
   // Without git, a claimed file that does not exist is not a change either.
   const box = await setup(`() => ({ project_completion: { status: 'in_progress' } })`);
   await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", "files_changed: ['none'], verification"));
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-  const statuses = [];
-  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], 'a plain nonexistent entry is not a change (the preflight flags it; review does not fail it)');
+  assert.equal((await box.run()).status, 'needs_revision');
 });
 
 test('a task stopped while waiting on an authorization raises its gate', async () => {
@@ -252,9 +253,9 @@ test('registered work outside the workspace counts by content rather than a clai
   git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
   await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-  const statuses = [];
-  for (let i = 0; i < 4; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
+  // Without registration the runner has no before-image for this claim.
+  assert.equal((await box.run()).status, 'needs_revision');
+  await enqueueTask(box.root, { queue: 'cq', title: 'registered project', task: PROJECT });
   // With the other repository registered, its content decides.
   const registered = [];
   for (let i = 0; i < 2; i += 1) registered.push((await box.run({ progress: { paths: [elsewhere] } })).status);
