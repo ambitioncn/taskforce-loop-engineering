@@ -181,13 +181,13 @@ export function dispatcherSource({ workerAgent, openclawBin, language, workerRun
     taskId: 'Task id', taskContract: 'Task contract', devPlan: 'Development plan', acceptancePlan: 'Acceptance plan',
     amendments: 'Live amendments', checkpoints: 'Checkpoints dir', missing: 'not provided', humanInput: "Answers a person gave to this task's questions (read them before continuing; they are authoritative)",
     reread: 'Before writing each checkpoint and before final completion, reread the live amendment file if it exists. Treat every recorded amendment as part of the task contract and acceptance criteria.',
-    finish: 'Write a checkpoint when possible. Include the latest amendment_version applied. Finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.'
+    finish: 'Write a checkpoint when possible. Copy the latest applied amendment_version and matching amendment_ack from the refreshed dev_plan.checkpoint_schema. Finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.'
   };
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { lifecycleHint } from ${JSON.stringify(new URL('../lib/task-lifecycle.mjs', import.meta.url).href)};
-import { contextWorkerInstructions, observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
+import { contextWorkerInstructions, observeOpenClawWorker, checkpointBaseline } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
 ${workerRuntime === 'claude-code' ? `import { runClaudeWorker } from ${JSON.stringify(new URL('../lib/claude-code-worker.mjs', import.meta.url).href)};\n` : ''}const task = JSON.parse(await readFile(process.env.LOOP_TASK_FILE, 'utf8'));
 const sessionGeneration = Number.parseInt(process.env.LOOP_SESSION_GENERATION || '0', 10) || 0;
 const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(language === 'zh'
@@ -212,13 +212,14 @@ const prompt = [${workerRuntime === 'claude-code' ? '\n  ' + JSON.stringify(lang
   ${JSON.stringify(labels.reread)},
   ${JSON.stringify(labels.finish)}
 ].join('\\n');
-${workerRuntime === 'claude-code' ? `// worker-runtime: claude-code\nprocess.exitCode = await runClaudeWorker({ prompt, cwd: process.cwd(), binary: ${JSON.stringify(claudeBin)}, env: { ...process.env, LOOP_CLAUDE_MODEL: ${JSON.stringify(claudeModel || '')} } });` : `const child = spawn(${JSON.stringify(openclawBin)}, [
+${workerRuntime === 'claude-code' ? `// worker-runtime: claude-code\nprocess.exitCode = await runClaudeWorker({ prompt, cwd: process.cwd(), binary: ${JSON.stringify(claudeBin)}, env: { ...process.env, LOOP_CLAUDE_MODEL: ${JSON.stringify(claudeModel || '')} } });` : `const baseline = await checkpointBaseline();
+const child = spawn(${JSON.stringify(openclawBin)}, [
   'agent', '--agent', ${JSON.stringify(workerAgent)},
   '--session-key', \`agent:\${${JSON.stringify(workerAgent)}}:loop-task-\${task.id}-g\${sessionGeneration}\`,
   // The agent's own limit follows the queue's timeoutMs (LOOP_TURN_TIMEOUT_MS).
   '--message', prompt, '--json', '--timeout', String(Math.max(60, Math.floor((Number(process.env.LOOP_TURN_TIMEOUT_MS) || 1800000) / 1000)))
 ], { cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-process.exitCode = await observeOpenClawWorker(child);`}
+process.exitCode = await observeOpenClawWorker(child, process.env, baseline);`}
 `;
 }
 

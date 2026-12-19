@@ -374,6 +374,51 @@ test('a claimed delivery needs runner evidence, including after acceptance refre
   }
 });
 
+test('a rewritten checkpoint is checked again even under its previous filename without a run id', async t => {
+  const { queueRequeue } = await import('../lib/core.mjs');
+  const { root, task, options } = await fixture(t, `
+    const fields = { status:'ready_for_acceptance', files_changed:[], loop_run_id:undefined };
+    if (s.checkpoint_id !== 'cp1') {
+      const file = process.env.LOOP_CHECKPOINTS_DIR + '/cp1.json';
+      const old = JSON.parse(await readFile(file));
+      await writeFile(file, JSON.stringify({ ...old, summary:'rechecked' }));
+      process.exit(0);
+    }`, 'Required-File: missing.txt');
+  assert.equal((await runQueueOnce(root, options)).status, 'needs_revision');
+  await queueRequeue(root, 'q', task.id);
+  const retry = await runQueueOnce(root, options);
+  assert.equal(retry.status, 'needs_revision');
+  assert.match(JSON.stringify(retry.run.acceptanceReviews), /Required file missing/);
+});
+
+test('refresh rechecks required files even when checkpoint and plan timestamps are unchanged', async t => {
+  const { refreshTaskAcceptance } = await import('../lib/core.mjs');
+  const { root, task, options } = await fixture(t, `await writeFile('C++.txt','ok');
+    const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'Required-File: C++.txt containing ok.');
+  assert.equal((await runQueueOnce(root, options)).status, 'completed');
+  const refresh = () => refreshTaskAcceptance(root, {queue:'q', taskId:task.id});
+  await writeFile(path.join(root, 'C++.txt'), 'bad');
+  assert.equal((await refresh()).status, 'needs_revision');
+  await writeFile(path.join(root, 'C++.txt'), 'ok');
+  assert.equal((await refresh()).status, 'completed');
+  await rm(path.join(root, 'C++.txt'));
+  assert.equal((await refresh()).status, 'needs_revision');
+});
+
+test('directory requests, punctuation in filenames and permission-only changes', async t => {
+  for (const [request, action, expected] of [
+    ['创建文件夹 reports', "await mkdir('reports')", 'completed'],
+    ['Required-File: C++.txt', "await writeFile('C','unrelated')", 'needs_revision'],
+    ['Required-File: build,final.txt', "await writeFile('build','unrelated')", 'needs_revision'],
+    ['create file report containing ok.', "await chmod('report', 0o755)", 'needs_revision']
+  ]) {
+    const { root, options } = await fixture(t, `const {chmod} = await import('node:fs/promises');
+      ${action}; const fields = { status:'ready_for_acceptance', files_changed:[] };`, request);
+    await writeFile(path.join(root, 'report'), 'ok', {mode:0o600});
+    assert.equal((await runQueueOnce(root, options)).status, expected, request);
+  }
+});
+
 test('explicit outputs cannot disappear from an empty worker declaration', async t => {
   for (const [request, write, accepted] of [
     ['create file report.txt', false, false],

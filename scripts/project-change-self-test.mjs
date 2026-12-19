@@ -31,10 +31,25 @@ async function workspace(t, { prdFile } = {}) {
   ].map((item) => ({ ...item, status: item.id === 'A' ? 'completed' : item.status })) });
   await put('docs/ledger.json', { status: 'in_progress', unmet: ['B', 'C'] });
   await put('docs/PRD.md', '# 商城 PRD\n\n## 1 范围\n登录、下单、积分。\n');
-  const route = (message, source = conv) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source });
+  // Different chat turns have different transport IDs. Pass a fixed
+  // source explicitly to simulate a redelivery.
+  let messageNumber = 0;
+  const route = (message, source = { ...conv, sourceMessageId: 'm' + ++messageNumber }) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source });
   const queueFiles = async (subdir) => (await readdir(path.join(root, 'runtime/loops/q', subdir)).catch(() => [])).filter((file) => file.endsWith('.json'));
   return { root, put, route, queueFiles };
 }
+
+test('redelivery of a change request creates one draft per conversation and message', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const pair = await Promise.all([f.route(message, conv), f.route(message, conv)]);
+  assert.deepEqual(pair.map(r => r.action).sort(), ['change_requested', 'duplicate_message']);
+  assert.equal(pair[0].draftTaskId, pair[1].draftTaskId);
+  assert.equal((await f.route(message, conv)).id, 'CR-001');
+  assert.equal((await f.queueFiles('inbox')).length, 1);
+  assert.equal((await f.route(message, { ...conv, sourceAccount: 'other' })).id, 'CR-002');
+  assert.equal((await f.route(message, { ...conv, sourceMessageId: 'new' })).id, 'CR-003');
+});
 
 // The drafting task "runs": it writes the proposal and finishes.
 async function draftFinishes(f, record, proposal) {

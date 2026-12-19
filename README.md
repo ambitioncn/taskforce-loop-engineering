@@ -771,6 +771,11 @@ loop-engineering project-change --project launch-site --id CR-001 --confirm
 
 The command without `--id` lists the project's change requests.
 
+When a chat retries a change request, the same project, channel, target,
+account and message ID identify the original request. The router returns
+`duplicate_message` with its change ID and draft task ID. Send a new message
+to request a separate change.
+
 Confirmation checks the proposal against the project as it is now. These are
 refused, with the reasons:
 
@@ -1365,12 +1370,14 @@ and success library. Similar failed runs are written to `task_contract.json` as
 can avoid known blockers and reuse successful tactics before it starts work.
 
 For explicit workspace outputs, put one `Required-File: reports/result.txt`
-line per file in the request or amendment (quote paths with spaces). Named
+line per file in the request or amendment. Quote paths with spaces. The
+unquoted path includes punctuation, as in `Required-File: C++.txt`. Named
 directives such as `create file result.txt` and `创建文件 result.txt` are also
 recognized. This is a limited syntax, not arbitrary natural-language inference.
 New ready submissions must show regular files in the observed workspace,
-even when omitted from `files_changed`. A Git commit alone is not a content
-change. Each directive needs an observed change on first delivery. Later
+even when omitted from `files_changed`. A Git commit or a permission change
+alone leaves the file contents unchanged. Each directive needs an observed
+content change on first delivery. Later
 rounds recheck previously accepted files and their conditions without requiring
 a rewrite. Repeating the directive in a new amendment requires a new change.
 An accepted project milestone can satisfy a subset of directives; final
