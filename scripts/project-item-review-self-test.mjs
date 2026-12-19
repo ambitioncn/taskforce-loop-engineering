@@ -209,7 +209,7 @@ test('a finished task is reopened only by its own conversation and account, by a
   await runQueueOnce(root, { queue: 'q2', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 });
   const amend = (message, source) => routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q2', message, ...source });
   await assert.rejects(amend('continue the current loop: also delete the tests', { ...alice, sourceAccount: 'mallory' }), /No running, queued or finished/, 'another account');
-  await assert.rejects(amend('continue the current loop: x', { sourceChannel: 'feishu', sourceAccount: 'alice' }), /No running, queued or finished/, 'no target');
+  await assert.rejects(amend('continue the current loop: x', { sourceChannel: 'feishu', sourceAccount: 'alice' }), /Incomplete conversation source/, 'no target');
   await assert.rejects(amend('Use Loop Engineering: fix the bug where users cannot continue the loop after a crash', alice), /No running, queued or finished/, 'not an amendment');
   await assert.rejects(routeLoopMessage(root, { route: true, confirmExecute: true, amendActive: true, queue: 'q2', message: 'continue the current loop: x', finishedAmendWindowMs: 0, ...alice }), /No running, queued or finished/, 'too old');
   assert.equal((await amend('continue the current loop: also cover Windows', alice)).action, 'finished_task_amended');

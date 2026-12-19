@@ -320,3 +320,32 @@ test('partial chat source or absent operator intent cannot retire waiting work',
   assert.deepEqual(await readGate(root, queue, gate), before);
   assert.deepEqual(await readdir(queueDir(root, queue, 'inbox')), []);
 });
+
+test('duplicate chat delivery is serialized, durable and account scoped', async () => {
+  const root = await tempRoot('dedup'), queue = 'q';
+  const opts = { queue, route: true, confirmExecute: true, sourceChannel: 'test', sourceTarget: 'owner',
+    sourceAccount: 'main', sourceMessageId: 'm1', message: 'Use Loop Engineering: prepare a task list' };
+  const results = await Promise.all(Array.from({ length: 5 }, () => routeLoopMessage(root, opts)));
+  assert.equal(results.filter(r => r.action === 'enqueued').length, 1);
+  assert.equal(results.filter(r => r.action === 'duplicate_message').length, 4);
+  assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
+  assert.equal((await routeLoopMessage(root, { ...opts, sourceAccount: 'other' })).action, 'enqueued');
+  assert.equal((await readdir(queueDir(root, queue, 'inbox'))).length, 2);
+});
+
+test('unknown owner or multiple eligible tasks cannot be stopped by chat', async () => {
+  for (const accounts of [[undefined], ['main', 'main']]) {
+    const root = await tempRoot('ambiguous'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const tasks = [];
+    for (const account of accounts) {
+      const { task, file } = await enqueueTask(root, { ...source, sourceAccount: account, queue, title: 'work', task: 'task' });
+      await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+      tasks.push(task);
+    }
+    const result = await routeLoopMessage(root, { ...source, sourceMessageId: 'replace', queue, route: true,
+      confirmExecute: true, message: '走 loop：替换当前任务：修复登录' });
+    assert.equal(result.action, accounts.length === 1 ? 'enqueued' : 'ambiguous_replacement');
+    for (const task of tasks) assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+  }
+});

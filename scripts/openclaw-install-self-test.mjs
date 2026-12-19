@@ -523,6 +523,7 @@ const rejectedRelay = await routeWithRelayFlag('走 loop：普通任务');
 if (rejectedRelay.code !== 2 || !rejectedRelay.stderr.includes('internal project relay marker')) throw new Error('internal enqueue flag accepted an unmarked task');
 const projectRelay = await routeWithRelayFlag('走 loop： [project-relay:relay-project/local-1] 本地任务');
 if (projectRelay.code !== 0) throw new Error(`project relay marker was rejected: ${projectRelay.stderr}`);
+assert.equal((await routeWithRelayFlag('走 loop： [project-relay:relay-project/local-1] 本地任务')).code, 0);
 const internalRelay = await routeWithRelayFlag('走 loop： [project-scout:abc123] 本地只读扫描');
 if (internalRelay.code !== 0) throw new Error(`internal relay enqueue failed: ${internalRelay.stderr}`);
 const inboxDir = path.join(root, 'runtime/loops/test-tasks/inbox');

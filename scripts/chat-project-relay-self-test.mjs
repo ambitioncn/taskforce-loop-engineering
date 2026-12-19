@@ -19,7 +19,8 @@ async function workspace(t, items, { autostart = true, projects = ['app'], ledge
     if (ledger) await writeFile(path.join(root, `state/${project}-ledger.json`), JSON.stringify(ledger));
     await writeFile(path.join(root, `state/${project}-backlog.json`), JSON.stringify({ items }));
   }
-  const route = (message, extra = {}) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source, ...extra });
+  let delivery = 0;
+  const route = (message, extra = {}) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source, sourceMessageId: 'm' + (++delivery), ...extra });
   const inbox = async () => Promise.all((await readdir(path.join(root, 'runtime/loops/q/inbox')).catch(() => [])).map(async (f) => JSON.parse(await readFile(path.join(root, 'runtime/loops/q/inbox', f), 'utf8'))));
   return { root, route, inbox };
 }
@@ -114,7 +115,7 @@ test('short new work, refusals and questions are not taken for "continue"', asyn
   assert.equal(continueProjectRequest('continue a project', spec, list), null, '"a" is not an item and not the project');
 });
 
-test('"continue" replaces this conversation\'s broad tasks with the item; others are left alone; a waiting question is pointed to', async (t) => {
+test('"continue" preserves multiple broad tasks; others are left alone; a waiting question is pointed to', async (t) => {
   const { enqueueTask } = await import('../lib/core.mjs');
   const { root, route, inbox } = await workspace(t, items);
   // This conversation's broad project tasks: one running, one queued that never ran.
@@ -125,12 +126,12 @@ test('"continue" replaces this conversation\'s broad tasks with the item; others
   // An unrelated task of the same conversation (another project, nothing).
   const unrelated = await enqueueTask(root, { queue: 'q', title: 'essay', task: 'write an essay', ...source });
   const replaced = await route('走 loop：替换当前任务：继续项目');
-  assert.equal(replaced.action, 'project_item_started', JSON.stringify(replaced));
-  assert.equal(replaced.itemId, 'login');
-  assert.deepEqual(new Set(replaced.replacedTaskIds), new Set([running.task.id, queued.task.id]));
+  assert.equal(replaced.action, 'project_already_running');
   const left = await inbox();
-  assert.ok(left.some((task) => task.id === unrelated.task.id), 'the unrelated task is untouched');
-  assert.equal(left.find((task) => task.backlogItemId === 'login')?.supersedesTaskId !== undefined, true);
+  assert.ok(left.some(task => task.id === unrelated.task.id));
+  assert.ok(left.some(task => task.id === queued.task.id));
+  assert.ok(!left.some(task => task.backlogItemId === 'login'));
+  await assert.rejects(readFile(path.join(root, 'runtime/loops/q/tasks', running.task.id, 'supersede_request.json')), { code: 'ENOENT' });
   // Another conversation's project task is left alone.
   const other = await route('走 loop：继续项目 app', { sourceTarget: 'chat:2' });
   assert.equal(other.action, 'project_already_running');

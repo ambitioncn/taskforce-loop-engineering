@@ -324,3 +324,22 @@ test('ignored claims count actual edits, not recent writes, touches or identical
   await writeFile(file, 'two');
   assert.deepEqual(await changes(), ['work.txt']);
 });
+
+test('oversize ignored file cannot turn identical rewrites into progress', async t => {
+  const { observeWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const { truncate } = await import('node:fs/promises');
+  const root = await mkdtemp(path.join(tmpdir(), 'ignored-large-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  await writeFile(path.join(root, '.gitignore'), '*.out\n');
+  const big = path.join(root, 'big.out'), small = path.join(root, 'small.out');
+  await writeFile(big, '');
+  await truncate(big, 33 * 1024 * 1024);
+  await writeFile(small, 'a');
+  const before = await observeWork(root);
+  const changes = async () => claimedChanges(root, ['big.out', 'small.out'], before, await observeWork(root), { runStartedMs: 0 });
+  await writeFile(small, 'a');
+  assert.deepEqual(await changes(), []);
+  await writeFile(small, 'b');
+  assert.deepEqual(await changes(), ['small.out']);
+});
