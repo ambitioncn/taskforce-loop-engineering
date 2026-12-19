@@ -1367,7 +1367,17 @@ directives such as `create file result.txt` and `创建文件 result.txt` are al
 recognized. This is a limited syntax, not arbitrary natural-language inference.
 New ready submissions must show regular files in the observed workspace,
 even when omitted from `files_changed`. A Git commit alone is not a content
-change. Use a registered independent outcome check to verify business behavior.
+change. Each directive needs an observed change on first delivery. Later
+rounds recheck previously accepted files and their conditions without requiring
+a rewrite. Repeating the directive in a new amendment requires a new change.
+Only list files actually changed this round in `files_changed`.
+
+For a case-sensitive literal substring, end the line with e.g. `create file
+offline containing ok.` (optional final period). The token must be 1–128 ASCII
+letters, digits, underscores or hyphens; unsupported inline `containing`
+clauses and files over 1 MiB fail this check. No regex or shell expansion is
+performed. Checkpoint commands are evidence only, never executed by this check.
+Use a registered independent outcome check to verify business behavior.
 Verification strings reporting failure or nonzero exit codes are rejected;
 prefer structured receipts such as `{"command":"npm test","outcome":"passed","exitCode":0}`.
 

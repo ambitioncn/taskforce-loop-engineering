@@ -441,7 +441,7 @@ for (const fault of ['latest.json', 'dev_plan.json', 'receipt']) {
   });
 }
 
-for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) {
+for (const claim of ['live', 'interrupted', 'deleted', 'wrong', 'empty', 'falseClaim', 1, 99, 1.5, 'Infinity', '1', true]) {
   const fault = claim !== 'live';
   test('completion covers late amendment exactly once: ' + JSON.stringify(claim), async () => {
     const { runQueueOnce } = await import('../lib/core.mjs');
@@ -449,7 +449,7 @@ for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) 
     const { syncBuiltinESMExports } = await import('node:module');
     const root = await tempRoot('late'), queue = 'q';
     const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
-    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Update README and verify' });
+    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Create file initial.txt' });
     const dir = taskRuntimeDirFor(root, queue, task.id);
     const record = path.join(dir, 'amendments', '0001.json');
     await writeFile(path.join(root, 'worker.mjs'), `
@@ -459,10 +459,13 @@ for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) 
       const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE));
       const version = plan.amendment_version ?? 0, id = plan.checkpoint_schema.checkpoint_id;
       fs.appendFileSync('runs', String(version));
-      if (version === 1 && plan.supplemental_instructions.some(x => x.includes('offline mode'))) fs.appendFileSync('offline', 'ok');
+      const scenario = ${JSON.stringify(claim)};
+      if (!version || scenario === 'live') fs.writeFileSync('initial.txt', 'first');
+      if (version && scenario === 'deleted') fs.unlinkSync('initial.txt');
+      if (version === 1 && plan.supplemental_instructions.some(x => x.includes('offline mode'))) fs.writeFileSync('offline', scenario === 'wrong' ? 'wrong' : scenario === 'empty' ? '' : 'ok');
       fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({
         checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'readme complete',
-        files_changed: ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done',
+        files_changed: scenario === 'falseClaim' && version ? ['initial.txt'] : ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done',
         amendment_version: version || ${JSON.stringify(['live','interrupted'].includes(claim) ? 0 : claim)},
         amendment_ack: plan.checkpoint_schema.amendment_ack
       }));
@@ -472,7 +475,7 @@ for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) 
     for (let i = 0; i < 150 && !await exists(path.join(root, 'started')); i++) await new Promise(r => setTimeout(r, 30));
     assert.ok(await exists(path.join(root, 'started')));
     const amend = () => routeLoopMessage(root, { ...source, queue, route: true, confirmExecute: true, amendActive: true,
-      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode.' });
+      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode and create file offline containing ok.' });
     const original = fs.rename;
     try {
       if (fault) {
@@ -495,7 +498,15 @@ for (const claim of ['live', 'interrupted', 1, 99, 1.5, 'Infinity', '1', true]) 
       assert.equal(first.run.finalJudgement.outcome, 'project_in_progress');
       assert.deepEqual(await where(root, queue, task.id), ['inbox']);
       assert.equal(await exists(path.join(root, 'offline')), false);
-      assert.equal((await tick()).status, 'completed');
+      const second = await tick();
+      if (['deleted', 'wrong', 'empty', 'falseClaim'].includes(claim)) {
+        assert.equal(second.status, 'needs_revision');
+        assert.match(JSON.stringify(second.run.acceptanceReviews), claim === 'deleted' ? /Required file missing/ :
+          claim === 'falseClaim' ? /no observed change/ : /lacks required literal/);
+        return;
+      }
+      assert.equal(second.status, 'completed');
+      assert.equal(await readFile(path.join(root, 'initial.txt'), 'utf8'), 'first');
     }
     assert.equal((await amend()).action, 'duplicate_message');
     assert.equal((await tick()).status, 'empty');

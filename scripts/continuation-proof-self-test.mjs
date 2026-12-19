@@ -393,6 +393,8 @@ test('explicit outputs cannot disappear from an empty worker declaration', async
 
 test('a failure cannot be counted as verification just because it is text', async t => {
   for (const [item, accepted] of [
+    ['npm test exited with status 1',false], ['npm test exited with status 0',true],
+    [{command:'test',outcome:'passed',exit_status:2},false],
     ['npm test: FAILED, exit code 1',false], ['exit code 2',false], ['测试失败',false],
     [{command:'test',outcome:'passed',exitCode:1},false], ['12 passed, 0 failed',true]
   ]) {
@@ -421,5 +423,20 @@ test('committing existing dirty bytes is not delivery or progress; new bytes are
     const after=await observeWork(root);
     assert.equal((await unchangedClaims(root,['report'],before,after)).length,changed?0:1);
     assert.deepEqual(await claimedChanges(root,['report'],before,after),changed?['report']:[]);
+  }
+});
+
+test('initial delivery needs a change even with correct existing bytes; literals are bounded data', async t => {
+  for (const [literal, content, accepted] of [
+    ['ok', 'ok', false], ['ok', 'oldok', true], ['ok', 'OK', false],
+    ['.*', 'changed', false], ['ok', 'ok'.repeat(524289), false]
+  ]) {
+    const {root,options} = await fixture(t,`
+      await writeFile('offline',await readFile('input'));
+      const fields={status:'ready_for_acceptance',files_changed:[]};`, 'Create file offline containing ' + literal);
+    await writeFile(path.join(root,'offline'),'ok');
+    await writeFile(path.join(root,'input'),content);
+    const result = await runQueueOnce(root,options);
+    assert.equal(result.run.acceptanceReviews.accepted,Number(accepted),literal);
   }
 });
