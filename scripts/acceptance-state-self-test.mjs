@@ -1139,3 +1139,25 @@ for (const [reason, request, worker] of [
   assert.equal((await current.queueRevisionPlan(root, queue, task.id)).revisionDigest, plan.revisionDigest);
   assert.equal((await readdir(path.join(root, 'runtime/loops/q/inbox'))).length, 1);
 });
+
+test('delivery receipt follows the current workspace after requeue into a worktree', async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt');
+  const x = access(root, task.id);
+  await writeFile(path.join(root, '.gitignore'), 'runtime/\nworker.mjs\n');
+  for (const args of [['init', '-q'], ['add', '.gitignore'], ['commit', '-qm', 'initial']]) {
+    const git = spawnSync('git', ['-C', root, '-c', 'user.email=a@b', '-c', 'user.name=test', ...args]);
+    assert.equal(git.status, 0, String(git.stderr));
+  }
+  assert.equal((await run(delivery)).status, 'completed');
+  await current.queueRequeue(root, queue, task.id, { from: 'done' });
+  const result = await run("fs.writeFileSync('report.txt','worktree delivery');", {
+    dispatcher: `node '${path.join(root, 'worker.mjs')}'`, worktree: { enabled: true }, requiresHumanGate: true
+  });
+  assert.equal(result.status, 'ready_for_human_review');
+  const { artifact } = await x.approve();
+  assert.equal(artifact.delivery_digests['report.txt'], createHash('sha256').update('worktree delivery').digest('hex'));
+  await writeFile(path.join(root, 'report.txt'), 'unrelated earlier workspace');
+  assert.equal((await x.refresh()).status, 'completed');
+  await writeFile(path.resolve(root, result.run.worktree.path, 'report.txt'), 'new version');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
