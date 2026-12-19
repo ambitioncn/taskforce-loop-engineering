@@ -771,6 +771,17 @@ loop-engineering project-change --project launch-site --id CR-001 --confirm
 
 The command without `--id` lists the project's change requests.
 
+When a chat retries a change request, the same project, channel, target,
+account and message ID identify the original request. The router returns
+`duplicate_message` with its change ID and draft task ID. If registration
+was interrupted, retrying resumes the same request and reuses any matching
+draft already in the queue. The change record saves the original draft
+queue before publication, so a retry through a different queue can find
+the same draft even after project routing changes. Send a new message to
+request a separate change. The router checks the original receipt before
+selecting a new queue. Adding another auto-start queue does not make
+redelivery of a known request ambiguous.
+
 Confirmation checks the proposal against the project as it is now. These are
 refused, with the reasons:
 
@@ -1142,8 +1153,19 @@ A gate closes whenever its task stops waiting on the person: `queue-cancel`
 `--include-active`), `queue-requeue` from any directory, `queue-wait-resume`,
 `queue-human-decision --decision approve`, `queue-acceptance-refresh` or a run
 moving the task to done/ or inbox/, and `route-message --supersede-active`
-from the same conversation and account, or the CLI (which also supersedes an
-answered task no run has started yet). A late reply
+from the local operator CLI without chat metadata (which also supersedes an
+answered task no run has started yet). Chat requests append by default, even
+from legacy wrappers. Only an explicit prefix such as
+`Use Loop Engineering: Replace current loop: <task>` or
+`走 loop：替换当前任务：<任务>` requests replacement of eligible work in
+the same conversation. Waiting gates still require separate resolution. Chat replacement requires a
+nonblank channel, target, account and message ID. A source-free direct
+`routeLoopMessage` call must set `localOperator: true` explicitly to use
+`supersedeActive`; the local CLI does this for `--supersede-active`.
+Partial chat metadata never enables operator replacement. Conflicts
+(`ambiguous_replacement` or `replacement_pending`) consume the message ID:
+send a new message after choosing a target. A committed receipt prevents
+recovery of a leftover intent from undoing a later operator requeue. A late reply
 then gets `gate_not_waiting`; a reply to a gate whose task was canceled gets
 `task_canceled`, one whose task is done gets `task_finished` and one whose
 task is gone gets `task_missing`, and none of them requeues the task. A notify
@@ -1353,6 +1375,83 @@ and success library. Similar failed runs are written to `task_contract.json` as
 `success_pattern_matches`. The contract also carries guidance so the dispatcher
 can avoid known blockers and reuse successful tactics before it starts work.
 
+For explicit workspace outputs, put one `Required-File: reports/result.txt`
+line per file in the request or amendment. Quote paths with spaces. The
+unquoted path includes punctuation, as in `Required-File: C++.txt`. Named
+directives such as `create file result.txt` and `创建文件 result.txt` are also
+recognized. This is a limited syntax, not arbitrary natural-language inference.
+New ready submissions must show regular files in the observed workspace,
+even when omitted from `files_changed`. A Git commit or a permission change
+alone leaves the file contents unchanged. Each directive needs an observed
+content change on first delivery. Later
+rounds recheck previously accepted files and their conditions without requiring
+a rewrite. Repeating the directive in a new amendment requires a new change.
+An accepted project milestone can satisfy a subset of directives; final
+acceptance rechecks all of them. Changing ignore rules or force-adding
+identical bytes is not a delivery. An acceptance refresh checks current
+files against the directives and runner evidence: editing a summary cannot
+replace a missing observation. Run a new checkpoint to show the change.
+Only list files actually changed this round in `files_changed`. The runner
+records even an empty list so later edits cannot add unobserved changes.
+When a run initializes Git, the runner compares file contents using the same
+workspace snapshot method it used before dispatch. The default non-Git
+snapshot includes explicitly required files under `dist/` within the same
+size limits, without scanning the whole build directory.
+
+Acceptance refresh and ordinary approval use the same current judgement.
+The runner compares plan content and checkpoint digests, so saving identical
+plans preserves failed dispatches, pending retries, requeues and approvals.
+A refresh cannot replace a failed dispatch or consume a pending rerun.
+Only the current automatically continuing batch can be rejudged in the
+inbox. Operator requeues and replies to authorization gates wait for a
+new dispatch. A stopped batch retains its assigned checkpoint separately
+from the marker used for automatic continuation, including after upgrade.
+Required files are checked again during human review, including when the
+operator approves directly. If a delivery fails review after approval, the
+old decision is archived. Restore the file, refresh and approve the corrected
+delivery without `--force`.
+
+The run record retains the dispatch outcome, review requirements and
+integrity findings independently of `final_judgement.json`. Losing that
+file cannot turn a failed run into a successful dispatch. Removing the
+last checkpoint invalidates a previously completed delivery. Restoring
+the evidence leaves any independent review or operator approval due.
+An item reviewer must record a verdict for its submission before the
+review task can pass. Refresh checks the current submission and owner
+decision for a bound item even if the checkpoint bytes have not changed.
+An outstanding authorization that stopped a run stays blocked until
+resolved. An ordinary approval cannot override it or failed verification.
+Before notification, refresh can recognize a matching authorization with
+a nonempty `authority_ref` in the corrected checkpoint or a later one.
+Deleting the request does not grant authorization. Once a gate is raised,
+use `queue-human-input-resolve` to answer it. An external condition also
+requires verified `queue-wait-resume`. The two events can arrive in either
+order, and refresh alone never resumes a parked task.
+An ordinary question may still be superseded by a newer
+checkpoint for the same milestone. A historical review requirement cannot
+make an unfinished item with a missing or rejected submission approvable.
+
+An ordinary approval records the run path and the digest of the plans
+and checkpoints reviewed at approval time. Rebuilding a lost judgement
+uses this receipt, so rolling back to an earlier checkpoint requires a
+fresh approval. For older decisions, refresh checks the last judgement
+digest when available. For runs predating combined digests, migration
+requires a matching decision, reproducible plans and the original
+checkpoint digests. If the evidence cannot be matched, review it again.
+A review requested during refresh stays bound to that run on the queue
+task, even if the judgement is lost or a prior receipt is archived.
+Refreshing a judgement made under older rules rechecks its evidence,
+including negated counters such as `Tests not passed: 1`.
+
+For a case-sensitive literal substring, end the line with e.g. `create file
+offline containing ok.` (optional final period). The token must be 1–128 ASCII
+letters, digits, underscores or hyphens; unsupported inline `containing`
+clauses and files over 1 MiB fail this check. No regex or shell expansion is
+performed. Checkpoint commands are evidence only, never executed by this check.
+Use a registered independent outcome check to verify business behavior.
+Verification rejects failed TAP results such as `not ok 1 - smoke` and
+nonzero exit codes even with leading zeros. Prefer structured receipts such as `{"command":"npm test","outcome":"passed","exitCode":0}`.
+
 Acceptance review includes a deterministic multi-critic baseline. Each
 checkpoint review writes `critic_reviews` for correctness, safety, regression,
 and domain/risk coverage. These critics are intentionally local and conservative
@@ -1419,12 +1518,20 @@ also writes `human_revision_request.json`, and `--enqueue-revision` can create
 the next queued revision task from that feedback.
 
 `queue-revision-plan` is the read-only preview for a failed task whose final
-judgement is `needs_revision`. It reads the same `revision_request.json`, builds
+judgement is `needs_revision`. It reads the current request, builds
 the next task body, runs `revisionStrategyDiff`, and reports the revision guard
 decision without writing to the queue. `queue-revision-next` uses the same plan
 path, then creates the fresh queued task when the guard allows it. Both commands
 can also use `human_revision_request.json` after a human `request_changes`
-decision.
+decision. After acceptance refresh, `refreshed_revision_request.json`
+describes any remaining failure. The original run keeps its own request.
+A completed task cannot start a revision for a superseded failure.
+New saved plans bind the source run, decision, evidence and goals.
+Applying a stale plan requires a new preview even with `--force`.
+This includes saved plans for a local run that predate `revisionDigest`.
+If an older refresh left goals from a previous failure, run
+`queue-acceptance-refresh` before regenerating the preview. Refresh
+rebuilds the current request without modifying the original run's goals.
 Pass `--output plan.json` or `--output plan.md` to save one preview artifact, or
 pass `--output-dir` to write both
 `runtime/loops/<queue>/revision-plans/<source-task-id>.json` and `.md` with a
@@ -1664,7 +1771,15 @@ queue-only wording still creates ordinary queued work. `Continue the current
 loop with this amendment: ...` uses the amendment path instead: it keeps the same task and worker session,
 writes `amendments/NNNN.json`, increments `amendment_version` in the task
 contract, acceptance plan, and dev plan, and requires the worker to reread the
-latest amendment before each checkpoint and final completion. Both commands use a lease lock so overlapping ticks do not process the same
+latest amendment before each checkpoint and final completion. After applying
+the instruction, copy the exact integer `amendment_version` and matching
+`amendment_ack` from the refreshed dev plan's `checkpoint_schema`. The ack
+binds the checkpoint to a published amendment, not proof of the work itself:
+verification evidence is still required. Legacy amendments without an ack
+retain integer-version confirmation. If a new amendment arrives after a
+checkpoint but before exit, otherwise accepted work continues once for
+that new version. This does not override a human gate. An unconfirmed
+version on the next run still requires review. Both commands use a lease lock so overlapping ticks do not process the same
 task. A task left in `active/` by a runner that died is requeued when the next
 runner takes the lock, up to `retry.orphanRecoveryMaxAttempts` (default 3)
 times, then moved to `failed/` as `orphan_recovery_exhausted`. `staleActiveMs`

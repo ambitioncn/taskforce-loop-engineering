@@ -224,7 +224,7 @@ test('route --supersede-active supersedes a task whose reply was recorded just b
   const task = await blockedTask(root, queue, 'job');
   await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   assert.equal((await resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' })).outcome, 'resolved_and_requeued');
-  const routed = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：换个任务' });
+  const routed = await routeLoopMessage(root, { route: true, confirmExecute: true, localOperator: true, supersedeActive: true, queue, message: '走 loop：换个任务' });
   assert.equal(routed.supersededTaskId, task.id);
   assert.deepEqual(await where(root, queue, task.id), ['canceled']);
   assert.deepEqual(await readdir(queueDir(root, queue, 'inbox')), [`${routed.task.id}.json`]);
@@ -234,7 +234,7 @@ test('route --supersede-active leaves a queued task that is not an unstarted ans
   const root = await tempRoot('route-queued');
   const queue = 'shared';
   const { task } = await enqueueTask(root, { queue, title: 'plain', task: 'plain', ...source });
-  const routed = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：换个任务' });
+  const routed = await routeLoopMessage(root, { route: true, confirmExecute: true, localOperator: true, supersedeActive: true, queue, message: '走 loop：换个任务' });
   assert.equal(routed.action, 'enqueued');
   assert.deepEqual(await where(root, queue, task.id), ['inbox']);
 });

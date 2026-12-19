@@ -54,7 +54,8 @@ test('a chat request does not supersede another conversation\'s task; it queues 
   assert.equal(bob.action, 'enqueued', 'queued, not superseding');
   assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/waiting')), ['alice-task.json'], "alice's task still waits for her answer");
   const again = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', message: 'Use Loop Engineering: rewrite the README, then verify', ...alice });
-  assert.equal(again.action, 'supersede_requested', 'her own new request still replaces it');
+  assert.equal(again.action, 'enqueued', 'even the owner must resolve a waiting gate separately');
+  assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/waiting')), ['alice-task.json']);
 });
 
 test('a request that queues behind another conversation\'s running task says so', async () => {

@@ -19,7 +19,8 @@ async function workspace(t, items, { autostart = true, projects = ['app'], ledge
     if (ledger) await writeFile(path.join(root, `state/${project}-ledger.json`), JSON.stringify(ledger));
     await writeFile(path.join(root, `state/${project}-backlog.json`), JSON.stringify({ items }));
   }
-  const route = (message, extra = {}) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source, ...extra });
+  let delivery = 0;
+  const route = (message, extra = {}) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source, sourceMessageId: 'm' + (++delivery), ...extra });
   const inbox = async () => Promise.all((await readdir(path.join(root, 'runtime/loops/q/inbox')).catch(() => [])).map(async (f) => JSON.parse(await readFile(path.join(root, 'runtime/loops/q/inbox', f), 'utf8'))));
   return { root, route, inbox };
 }
@@ -114,7 +115,7 @@ test('short new work, refusals and questions are not taken for "continue"', asyn
   assert.equal(continueProjectRequest('continue a project', spec, list), null, '"a" is not an item and not the project');
 });
 
-test('"continue" replaces this conversation\'s broad tasks with the item; others are left alone; a waiting question is pointed to', async (t) => {
+test('"continue" preserves multiple broad tasks; others are left alone; a waiting question is pointed to', async (t) => {
   const { enqueueTask } = await import('../lib/core.mjs');
   const { root, route, inbox } = await workspace(t, items);
   // This conversation's broad project tasks: one running, one queued that never ran.
@@ -124,13 +125,13 @@ test('"continue" replaces this conversation\'s broad tasks with the item; others
   const queued = await enqueueTask(root, { queue: 'q', title: 'broad 2', task: 'more on app', projectId: 'app', ...source });
   // An unrelated task of the same conversation (another project, nothing).
   const unrelated = await enqueueTask(root, { queue: 'q', title: 'essay', task: 'write an essay', ...source });
-  const replaced = await route('走 loop：继续项目');
-  assert.equal(replaced.action, 'project_item_started', JSON.stringify(replaced));
-  assert.equal(replaced.itemId, 'login');
-  assert.deepEqual(new Set(replaced.replacedTaskIds), new Set([running.task.id, queued.task.id]));
+  const replaced = await route('走 loop：替换当前任务：继续项目');
+  assert.equal(replaced.action, 'project_already_running');
   const left = await inbox();
-  assert.ok(left.some((task) => task.id === unrelated.task.id), 'the unrelated task is untouched');
-  assert.equal(left.find((task) => task.backlogItemId === 'login')?.supersedesTaskId !== undefined, true);
+  assert.ok(left.some(task => task.id === unrelated.task.id));
+  assert.ok(left.some(task => task.id === queued.task.id));
+  assert.ok(!left.some(task => task.backlogItemId === 'login'));
+  await assert.rejects(readFile(path.join(root, 'runtime/loops/q/tasks', running.task.id, 'supersede_request.json')), { code: 'ENOENT' });
   // Another conversation's project task is left alone.
   const other = await route('走 loop：继续项目 app', { sourceTarget: 'chat:2' });
   assert.equal(other.action, 'project_already_running');
@@ -155,7 +156,8 @@ test('an unreadable task file does not break routing; concurrent continues over 
   const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
   await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
   await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
-  const results = await Promise.all([1, 2, 3].map((n) => route2('走 loop：继续项目 app', { sourceMessageId: 'c' + n })));
+  assert.equal((await route2('走 loop：继续项目 app')).action, 'project_already_running');
+  const results = await Promise.all([1, 2, 3].map((n) => route2('走 loop：替换当前任务：继续项目 app', { sourceMessageId: 'c' + n })));
   assert.equal(results.filter((r) => r.action === 'project_item_started').length, 1, JSON.stringify(results.map((r) => r.action)));
   const queued = await inbox2();
   assert.equal(queued.filter((task) => task.backlogItemId === 'login').length, 1);
@@ -177,7 +179,7 @@ test('a replaced task\'s notice says the item took over; without --supersede-act
   // Routed without --supersede-active: the broad task stays, nothing new starts.
   const kept = await route('走 loop：继续项目 app', { supersedeActive: false });
   assert.equal(kept.action, 'project_already_running');
-  const started = await route('走 loop：继续项目 app');
+  const started = await route('走 loop：替换当前任务：继续项目 app');
   assert.equal(started.action, 'project_item_started');
   assert.deepEqual(started.replacedTaskIds, [broad.task.id]);
   const canceled = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/canceled', path.basename(broad.file)), 'utf8'));
@@ -209,8 +211,44 @@ test('a dangling task file does not break "continue"; a stopped broad task\'s re
   const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
   await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
   await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
-  const replaced = await route2('走 loop：继续项目 app');
+  const replaced = await route2('走 loop：替换当前任务：继续项目 app');
   const stop = JSON.parse(await readFile(path.join(root2, 'runtime/loops/q/tasks', broad.task.id, 'supersede_request.json'), 'utf8'));
   assert.equal(stop.kind, 'replaced');
   assert.equal(stop.replacementTaskId, replaced.taskId);
+});
+
+test('relay retries failed stop publication before marking the active task canceled', async t => {
+  const { enqueueTask, runQueueOnce } = await import('../lib/core.mjs');
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { existsSync } = await import('node:fs');
+  const { root, route, inbox } = await workspace(t, items);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
+  const q = path.join(root, 'runtime/loops/q');
+  const stop = path.join(q, 'tasks', task.id, 'supersede_request.json');
+  await writeFile(path.join(root, 'worker.mjs'), "import fs from 'node:fs';fs.writeFileSync('started','1');setTimeout(()=>fs.writeFileSync('unexpected','1'),4000)");
+  const running = runQueueOnce(root, { queue: 'q', dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0, timeoutMs: 12000 });
+  for (let i = 0; i < 150 && !existsSync(path.join(root, 'started')); i++) await new Promise(r => setTimeout(r, 30));
+  assert.ok(existsSync(path.join(root, 'started')));
+  const go = () => route('走 loop：替换当前任务：继续项目 app', { sourceMessageId: 'relay-stop' });
+  const original = fs.rename;
+  try {
+    fs.rename = async (a, b) => {
+      if (b === stop) throw new Error('simulated stop write failure');
+      return original(a, b);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(go(), /simulated stop write failure/);
+    assert.ok(existsSync(path.join(q, 'active', task.id + '.json')));
+  } finally {
+    fs.rename = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal((await go()).action, 'duplicate_message');
+  const outcome = await running;
+  assert.equal(outcome.status, 'superseded');
+  assert.equal(existsSync(path.join(root, 'unexpected')), false);
+  const queued = await inbox();
+  assert.equal(queued.length, 1);
+  assert.equal(JSON.parse(await readFile(stop, 'utf8')).replacementTaskId, queued[0].id);
 });

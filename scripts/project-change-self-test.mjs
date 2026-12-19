@@ -4,7 +4,7 @@
 // conversation's running work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -31,10 +31,117 @@ async function workspace(t, { prdFile } = {}) {
   ].map((item) => ({ ...item, status: item.id === 'A' ? 'completed' : item.status })) });
   await put('docs/ledger.json', { status: 'in_progress', unmet: ['B', 'C'] });
   await put('docs/PRD.md', '# 商城 PRD\n\n## 1 范围\n登录、下单、积分。\n');
-  const route = (message, source = conv) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source });
+  // Different chat turns have different transport IDs. Pass a fixed
+  // source explicitly to simulate a redelivery.
+  let messageNumber = 0;
+  const route = (message, source = { ...conv, sourceMessageId: 'm' + ++messageNumber }) => routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, supersedeActive: true, message, ...source });
   const queueFiles = async (subdir) => (await readdir(path.join(root, 'runtime/loops/q', subdir)).catch(() => [])).filter((file) => file.endsWith('.json'));
   return { root, put, route, queueFiles };
 }
+
+test('redelivery of a change request creates one draft per conversation and message', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const pair = await Promise.all([f.route(message, conv), f.route(message, conv)]);
+  assert.deepEqual(pair.map(r => r.action).sort(), ['change_requested', 'duplicate_message']);
+  assert.equal(pair[0].draftTaskId, pair[1].draftTaskId);
+  assert.equal((await f.route(message, conv)).id, 'CR-001');
+  assert.equal((await f.queueFiles('inbox')).length, 1);
+  assert.equal((await f.route(message, { ...conv, sourceAccount: 'other' })).id, 'CR-002');
+  assert.equal((await f.route(message, { ...conv, sourceMessageId: 'new' })).id, 'CR-003');
+});
+
+test('redelivery resumes an incomplete change after a draft rules write failed', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const changes = path.join(f.root, 'runtime/loops/projects/p/changes');
+  const rules = path.join(changes, 'CR-001.rules.md');
+  await mkdir(rules, { recursive:true });
+  assert.equal((await f.route(message, conv)).action, 'change_refused');
+  const record = path.join(changes, 'CR-001.json');
+  assert.equal((await readJson(record)).draftTask, undefined);
+  await rmdir(rules);
+  const resumed = await f.route(message, conv);
+  assert.equal(resumed.action, 'change_requested');
+  assert.equal(resumed.id, 'CR-001');
+  assert.equal((await readJson(record)).draftTask.taskId, resumed.draftTaskId);
+  assert.equal((await f.route(message, conv)).action, 'duplicate_message');
+  assert.deepEqual(await f.queueFiles('inbox'), [resumed.draftTaskId + '.json']);
+  assert.deepEqual((await readdir(changes)).filter(name => name.endsWith('.json')), ['CR-001.json']);
+});
+
+test('redelivery rebinds an already published draft when the final record write was lost', async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const first = await f.route(message, conv);
+  const file = 'runtime/loops/projects/p/changes/CR-001.json';
+  const { draftTask, ...incomplete } = await readJson(path.join(f.root, file));
+  await f.put(file, incomplete);
+  const name = first.draftTaskId + '.json';
+  await rename(path.join(f.root, 'runtime/loops/q/inbox', name), path.join(f.root, 'runtime/loops/q/active', name));
+  const replay = await f.route(message, conv);
+  assert.equal(replay.draftTaskId, first.draftTaskId);
+  assert.deepEqual((await readJson(path.join(f.root, file))).draftTask, draftTask);
+  assert.deepEqual(await f.queueFiles('inbox'), []);
+});
+
+for (const retry of ['same queue', 'different queue', 'original queue removed', 'legacy record']) {
+  test('recover an interrupted draft registration with ' + retry, async t => {
+    const f = await workspace(t);
+    const config = 'configs/loops/projects/p.json';
+    const spec = await readJson(path.join(f.root, config));
+    const queues = ['q', 'other'].map(queue => ({ queue, kind:'standard', autostart:true }));
+    await f.put(config, { ...spec, queues });
+    const message = '走 loop：需求变更 p：优化结算页面';
+    const first = await f.route(message, conv);
+    assert.equal(first.action, 'change_requested');
+    const file = 'runtime/loops/projects/p/changes/CR-001.json';
+    const { draftTask, ...incomplete } = await readJson(path.join(f.root, file));
+    assert.equal(draftTask.taskId, first.draftTaskId);
+    if (retry === 'legacy record') delete incomplete.draftQueue;
+    await f.put(file, incomplete);
+    if (retry === 'original queue removed' || retry === 'legacy record') {
+      await f.put(config, { ...spec, queues:queues.slice(1) });
+    }
+    const source = { ...conv, queue:retry === 'same queue' ? 'q' : 'other' };
+    const second = await f.route(message, source);
+    assert.equal(second.draftTaskId, first.draftTaskId);
+    assert.equal(second.queue, 'q');
+    assert.deepEqual((await readJson(path.join(f.root, file))).draftTask, draftTask);
+    assert.equal((await f.route(message, source)).action, 'duplicate_message');
+    assert.deepEqual(await f.queueFiles('inbox'), [first.draftTaskId + '.json']);
+    const other = path.join(f.root, 'runtime/loops/other/inbox');
+    assert.deepEqual(await readdir(other).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    }), []);
+  });
+}
+
+for (const interrupted of [false, true]) test('retry after adding a second auto-start queue, interrupted=' + interrupted, async t => {
+  const f = await workspace(t);
+  const message = '走 loop：需求变更 p：增加支付页面';
+  const route = () => f.route(message, { ...conv, queue:'chat' });
+  const first = await route();
+  assert.equal(first.action, 'change_requested');
+  const record = 'runtime/loops/projects/p/changes/CR-001.json';
+  if (interrupted) {
+    const { draftTask, ...incomplete } = await readJson(path.join(f.root, record));
+    await f.put(record, incomplete);
+  }
+  const config = 'configs/loops/projects/p.json';
+  const spec = await readJson(path.join(f.root, config));
+  spec.queues.push({ queue:'other', kind:'standard', autostart:true });
+  await f.put(config, spec);
+  const replay = await route();
+  assert.equal(replay.draftTaskId, first.draftTaskId);
+  assert.equal(replay.queue, 'q');
+  assert.equal((await route()).action, 'duplicate_message');
+  assert.deepEqual(await f.queueFiles('inbox'), [first.draftTaskId + '.json']);
+  const fresh = await f.route(message, { ...conv, queue:'chat', sourceMessageId:'different' });
+  assert.equal(fresh.action, 'change_refused');
+  assert.match(fresh.reason, /several queues/);
+});
 
 // The drafting task "runs": it writes the proposal and finishes.
 async function draftFinishes(f, record, proposal) {

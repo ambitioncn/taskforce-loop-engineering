@@ -5,7 +5,7 @@
 // runs stop changing files is handed to a human review.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildFinalJudgement, enqueueTask, runQueueOnce } from '../lib/core.mjs';
@@ -171,6 +171,28 @@ test('an idle project waiting on an authorization needed now stops as blocked, n
   await assert.rejects(queueHumanDecision(box.root, 'cq', task.id, { decision: 'approve' }), /Cannot approve/);
 });
 
+for (const edit of [false, true]) test('refresh preserves a stop for authorization, edit=' + edit, async t => {
+  const { refreshTaskAcceptance } = await import('../lib/core.mjs');
+  const gate = { action:'deploy to production', required_authority:'owner approval', authorization_state:'missing', needed_when:'now' };
+  const box = await setup(`() => ({ deferred_gates: [${JSON.stringify(gate)}], project_completion: { status:'accepted', summary:'done' }, next_action:'complete' })`);
+  t.after(() => rm(box.root, { recursive:true, force:true }));
+  const { task } = await enqueueTask(box.root, { queue:'cq', title:'project', task:PROJECT });
+  const dir = path.join(box.root, 'runtime/loops/cq/tasks', task.id);
+  const statuses = [];
+  for (let i = 0; i < 3; i++) statuses.push((await box.run()).status);
+  assert.equal(statuses.at(-1), 'needs_human_input');
+  if (edit) {
+    const file = path.join(dir, 'checkpoints/cp3.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file)), summary:'fixed typo' }));
+  }
+  const after = await refreshTaskAcceptance(box.root, { queue:'cq', taskId:task.id });
+  assert.equal(after.status, 'needs_human_input');
+  assert.deepEqual(await box.where(task.id), ['failed']);
+  const judge = JSON.parse(await readFile(path.join(dir, 'final_judgement.json')));
+  assert.equal(judge.outcome, 'blocked');
+  assert.ok(judge.coverage.deferred_gates > 0);
+});
+
 test('idle counts restart after any outcome that is not a continuation, and bad limits fall back to defaults', async () => {
   const box = await setup(`(t) => t === 2 ? ({ status: 'needs_human_input', blockers: ['Which database?'], project_completion: { status: 'in_progress' } }) : ({ project_completion: { status: 'in_progress' } })`, { maxIdleContinuations: 'off', maxProjectContinuations: true });
   const { task } = await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
@@ -186,28 +208,29 @@ test('idle counts restart after any outcome that is not a continuation, and bad 
   assert.equal((await box.run()).status, 'project_in_progress', 'the first run after the answer is not a false idle stop');
 });
 
-test('idle is measured, not claimed: in git a run that changes nothing is idle whatever files_changed says', async () => {
+test('missing delivery claims require revision; no claims still use the idle budget', async () => {
   const { execFileSync } = await import('node:child_process');
-  // Claims a ledger it never writes, then "none": both are idle.
-  for (const claim of [['PROJECT_LEDGER.md'], ['none']]) {
-    const box = await setup(`() => ({ files_changed: [], project_completion: { status: 'in_progress' } })`);
+  // Claims a ledger it never writes, then "none": both are invalid. No claims is idle.
+  for (const claim of [['PROJECT_LEDGER.md'], ['none'], []]) {
+    const box = await setup(`() => ({ project_completion: { status: 'in_progress' } })`);
     // The fake worker would create claimed files; claim them only in the checkpoint here.
     await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", `files_changed: ${JSON.stringify(claim)}, verification`));
     const git = (...args) => execFileSync('git', args, { cwd: box.root, stdio: 'ignore' });
     git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
     await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
     await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-    const statuses = [];
-    for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-    assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], JSON.stringify(claim));
+    if (claim.length) assert.equal((await box.run()).status, 'needs_revision');
+    else {
+      const statuses = [];
+      for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
+      assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review']);
+    }
   }
   // Without git, a claimed file that does not exist is not a change either.
   const box = await setup(`() => ({ project_completion: { status: 'in_progress' } })`);
   await writeFile(path.join(box.root, 'worker.mjs'), (await readFile(path.join(box.root, 'worker.mjs'), 'utf8')).replace("files_changed: [], verification", "files_changed: ['none'], verification"));
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-  const statuses = [];
-  for (let i = 0; i < 3; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'ready_for_human_review'], 'a plain nonexistent entry is not a change (the preflight flags it; review does not fail it)');
+  assert.equal((await box.run()).status, 'needs_revision');
 });
 
 test('a task stopped while waiting on an authorization raises its gate', async () => {
@@ -252,9 +275,9 @@ test('registered work outside the workspace counts by content rather than a clai
   git('init', '-q'); git('-c', 'user.email=t@e', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
   await writeFile(path.join(box.root, '.gitignore'), 'tick\nplan.json\n');
   await enqueueTask(box.root, { queue: 'cq', title: 'project', task: PROJECT });
-  const statuses = [];
-  for (let i = 0; i < 4; i += 1) statuses.push((await box.run()).status);
-  assert.deepEqual(statuses, ['project_in_progress', 'project_in_progress', 'project_in_progress', 'project_in_progress']);
+  // Without registration the runner has no before-image for this claim.
+  assert.equal((await box.run()).status, 'needs_revision');
+  await enqueueTask(box.root, { queue: 'cq', title: 'registered project', task: PROJECT });
   // With the other repository registered, its content decides.
   const registered = [];
   for (let i = 0; i < 2; i += 1) registered.push((await box.run({ progress: { paths: [elsewhere] } })).status);

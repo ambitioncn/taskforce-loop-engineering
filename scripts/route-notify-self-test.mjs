@@ -340,6 +340,7 @@ const original = await routeLoopMessage(root, {
   route: true,
   confirmExecute: true,
   supersedeActive: true,
+  localOperator: true,
   queue: supersedeQueue,
   message: '走 loop original task'
 });
@@ -360,6 +361,7 @@ const replacement = await routeLoopMessage(root, {
   route: true,
   confirmExecute: true,
   supersedeActive: true,
+  localOperator: true,
   queue: supersedeQueue,
   message: '走 loop corrected replacement task'
 });
@@ -389,6 +391,7 @@ const amendmentOriginal = await routeLoopMessage(root, {
   queue: amendmentQueue,
   message: '走 loop original task that will receive a supplement',
   sourceChannel: 'feishu',
+  sourceAccount: 'main',
   sourceTarget: 'user-1'
 });
 let amendmentActivated;
@@ -429,6 +432,7 @@ const amendment = await routeLoopMessage(root, {
   queue: amendmentQueue,
   message: '继续当前 loop，补充要求：验收必须覆盖新的边界条件',
   sourceChannel: 'feishu',
+  sourceAccount: 'main',
   sourceTarget: 'user-1',
   sourceMessageId: 'amendment-1'
 });
@@ -460,6 +464,7 @@ const lateAmendment = await routeLoopMessage(root, {
   queue: amendmentQueue,
   message: '继续当前 loop，补充要求：任务结束后的补充会重新排队',
   sourceChannel: 'feishu',
+  sourceAccount: 'main',
   sourceTarget: 'user-1'
 });
 assert.equal(lateAmendment.taskId, amendmentOriginal.task.id);

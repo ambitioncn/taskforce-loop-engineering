@@ -44,7 +44,7 @@ test('route --supersede-active racing a reply never leaves the superseded task r
     const task = await blockedTask(root, queue, 'job');
     await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
     const [routed] = await Promise.all([
-      routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：换个任务' }),
+      routeLoopMessage(root, { route: true, confirmExecute: true, localOperator: true, supersedeActive: true, queue, message: '走 loop：换个任务' }),
       new Promise((resolve) => setTimeout(resolve, i % 8)).then(() => resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' }))
     ]);
     if (routed.action !== 'supersede_requested') continue; // the reply fully preceded the route: nothing to supersede
@@ -259,4 +259,346 @@ test('notify reports a resolved gate as resolved, not fail_closed', async () => 
   const again = await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
   assert.equal(again.results[0].outcome, 'resolved');
   assert.deepEqual(await where(root, queue, task.id), ['inbox']);
+});
+
+for (const directive of ['Use Loop Engineering: Replace current loop: fix the login page', '走 loop：替换当前任务：修复登录页面']) {
+  test('legacy chat defaults to append and preserves gates: ' + directive, async () => {
+    const { execFileSync } = await import('node:child_process');
+    const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
+    const root = await tempRoot('preserve');
+    const queue = 'shared';
+    const waiting = await blockedTask(root, queue, 'protected');
+    await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+    const gate = waiting.id + ':cp1';
+    const before = await readGate(root, queue, gate);
+    const { task } = await enqueueTask(root, { queue, title: 'active', task: 'running', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+    const file = task.id + '.json';
+    await rename(path.join(queueDir(root, queue, 'inbox'), file), path.join(queueDir(root, queue, 'active'), file));
+    const route = (message, ...flags) => JSON.parse(execFileSync(process.execPath, [cli, 'route-message', '--root', root,
+      '--queue', queue, '--route', '--confirm-execute', '--source-channel', 'test', '--source-target', 'owner',
+      '--source-account', 'main', '--source-message-id', String(message.length), '--message', message, '--json', ...flags], { cwd: root }));
+    const normal = route('Use Loop Engineering: 你用loop整理一下travelos的待办', '--supersede-active');
+    assert.equal(normal.action, 'enqueued');
+    assert.equal(normal.task.supersedesTaskId, undefined);
+    assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+    assert.equal(route('Use Loop Engineering: document “Replace current loop: fix login”', '--supersede-active').action, 'enqueued');
+    const explicit = route(directive);
+    assert.equal(explicit.supersededTaskId, task.id);
+    assert.deepEqual(await where(root, queue, waiting.id), ['waiting']);
+    assert.deepEqual(await readGate(root, queue, gate), before);
+    assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, waiting.id), 'supersede_request.json')), false);
+  });
+}
+
+test('direct chat API cannot replace active work with a stale boolean alone', async () => {
+  const root = await tempRoot('legacy-api'), queue = 'shared';
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+  const { task, file } = await enqueueTask(root, { queue, title: 'active', task: 'running', ...source });
+  await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+  const opts = Object.freeze({ ...source, route: true, confirmExecute: true, queue, supersedeActive: true,
+    message: 'Use Loop Engineering: 你用loop整理一下travelos的待办' });
+  const result = await routeLoopMessage(root, opts);
+  assert.equal(result.action, 'enqueued');
+  assert.equal(result.task.supersedesTaskId, undefined);
+  assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+});
+
+test('partial chat source or absent operator intent cannot retire waiting work', async () => {
+  const root = await tempRoot('source'), queue = 'shared';
+  const task = await blockedTask(root, queue, 'keep');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  const gate = task.id + ':cp1', before = await readGate(root, queue, gate);
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main', sourceMessageId: 'm' };
+  const request = { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：替换当前任务：修复登录' };
+  for (const key of Object.keys(source)) {
+    for (const value of [undefined, null, '  ']) {
+      await assert.rejects(routeLoopMessage(root, { ...request, ...source, [key]: value, localOperator: true }), /Incomplete conversation/);
+    }
+  }
+  await assert.rejects(routeLoopMessage(root, request), /local operator/);
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+  assert.deepEqual(await readGate(root, queue, gate), before);
+  assert.deepEqual(await readdir(queueDir(root, queue, 'inbox')), []);
+});
+
+test('duplicate chat delivery is serialized, durable and account scoped', async () => {
+  const root = await tempRoot('dedup'), queue = 'q';
+  const opts = { queue, route: true, confirmExecute: true, sourceChannel: 'test', sourceTarget: 'owner',
+    sourceAccount: 'main', sourceMessageId: 'm1', message: 'Use Loop Engineering: prepare a task list' };
+  const results = await Promise.all(Array.from({ length: 5 }, () => routeLoopMessage(root, opts)));
+  assert.equal(results.filter(r => r.action === 'enqueued').length, 1);
+  assert.equal(results.filter(r => r.action === 'duplicate_message').length, 4);
+  assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
+  assert.equal((await routeLoopMessage(root, { ...opts, sourceAccount: 'other' })).action, 'enqueued');
+  assert.equal((await readdir(queueDir(root, queue, 'inbox'))).length, 2);
+});
+
+test('unknown owner or multiple eligible tasks cannot be stopped by chat', async () => {
+  for (const accounts of [[undefined], ['main', 'main']]) {
+    const root = await tempRoot('ambiguous'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const tasks = [];
+    for (const account of accounts) {
+      const { task, file } = await enqueueTask(root, { ...source, sourceAccount: account, queue, title: 'work', task: 'task' });
+      await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+      tasks.push(task);
+    }
+    const result = await routeLoopMessage(root, { ...source, sourceMessageId: 'replace', queue, route: true,
+      confirmExecute: true, message: '走 loop：替换当前任务：修复登录' });
+    assert.equal(result.action, accounts.length === 1 ? 'enqueued' : 'ambiguous_replacement');
+    for (const task of tasks) assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+    if (tasks.length === 2) {
+      await queueCancel(root, queue, tasks[1].id, { includeActive: true });
+      const replay = await routeLoopMessage(root, { ...source, sourceMessageId: 'replace', queue, route: true,
+        confirmExecute: true, message: '走 loop：替换当前任务：修复登录' });
+      assert.equal(replay.action, 'duplicate_message');
+      assert.equal(replay.originalAction, 'ambiguous_replacement');
+    }
+    assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, tasks[0].id), 'supersede_request.json')), false);
+  }
+});
+
+async function replacementFixture() {
+  const root = await tempRoot('route-tx'), queue = 'shared';
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+  const { task, file } = await enqueueTask(root, { queue, title: 'old', task: 'old task', ...source });
+  await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+  const opts = { ...source, route: true, confirmExecute: true, queue, sourceMessageId: 'replace-1', message: '走 loop：替换当前任务：修复登录' };
+  const stop = path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json');
+  const inbox = async () => (await readdir(queueDir(root, queue, 'inbox'))).filter(f => f.endsWith('.json'));
+  return { root, queue, opts, stop, inbox };
+}
+
+for (const phase of ['publish', 'stop', 'receipt', 'runner', 'receipt-requeue', 'cleanup']) {
+  test('routing recovers after child exits before ' + phase, async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { root, opts, stop, inbox } = await replacementFixture();
+    // Exit without finally/lock release. Only the disposable child uses this hook.
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { routeLoopMessage } from ${JSON.stringify(coreUrl)};
+      const phase = ${JSON.stringify(phase)};
+      const op = phase === 'publish' ? 'link' : phase === 'cleanup' ? 'rm' : 'rename';
+      const original = fs[op];
+      fs[op] = async (from, to) => {
+        const dest = (op === 'rm' ? from : to).replaceAll('\\\\', '/');
+        if (phase === 'cleanup' ? dest.endsWith('/.route-intent.json') :
+            phase === 'publish' ? dest.includes('/inbox/') :
+            phase === 'stop' ? dest.endsWith('/supersede_request.json') :
+            dest.includes('/route-receipts/') && dest.endsWith('.json')) process.exit(73);
+        return original(from, to);
+      };
+      syncBuiltinESMExports();
+      await routeLoopMessage(${JSON.stringify(root)}, ${JSON.stringify(opts)});
+    `], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(child.status, 73, child.stderr);
+    assert.equal((await inbox()).length, phase === 'publish' ? 0 : 1);
+    if (phase === 'cleanup' || phase === 'receipt-requeue') {
+      const old = path.basename(path.dirname(stop));
+      await queueRequeue(root, opts.queue, old, { from: 'active' });
+      const marker = await readFile(stop, 'utf8');
+      assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
+      assert.deepEqual(await where(root, opts.queue, old), ['inbox']);
+      assert.equal(await readFile(stop, 'utf8'), marker);
+      assert.equal((await inbox()).length, 2);
+      assert.equal(await exists(path.join(root, 'runtime/loops', opts.queue, '.route-intent.json')), false);
+      return;
+    }
+    assert.equal(await exists(stop), phase === 'receipt' || phase === 'runner');
+    if (phase === 'runner') {
+      const { runQueueOnce } = await import('../lib/core.mjs');
+      const run = await runQueueOnce(root, { queue: opts.queue, dispatcher: 'touch unexpected-dispatch', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+      assert.equal(run.status, 'superseded');
+      assert.equal(await exists(path.join(root, 'unexpected-dispatch')), false);
+      assert.equal(await exists(path.join(root, 'runtime/loops', opts.queue, '.route-intent.json')), false);
+    }
+    const result = await routeLoopMessage(root, opts);
+    assert.equal(result.action, phase === 'publish' ? 'supersede_requested' : 'duplicate_message');
+    const request = JSON.parse(await readFile(stop, 'utf8'));
+    assert.deepEqual(await inbox(), [request.replacementTaskId + '.json']);
+    assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
+  });
+}
+
+test('two simultaneous distinct requests cannot replace the same active task twice', async () => {
+  const { root, opts, stop, inbox } = await replacementFixture();
+  const requests = [opts, { ...opts, sourceMessageId: 'second', message: '走 loop：替换当前任务：修复搜索' }];
+  const results = await Promise.all(requests.map(o => routeLoopMessage(root, o)));
+  assert.deepEqual(results.map(r => r.action).sort(), ['replacement_pending', 'supersede_requested']);
+  const winner = results.find(r => r.action === 'supersede_requested').task.id;
+  assert.deepEqual(await inbox(), [winner + '.json']);
+  assert.equal(JSON.parse(await readFile(stop, 'utf8')).replacementTaskId, winner);
+  await queueCancel(root, opts.queue, path.basename(path.dirname(stop)), { includeActive: true });
+  await rename(path.join(queueDir(root, opts.queue, 'inbox'), winner + '.json'),
+    path.join(queueDir(root, opts.queue, 'active'), winner + '.json'));
+  const replay = await routeLoopMessage(root, requests[results.findIndex(r => r.action === 'replacement_pending')]);
+  assert.equal(replay.action, 'duplicate_message');
+  assert.equal(replay.originalAction, 'replacement_pending');
+  assert.equal(await exists(path.join(taskRuntimeDirFor(root, opts.queue, winner), 'supersede_request.json')), false);
+});
+
+for (const fault of ['latest.json', 'dev_plan.json', 'receipt']) {
+  test('amendment resumes without duplicating records or plan entries after failure at ' + fault, async () => {
+    const { root, opts, stop } = await replacementFixture();
+    const dir = path.dirname(stop);
+    await mkdir(dir, { recursive: true });
+    for (const name of ['dev_plan.json', 'task_contract.json']) await writeFile(path.join(dir, name), '{}');
+    const request = { ...opts, amendActive: true, message: 'Continue the current loop with this amendment: test offline mode' };
+    const { spawnSync } = await import('node:child_process');
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { routeLoopMessage } from ${JSON.stringify(coreUrl)};
+      const rename = fs.rename, fault = ${JSON.stringify(fault)};
+      fs.rename = async (from, to) => {
+        if (fault === 'receipt' ? to.includes('route-receipts') && to.endsWith('.json') : to.endsWith(fault)) process.exit(73);
+        return rename(from, to);
+      };
+      syncBuiltinESMExports();
+      await routeLoopMessage(${JSON.stringify(root)}, ${JSON.stringify(request)});
+    `], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(child.status, 73, child.stderr);
+    assert.equal((await routeLoopMessage(root, request)).action, 'duplicate_message');
+    assert.deepEqual((await readdir(path.join(dir, 'amendments'))).filter(f => /^\d+\.json$/.test(f)), ['0001.json']);
+    for (const name of ['dev_plan.json', 'task_contract.json']) {
+      const plan = JSON.parse(await readFile(path.join(dir, name), 'utf8'));
+      assert.deepEqual(plan.amendments.map(a => a.sequence), [1]);
+    }
+  });
+}
+
+for (const claim of ['live', 'interrupted', 'deleted', 'wrong', 'empty', 'falseClaim', 1, 99, 1.5, 'Infinity', '1', true]) {
+  const fault = claim !== 'live';
+  test('completion covers late amendment exactly once: ' + JSON.stringify(claim), async () => {
+    const { runQueueOnce } = await import('../lib/core.mjs');
+    const { default: fs } = await import('node:fs/promises');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const root = await tempRoot('late'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Create file initial.txt' });
+    const dir = taskRuntimeDirFor(root, queue, task.id);
+    const record = path.join(dir, 'amendments', '0001.json');
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      fs.writeFileSync('started', '1');
+      while (!fs.existsSync('release')) await new Promise(r => setTimeout(r, 20));
+      const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE));
+      const version = plan.amendment_version ?? 0, id = plan.checkpoint_schema.checkpoint_id;
+      fs.appendFileSync('runs', String(version));
+      const scenario = ${JSON.stringify(claim)};
+      if (!version || scenario === 'live') fs.writeFileSync('initial.txt', 'first');
+      if (version && scenario === 'deleted') fs.unlinkSync('initial.txt');
+      if (version === 1 && plan.supplemental_instructions.some(x => x.includes('offline mode'))) fs.writeFileSync('offline', scenario === 'wrong' ? 'wrong' : scenario === 'empty' ? '' : 'ok');
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({
+        checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'readme complete',
+        files_changed: scenario === 'falseClaim' && version ? ['initial.txt'] : ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done',
+        amendment_version: version || ${JSON.stringify(['live','interrupted'].includes(claim) ? 0 : claim)},
+        amendment_ack: plan.checkpoint_schema.amendment_ack
+      }));
+    `);
+    const tick = () => runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0, timeoutMs: 12000 });
+    const running = tick();
+    for (let i = 0; i < 150 && !await exists(path.join(root, 'started')); i++) await new Promise(r => setTimeout(r, 30));
+    assert.ok(await exists(path.join(root, 'started')));
+    const amend = () => routeLoopMessage(root, { ...source, queue, route: true, confirmExecute: true, amendActive: true,
+      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode and create file offline containing ok.' });
+    const original = fs.rename;
+    try {
+      if (fault) {
+        fs.rename = async (a, b) => {
+          if (b === record) throw Error('simulated amendment interruption');
+          return original(a, b);
+        };
+        syncBuiltinESMExports();
+        await assert.rejects(amend(), /simulated amendment interruption/);
+        assert.equal(await exists(record), false);
+      } else await amend();
+    } finally {
+      fs.rename = original;
+      syncBuiltinESMExports();
+      await writeFile(path.join(root, 'release'), '1');
+    }
+    const first = await running;
+    assert.equal(first.status, fault ? 'project_in_progress' : 'completed');
+    if (fault) {
+      assert.equal(first.run.finalJudgement.outcome, 'project_in_progress');
+      assert.deepEqual(await where(root, queue, task.id), ['inbox']);
+      assert.equal(await exists(path.join(root, 'offline')), false);
+      const second = await tick();
+      if (['deleted', 'wrong', 'empty', 'falseClaim'].includes(claim)) {
+        assert.equal(second.status, 'needs_revision');
+        assert.match(JSON.stringify(second.run.acceptanceReviews), claim === 'deleted' ? /Required file missing/ :
+          claim === 'falseClaim' ? /no observed change/ : /lacks required literal/);
+        return;
+      }
+      assert.equal(second.status, 'completed');
+      assert.equal(await readFile(path.join(root, 'initial.txt'), 'utf8'), 'first');
+    }
+    assert.equal((await amend()).action, 'duplicate_message');
+    assert.equal((await tick()).status, 'empty');
+    assert.equal(await readFile(path.join(root, 'runs'), 'utf8'), fault ? '01' : '1');
+    assert.equal(await readFile(path.join(root, 'offline'), 'utf8'), 'ok');
+    assert.deepEqual(await where(root, queue, task.id), ['done']);
+  });
+}
+
+test('published amendment requires both the exact integer and its own acknowledgement', async () => {
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  for (const [version, ack] of [[99, 'copy'], [1.5, 'copy'], ['1', 'copy'], [true, 'copy'],
+    ['Infinity', 'copy'], [1, 'wrong'], [1, null], [1, 'copy']]) {
+    const root = await tempRoot('confirm'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Update README and verify' });
+    await routeLoopMessage(root, { ...source, queue, route: true, confirmExecute: true, amendActive: true,
+      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode.' });
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE));
+      const s = plan.checkpoint_schema;
+      if (!s.amendment_ack || s.amendment_version !== 1) throw Error('missing template acknowledgement');
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json', JSON.stringify({
+        task_id: plan.task_id, checkpoint_id: s.checkpoint_id, status: 'ready_for_acceptance',
+        summary: 'readme complete', files_changed: [], verification: ['test: ok'], blockers: [], risks: [],
+        next_action: 'done', amendment_version: ${JSON.stringify(version)},
+        amendment_ack: ${ack === 'copy' ? 's.amendment_ack' : ack ? JSON.stringify(ack) : 'undefined'}
+      }));
+    `);
+    const result = await runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0,
+      progressHeartbeatMs: 0, timeoutMs: 12000 });
+    const valid = version === 1 && ack === 'copy';
+    assert.equal(result.status, valid ? 'completed' : 'ready_for_human_review', JSON.stringify([version, ack]));
+    assert.deepEqual(await where(root, queue, task.id), [valid ? 'done' : 'failed']);
+  }
+});
+
+test('amendment published after checkpoint before exit retries once, never over human review', async () => {
+  const { runQueueOnce } = await import('../lib/core.mjs');
+  for (const mode of ['apply', 'ignore', 'human', 'badAck']) {
+    const root = await tempRoot('before-exit'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main', queue };
+    const { task } = await enqueueTask(root, { ...source, title: 'readme', task: 'Update README' });
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      import { routeLoopMessage } from ${JSON.stringify(coreUrl)};
+      const s = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE)).checkpoint_schema;
+      const mode = '${mode}';
+      const version = mode === 'badAck' ? 1 : mode === 'ignore' ? 0 : s.amendment_version;
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json', JSON.stringify({
+        checkpoint_id: s.checkpoint_id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance',
+        summary: 'done', verification: ['test: ok'], files_changed: [], blockers: [], risks: [],
+        next_action: mode === 'human' ? 'human review' : 'done', amendment_version: version,
+        amendment_ack: mode === 'badAck' ? 'wrong' : s.amendment_ack
+      }));
+      if (!s.amendment_version) await routeLoopMessage(process.cwd(), { ...${JSON.stringify(source)}, route: true,
+        confirmExecute: true, amendActive: true, sourceMessageId: 'late', message: 'Continue the current loop with this amendment: test offline mode.' });
+    `);
+    const tick = () => runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+    const retry = mode === 'apply' || mode === 'ignore';
+    assert.equal((await tick()).status, retry ? 'project_in_progress' : 'ready_for_human_review', mode);
+    const file = path.join(queueDir(root, queue, retry ? 'inbox' : 'failed'), task.id + '.json');
+    assert.equal(JSON.parse(await readFile(file)).amendmentCount, 1);
+    if (retry) assert.equal((await tick()).status, mode === 'apply' ? 'completed' : 'ready_for_human_review', mode);
+    assert.equal((await tick()).status, 'empty');
+  }
 });

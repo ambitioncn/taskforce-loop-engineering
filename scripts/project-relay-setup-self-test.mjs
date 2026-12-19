@@ -157,7 +157,7 @@ test('an existing terminal contract is used as is; a broad task is reported and 
   const relayOn = await projectRelayAdvice(root);
   assert.deepEqual(relayOn.map((entry) => entry.code), ['unbound_project_task']);
   assert.equal(relayOn[0].message, '走 loop：继续项目 cw');
-  const started = await route(root, 'agent-tasks', '走 loop：继续项目 cw');
+  const started = await route(root, 'agent-tasks', '走 loop：替换当前任务：继续项目 cw');
   assert.equal(started.action, 'project_item_started', JSON.stringify(started));
   assert.deepEqual(started.replacedTaskIds, ['broad-1']);
   assert.deepEqual(await projectRelayAdvice(root), []);

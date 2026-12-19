@@ -4,8 +4,21 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { classify, lifecycleHint } from '../lib/task-lifecycle.mjs';
-import { EMPTY_TURN_TRAILER, emptyLoopTurn, contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
+import { EMPTY_TURN_TRAILER, checkpointBaseline, emptyLoopTurn, contextPolicy, contextRotation, openClawContextUsage, readBoundedJson, unboundProjectHandoffLimit } from '../lib/context-budget.mjs';
 import { dispatchFailureClassification, enqueueTask, runQueueOnce, queueCancel, loadQueueConfig } from '../lib/core.mjs';
+
+for (const [adapter, args] of [
+  ['openclaw-install', { workerAgent:'test', openclawBin:'openclaw' }],
+  ['hermes-sources', { hermesBin:'hermes' }],
+  ['workbuddy-sources', { codebuddyCommand:['codebuddy'], permissionMode:'default' }]
+]) {
+  const { dispatcherSource } = await import(`./${adapter}.mjs`);
+  for (const language of ['en', 'zh']) {
+    const source = dispatcherSource({ ...args, language });
+    assert.match(source, /amendment_version/);
+    assert.match(source, /amendment_ack/);
+  }
+}
 
 const policy = contextPolicy();
 assert.equal(contextRotation(null, 2, policy).rotate, false);
@@ -50,6 +63,10 @@ try {
   await writeFile(env.LOOP_DEV_PLAN_FILE, JSON.stringify({ checkpoint_schema: { checkpoint_id: 'cp2' } }));
   // An older checkpoint of an earlier run is no work of this turn.
   await writeFile(path.join(checkpoints, 'cp1.json'), JSON.stringify({ task_id: task.id }));
+  const baseline = await checkpointBaseline(env);
+  assert.equal(await emptyLoopTurn(envelope, env, { baseline }), true);
+  await writeFile(path.join(checkpoints, 'cp1.json'), JSON.stringify({ task_id: task.id, loop_run_id: 'previous' }));
+  assert.equal(await emptyLoopTurn(envelope, env, { baseline }), true);
   const startedAtMs = Date.now() + 5000;
   assert.equal(await emptyLoopTurn(envelope, env, { startedAtMs }), true);
   assert.equal(await emptyLoopTurn({ status: 'ok', result: { payloads: [{ text: 'done' }] } }, env, { startedAtMs }), false);
@@ -58,6 +75,7 @@ try {
   // The assigned checkpoint, written as the schema says (no loop_run_id), is work.
   await writeFile(path.join(checkpoints, 'cp2.json'), JSON.stringify({ version: 1, task_id: task.id, checkpoint_id: 'cp2', status: 'ready_for_acceptance' }));
   assert.equal(await emptyLoopTurn(envelope, env, { startedAtMs }), false);
+  assert.equal(await emptyLoopTurn(envelope, env, { baseline }), false);
   await rm(path.join(checkpoints, 'cp2.json'));
   // So is a checkpoint written under another name during the turn.
   await writeFile(path.join(checkpoints, 'other-name.json'), JSON.stringify({ task_id: task.id }));
@@ -91,6 +109,9 @@ try {
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-02T00:00:00Z', '2025-02-01T00:30:00Z')] }, [run('needs_human_input', '2025-02-01T01:00:00Z')]).current, ['G1']);
   // Taken up by a run that was interrupted before finishing its turn: still current.
   assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [run('runtime_interrupted', '2025-02-01T01:00:00Z')]).current, ['G1']);
+  assert.deepEqual(classify(task, { gates: [taken('G1', '2025-02-01T00:00:00Z')] }, [
+    run('runtime_interrupted', '2025-02-01T01:00:00Z'), run('blocked_preflight', '2025-02-01T02:00:00Z')
+  ]).current, ['G1']);
   // Cut off by a runner stop or a lost lease: the answer was never acted on.
   const stoppedRun = (status, result) => ({ ...run(status, '2025-02-01T01:00:00Z'), leaseLost: true, ...(result ? { dispatchAttempts: [{ result }] } : {}) });
   for (const status of ['stopped', 'lease_lost']) {
@@ -138,6 +159,9 @@ try {
   assert.match(hint, /still waiting for a person: cp4/);
   assert.doesNotMatch(hint, /NOT permission|grant no action/);
   assert.match(await lifecycleHint(task, file, 'zh'), /本轮的回答：M2-deploy/);
+  assert.equal(await lifecycleHint({ ...task, runPath:'runs/missing_sample.json' }, file), null);
+  await rm(path.join(sandbox, 'runs'), { recursive: true });
+  assert.equal(await lifecycleHint(task, file), null, 'unreadable run history cannot grant a current hint');
   // No gates, or no readable context: no note at all.
   await writeFile(file, JSON.stringify({ task_id: task.id, gates: [] }));
   assert.equal(await lifecycleHint(task, file), null);
@@ -439,21 +463,24 @@ process.exitCode = await observeOpenClawWorker(child);`);
     ['Permission denied', 'stderr', {}],
     ['需要用户确认', 'stdout', {}],
     ['CUSTOM_APPROVAL', 'stderr', { requiresHumanActionPatterns: ['CUSTOM_APPROVAL'] }],
-    ['context_length_exceeded', 'stderr', {}]
+    ['context_length_exceeded', 'stderr', {}],
+    ['{"kind":"incomplete_turn"}', 'stderr', { recoverableRuntimePatterns: [] }],
+    ['{"livenessState" : "abandoned"}', 'stdout', { recoverableRuntimePatterns: [] }]
   ]) {
     const root = await mkdtemp(path.join(tmpdir(), 'loop-context-signals-'));
     roots.push(root);
     const worker = path.join(root, 'worker.mjs');
     await writeFile(worker, `import { spawn } from 'node:child_process';
 import { observeOpenClawWorker } from ${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)};
-const child = spawn(process.execPath, ['-e', ${JSON.stringify(`const bytes = Buffer.from(${JSON.stringify(signal)}); (async () => { for (const byte of bytes) { process.${channel}.write(Buffer.from([byte])); await new Promise(r => setTimeout(r, 2)); } process.${channel}.write('x'.repeat(100000)); process.stderr.write('context_length_exceeded'); process.exitCode = 1; })();`)}], { stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, ['-e', ${JSON.stringify(`const bytes = Buffer.from(${JSON.stringify(signal)}); (async () => { for (const byte of bytes) { process.${channel}.write(Buffer.from([byte])); await new Promise(r => setTimeout(r, 2)); } process.${channel}.write('x'.repeat(100000)); process.stderr.write('context_length_exceeded'); process.exitCode = ${signal.startsWith('{') ? 0 : 1}; })();`)}], { stdio: ['ignore', 'pipe', 'pipe'] });
 process.exitCode = await observeOpenClawWorker(child);`);
     await enqueueTask(root, { queue: 'test', title: 'signal preservation', task: 'Inspect local source' });
     const options = { queue: 'test', dispatcher: `node '${worker}'`, retry: { maxAttempts: 3, ...retry }, checkpointPollMs: 0, progressHeartbeatMs: 0 };
     const result = await runQueueOnce(root, options);
-    assert.equal(result.status, signal === 'context_length_exceeded' ? 'runtime_interrupted' : 'needs_human_input');
+    const interrupted = signal.startsWith('{') || signal === 'context_length_exceeded';
+    assert.equal(result.status, interrupted ? 'runtime_interrupted' : 'needs_human_input');
     assert.equal(result.run.dispatchAttempts.length, 1);
-    if (signal !== 'context_length_exceeded') assert.equal((await runQueueOnce(root, options)).processed, false);
+    if (!interrupted) assert.equal((await runQueueOnce(root, options)).processed, false);
   }
   console.log('Context budget: thresholds, telemetry, handoff binding, gates, overflow and bounded recovery passed.');
 } finally { await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); }

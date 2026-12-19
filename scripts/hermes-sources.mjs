@@ -10,7 +10,7 @@ export function dispatcherSource({ hermesBin, language }) {
   // The runner kills a turn at its dispatch timeout; a one-shot Hermes turn
   // that runs into it loses unsaved work and spends a recovery attempt.
   const timeBudget = text(language, 'Complete as much of the task as this turn allows and update this run\'s checkpoint after each verified sub-step. This turn is stopped after about MINUTES minutes: by about BUDGET minutes in, stop starting new sub-steps, update the checkpoint with the remaining work and finish.', '这一轮尽量多完成任务，每验证完一个子步骤更新一次本轮的检查点。这一轮约 MINUTES 分钟后会被终止：到约 BUDGET 分钟时不要再开始新的子步骤，把剩余工作写进检查点后结束。');
-  const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file, and record the latest amendment_version you applied in the checkpoint. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.', '每次写检查点和最终完成前都重新读取实时补充要求文件，并在检查点里记录已应用的最新 amendment_version。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。');
+  const finish = text(language, 'Before each checkpoint and final completion, reread the live amendment file, and copy the latest applied amendment_version and matching amendment_ack from the refreshed dev_plan.checkpoint_schema into the checkpoint. Write a checkpoint when possible and finish with status, evidence, verification, blockers, and next action. Follow the completion_rules in the development plan to mark the task (or project) complete; once the work is done and verified, do not keep re-running checks.', '每次写检查点和最终完成前都重新读取实时补充要求文件，并从最新 dev_plan.checkpoint_schema 原样复制已应用的 amendment_version 和对应的 amendment_ack 到检查点。尽可能写检查点，并以状态、证据、验证、阻塞和下一步结束。按开发计划里的 completion_rules 标记任务（或项目）完成；工作完成并验证后，不要反复重跑检查。');
   return `#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -82,7 +82,7 @@ if (command === 'route') {
   // A message id completes the source (relay needs it to carry a project on).
   if (!rest.includes('--source-message-id')) account.push('--source-message-id', 'hermes-' + Date.now() + '-' + process.pid);
   const before = inboxTasks();
-  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
+  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', ...(amendment ? ['--amend-active'] : []), ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
   const added = [...inboxTasks()].some((name) => !before.has(name));
   // An amendment adds a task only when it requeues a finished one: run it.

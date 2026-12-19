@@ -12,7 +12,7 @@ async function fixture(t, handoff = false) {
   const worker = path.join(root, 'worker.mjs');
   await writeFile(worker, `import {readFile,writeFile,mkdir} from 'node:fs/promises'; import path from 'node:path';
 const e=process.env, p=JSON.parse(await readFile(e.LOOP_DEV_PLAN_FILE,'utf8')); const s=p.checkpoint_schema;
-await mkdir('notes',{recursive:true}); await writeFile('notes/result.txt','verified local deliverable');
+await mkdir('notes',{recursive:true}); await writeFile('notes/result.txt','verified local deliverable '+s.checkpoint_id);
 const checkpoint=path.join(e.LOOP_CHECKPOINTS_DIR,s.checkpoint_id+'.json');
 await writeFile(checkpoint,JSON.stringify({task_id:e.LOOP_TASK_ID,loop_run_id:e.LOOP_RUN_ID,checkpoint_id:s.checkpoint_id,milestone_id:s.milestone_id,status:${JSON.stringify(handoff ? 'in_progress' : 'ready_for_acceptance')},summary:'Real local progress',files_changed:['notes/result.txt'],verification:['local deliverable verified'],blockers:[],risks:[],next_action:'complete',project_completion:{status:'in_progress',remaining:['next business item']}}));
 if(${handoff}) await writeFile(e.LOOP_CONTEXT_HANDOFF_FILE,JSON.stringify({version:1,taskId:e.LOOP_TASK_ID,runId:e.LOOP_RUN_ID,generation:Number(e.LOOP_SESSION_GENERATION),attempt:Number(e.LOOP_ATTEMPT),reason:'context_budget',checkpoint,summary:'local progress',completed:['verified'],remaining:['next local step'],evidence:[checkpoint],nextAction:'continue',authority:'local only',pendingActions:[],blockers:[]}));`);

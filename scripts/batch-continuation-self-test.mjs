@@ -277,7 +277,7 @@ test('a new request from the same conversation cancels a pending cooldown retry;
   const failedFile = path.join(root, 'runtime/loops/q/failed', `${task.id}.json`);
   assert.ok(JSON.parse(await readFile(failedFile, 'utf8')).runtimeBlockedRetryAt);
   const { routeLoopMessage } = await import('../lib/core.mjs');
-  await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', sourceMessageId: 'replace-1', message: 'Use Loop Engineering: Replace current loop: build a different feature instead.', ...source });
   // Canceled like any task a new request replaces.
   const canceled = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/canceled', `${task.id}.json`), 'utf8'));
   assert.equal(canceled.status, 'canceled');
@@ -318,7 +318,7 @@ test('only a task blocked by interruptions is resumed; a resumed retry not yet r
   const at = new Date().toISOString();
   await writeFile(oldFile, JSON.stringify({ ...JSON.parse(await readFile(oldFile, 'utf8')), runtimeBlockedRetriedAt: at, requeuedAt: at }));
   const { routeLoopMessage, queueStatus: status } = await import('../lib/core.mjs');
-  const routed = await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  const routed = await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', sourceMessageId: 'replace-1', message: 'Use Loop Engineering: Replace current loop: build a different feature instead.', ...source });
   assert.notEqual(routed.action, 'enqueued', JSON.stringify(routed).slice(0, 300));
   assert.equal((await status(chat.root, 'q')).queued, 1, 'only the new request is queued');
 });
@@ -344,7 +344,7 @@ await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stri
   await enqueueTask(chat.root, { queue: 'q', title: 'Old batch', task: 'Add a small local feature', ...source });
   assert.equal((await runQueueOnce(chat.root, chat.options)).status, 'project_in_progress');
   const { routeLoopMessage } = await import('../lib/core.mjs');
-  await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', message: 'Use Loop Engineering to build a different feature instead.', ...source });
+  await routeLoopMessage(chat.root, { route: true, confirmExecute: true, supersedeActive: true, queue: 'q', title: 'New plan', sourceMessageId: 'replace-1', message: 'Use Loop Engineering: Replace current loop: build a different feature instead.', ...source });
   assert.equal((await queueStatus(chat.root, 'q')).queued, 1, 'only the new request is queued');
 });
 
@@ -374,4 +374,23 @@ test('notices for a scheduled retry, used-up retries and a replaced retry; statu
   const usedUp = notice.results.find((entry) => entry.taskId === task.id)?.message ?? '';
   assert.match(usedUp, /已经自动重试 1 次仍然中断/);
   assert.doesNotMatch(usedUp, /Inspect the runtime/);
+});
+
+test('ignored nested workspace: recent unchanged claims are idle, content changes count', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdir } = await import('node:fs/promises');
+  const { observeWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const parent = await mkdtemp(path.join(tmpdir(), 'loop-ignored-'));
+  execFileSync('git', ['init', '-q', parent]);
+  await writeFile(path.join(parent, '.gitignore'), 'nested/\n');
+  const root = path.join(parent, 'nested');
+  await mkdir(root);
+  const file = path.join(root, 'work.txt');
+  await writeFile(file, 'before');
+  const before = await observeWork(root);
+  assert.ok(before.complete);
+  const changes = async () => claimedChanges(root, ['work.txt'], before, await observeWork(root), { runStartedMs: 0 });
+  assert.deepEqual(await changes(), []);
+  await writeFile(file, 'after');
+  assert.deepEqual(await changes(), ['work.txt']);
 });
