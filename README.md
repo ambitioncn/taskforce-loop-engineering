@@ -1438,11 +1438,15 @@ An ordinary question may still be superseded by a newer
 checkpoint for the same milestone. A historical review requirement cannot
 make an unfinished item with a missing or rejected submission approvable.
 
-An ordinary approval records the run path and the digest of the plans
-and checkpoints reviewed at approval time. Rebuilding a lost judgement
-uses this receipt, so rolling back to an earlier checkpoint requires a
-fresh approval. For older decisions, refresh checks the last judgement
-digest when available. For runs predating combined digests, migration
+An ordinary approval records the run path, the evidence digest and the
+SHA-256 of each explicitly required file, including files named in amendments.
+Refresh checks the current bytes against this receipt even if the judgement
+was lost. Rewriting identical bytes or editing unrelated files preserves
+approval. Changing a required file archives the old approval and requires a
+new review. Missing or unreadable files cannot satisfy the approval.
+Older receipts without file digests require one new approval when the task
+has required files. For other older decisions, refresh checks the last
+judgement digest when available. For runs predating combined digests, migration
 requires a matching decision, reproducible plans and the original
 checkpoint digests. If the evidence cannot be matched, review it again.
 A review requested during refresh stays bound to that run on the queue
@@ -1547,7 +1551,13 @@ under a custom workspace-relative directory. The output is written even when the
 guard blocks the plan, so a blocked preview can be inspected and attached to a
 human decision.
 Use `queue-revision-apply-plan --plan plan.json` after review to enqueue the
-saved JSON plan exactly as written instead of regenerating a fresh preview.
+saved JSON plan. Before enqueueing a plan tied to a local run, the queue
+checks the saved source, refreshes acceptance under the queue lock and
+checks that the same revision is still needed. If evidence changed or
+cannot be verified, no revision is enqueued, even with `--force`. Refresh
+acceptance and regenerate the plan if a revision is still needed. The same
+checks apply to each saved plan selected by `--from-review`. Preview and
+review remain read-only.
 Blocked plans still require `--force`, and `--queue` can be supplied as an
 extra assertion that the artifact is for the expected queue. Use
 `queue-revision-apply-plan --from-review action-list.json` to apply the
