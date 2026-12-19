@@ -349,3 +349,64 @@ test('unknown owner or multiple eligible tasks cannot be stopped by chat', async
     for (const task of tasks) assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
   }
 });
+
+async function replacementFixture() {
+  const root = await tempRoot('route-tx'), queue = 'shared';
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+  const { task, file } = await enqueueTask(root, { queue, title: 'old', task: 'old task', ...source });
+  await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+  const opts = { ...source, route: true, confirmExecute: true, queue, sourceMessageId: 'replace-1', message: '走 loop：替换当前任务：修复登录' };
+  const stop = path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json');
+  const inbox = async () => (await readdir(queueDir(root, queue, 'inbox'))).filter(f => f.endsWith('.json'));
+  return { root, queue, opts, stop, inbox };
+}
+
+for (const phase of ['publish', 'stop', 'receipt', 'runner']) {
+  test('routing recovers after child exits before ' + phase, async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { root, opts, stop, inbox } = await replacementFixture();
+    // Exit without finally/lock release. Only the disposable child uses this hook.
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { routeLoopMessage } from ${JSON.stringify(coreUrl)};
+      const phase = ${JSON.stringify(phase)};
+      const op = phase === 'publish' ? 'link' : 'rename';
+      const original = fs[op];
+      fs[op] = async (from, to) => {
+        const dest = to.replaceAll('\\\\', '/');
+        if (phase === 'publish' ? dest.includes('/inbox/') :
+            phase === 'stop' ? dest.endsWith('/supersede_request.json') :
+            dest.includes('/route-receipts/') && dest.endsWith('.json')) process.exit(73);
+        return original(from, to);
+      };
+      syncBuiltinESMExports();
+      await routeLoopMessage(${JSON.stringify(root)}, ${JSON.stringify(opts)});
+    `], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(child.status, 73, child.stderr);
+    assert.equal((await inbox()).length, phase === 'publish' ? 0 : 1);
+    assert.equal(await exists(stop), phase === 'receipt' || phase === 'runner');
+    if (phase === 'runner') {
+      const { runQueueOnce } = await import('../lib/core.mjs');
+      const run = await runQueueOnce(root, { queue: opts.queue, dispatcher: 'touch unexpected-dispatch', checkpointPollMs: 0, progressHeartbeatMs: 0 });
+      assert.equal(run.status, 'superseded');
+      assert.equal(await exists(path.join(root, 'unexpected-dispatch')), false);
+      assert.equal(await exists(path.join(root, 'runtime/loops', opts.queue, '.route-intent.json')), false);
+    }
+    const result = await routeLoopMessage(root, opts);
+    assert.equal(result.action, phase === 'publish' ? 'supersede_requested' : 'duplicate_message');
+    const request = JSON.parse(await readFile(stop, 'utf8'));
+    assert.deepEqual(await inbox(), [request.replacementTaskId + '.json']);
+    assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
+  });
+}
+
+test('two simultaneous distinct requests cannot replace the same active task twice', async () => {
+  const { root, opts, stop, inbox } = await replacementFixture();
+  const results = await Promise.all([opts, { ...opts, sourceMessageId: 'second', message: '走 loop：替换当前任务：修复搜索' }]
+    .map(o => routeLoopMessage(root, o)));
+  assert.deepEqual(results.map(r => r.action).sort(), ['replacement_pending', 'supersede_requested']);
+  const winner = results.find(r => r.action === 'supersede_requested').task.id;
+  assert.deepEqual(await inbox(), [winner + '.json']);
+  assert.equal(JSON.parse(await readFile(stop, 'utf8')).replacementTaskId, winner);
+});

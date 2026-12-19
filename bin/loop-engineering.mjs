@@ -2284,6 +2284,7 @@ async function routeMessageCommand(args) {
     const notes = {
       enqueued: zh ? '已入队。' : 'Queued.',
       duplicate_message: zh ? '这条消息已处理，没有重复入队。' : 'This message was already processed; no duplicate task was queued.',
+      replacement_pending: zh ? '已有替换任务在处理，未重复替换。' : 'A replacement is already pending. No new replacement was queued.',
       ambiguous_replacement: zh ? '存在多个匹配任务，未停止任何任务。请先确认目标。' : 'Multiple tasks match. No task was stopped; select the intended task first.',
       supersede_requested: zh ? '已入队；已请求停止当前任务。' : 'Queued; the running task was asked to stop.',
       active_task_amended: zh ? '已补充到任务，执行时会读取这条补充要求。' : 'Added to the task as an amendment; its worker reads it.',
