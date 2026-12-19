@@ -496,10 +496,11 @@ async function legacyApproval(t) {
   const x = await reviewableDelivery(t, '', true);
   const { artifact } = await x.approve();
   delete artifact.evidence_digest;
+  delete artifact.delivery_digests;
   delete artifact.run_path;
   await writeFile(path.join(x.dir, 'human_review_decision.json'), JSON.stringify(artifact));
   const judgement = path.join(x.dir, 'final_judgement.json');
-  const { evidence_digest, ...legacy } = JSON.parse(await readFile(judgement));
+  const { evidence_digest, delivery_digests, ...legacy } = JSON.parse(await readFile(judgement));
   const runFile = path.join(x.root, (await x.state('done')).runPath);
   const run = JSON.parse(await readFile(runFile));
   const { path: file, generatedBy, outcome, requiresHumanGate, reasons, nextActions } = run.finalJudgement;
@@ -511,7 +512,9 @@ async function legacyApproval(t) {
 
 for (const legacy of [true, false]) test('preserve an unchanged approval across refresh: ' + (legacy ? 'ccce421' : 'current'), async t => {
   const x = legacy ? await legacyApproval(t) : await reviewableDelivery(t, '', true);
-  const artifact = legacy ? x.artifact : (await x.approve()).artifact;
+  // An old receipt cannot establish the bytes the reviewer saw.
+  if (legacy) assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  const artifact = (await x.approve()).artifact;
   for (let i = 0; i < 2; i++) {
     assert.equal((await x.refresh()).status, 'completed');
     assert.equal((await x.state('done')).humanApprovedAt, artifact.created_at);
@@ -648,6 +651,8 @@ test('restoring the file preserves the separate review of a queue settings chang
 
 test('full lifecycle: upgrade, lose evidence, restore, approve, requeue and run again', async t => {
   const x = await legacyApproval(t);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
   assert.equal((await x.refresh()).status, 'completed');
   const file = path.join(x.dir, 'checkpoints/cp1.json');
   const saved = await readFile(file);

@@ -1,6 +1,9 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, unlink, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, unlink, rm, readdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as current from '../lib/core.mjs';
@@ -934,4 +937,205 @@ test('recovering an external condition before notification preserves the authori
   assert.equal(await state(root, task), 'failed/needs_human_input');
   await update(x.cp, { deferred_gates: [grant] });
   assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+for (const lost of [false, true]) test('delivery receipt binds each required file, missing judgement=' + lost, async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt\nRequired-File: "raw data.bin"');
+  const x = access(root, task.id);
+  const data = path.join(root, 'raw data.bin');
+  const bytes = Buffer.from([0xff, 0, 1]);
+  const sha = input => createHash('sha256').update(input).digest('hex');
+  assert.equal((await run(delivery + "fs.writeFileSync('raw data.bin',Buffer.from([255,0,1]));",
+    { requiresHumanGate: true })).status, 'ready_for_human_review');
+  const { artifact } = await x.approve();
+  assert.deepEqual(artifact.delivery_digests, { 'report.txt': sha('ok'), 'raw data.bin': sha(bytes) });
+  await writeFile(data, bytes);
+  await writeFile(path.join(root, 'unrelated'), 'changed');
+  assert.equal((await x.refresh()).status, 'completed');
+  if (lost) await unlink(x.judge);
+  await writeFile(data, Buffer.from([0xfe, 0, 1]));
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  const archived = (await readdir(x.dir)).find(name => name.startsWith('human_review_decision.'));
+  assert.ok(archived && archived !== 'human_review_decision.json');
+  assert.deepEqual(await json(path.join(x.dir, archived)), artifact);
+  const again = (await x.approve()).artifact;
+  assert.notEqual(again.delivery_digests['raw data.bin'], artifact.delivery_digests['raw data.bin']);
+  assert.equal((await x.refresh()).status, 'completed');
+});
+
+test('delivery receipt uses the bytes present at approval and checks literal-preserving edits', async t => {
+  const { root, task, run } = await fixture(t, 'create file report.txt containing ok.');
+  const x = access(root, task.id);
+  await run(delivery, { requiresHumanGate: true });
+  const file = path.join(root, 'report.txt');
+  await writeFile(file, 'ok version 1');
+  const { artifact } = await x.approve();
+  assert.equal(artifact.delivery_digests['report.txt'], createHash('sha256').update('ok version 1').digest('hex'));
+  await writeFile(file, 'ok version 2');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  await writeFile(file, 'replaced');
+  assert.equal((await x.refresh()).status, 'needs_revision');
+});
+
+for (const change of ['missing', 'symlink', 'directory', 'legacy']) test('delivery receipt cannot be reused after ' + change, async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt');
+  const x = access(root, task.id);
+  await run(delivery, { requiresHumanGate: true });
+  await x.approve();
+  const file = path.join(root, 'report.txt');
+  if (change === 'legacy') {
+    await update(path.join(x.dir, 'human_review_decision.json'), { delivery_digests: undefined });
+  } else {
+    await unlink(file);
+    if (change === 'symlink') {
+      await writeFile(path.join(root, 'duplicate'), 'ok');
+      await symlink('duplicate', file);
+    }
+    if (change === 'directory') await mkdir(file);
+    assert.equal((await x.refresh()).status, 'needs_revision');
+    await assert.rejects(x.approve(), /Cannot approve/);
+    await rm(file, { recursive: true, force: true });
+    await writeFile(file, 'ok');
+  }
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  assert.equal((await x.refresh()).status, 'completed');
+});
+
+async function savedRevision(t, options = {}) {
+  const { root, task, run } = await fixture(t, options.file ? 'Required-File: report.txt' : 'Check a local file.');
+  const x = access(root, task.id);
+  const result = await run((options.file ? delivery : '') + (options.human ? '' : "cp.verification=['1 failed'];"));
+  assert.equal(result.status, options.human ? 'completed' : 'needs_revision');
+  if (options.human) await queueHumanDecision(root, queue, task.id, { decision: 'request_changes', comment: 'Add coverage' });
+  const save = async () => writeFile(path.join(root, 'plan.json'), JSON.stringify(await current.queueRevisionPlan(root, queue, task.id)));
+  await save();
+  return { x, root, save, apply: (force = false) => current.queueRevisionApplyPlan(root, 'plan.json', { force }),
+    inbox: () => readdir(path.join(root, 'runtime/loops/q/inbox')) };
+}
+
+for (const change of ['fixed', 'different failure', 'lost checkpoint', 'lost judgement', 'lost plan', 'changed rubric', 'file bytes']) {
+  test('apply revalidates live evidence without explicit refresh: ' + change, async t => {
+    const { root, x, apply, inbox } = await savedRevision(t, { file: change === 'file bytes' });
+    if (change === 'fixed') await update(x.cp, { verification: ['1 passed'] });
+    if (change === 'different failure') await update(x.cp, { verification: ['2 errors'] });
+    if (change === 'lost checkpoint') await unlink(x.cp);
+    if (change === 'lost judgement') await unlink(x.judge);
+    if (change === 'lost plan') await unlink(path.join(x.dir, 'dev_plan.json'));
+    if (change === 'changed rubric') await update(path.join(x.dir, 'acceptance_plan.json'), { manual_review: ['Changed'] });
+    if (change === 'file bytes') await writeFile(path.join(root, 'report.txt'), 'new content');
+    for (const force of [true, false]) await assert.rejects(apply(force), /stale.*regenerate/i);
+    assert.deepEqual(await inbox(), []);
+  });
+}
+
+for (const human of [false, true]) test('apply revalidates unchanged plan once, human=' + human, async t => {
+  const { apply, inbox } = await savedRevision(t, { human, file: true });
+  await apply();
+  await assert.rejects(apply(), /already enqueued/);
+  assert.equal((await inbox()).length, 1);
+});
+
+for (const human of [false, true]) test('apply revalidates a replacement failure and accepts a new plan, human=' + human, async t => {
+  const { x, apply, save, inbox } = await savedRevision(t, { human });
+  await update(x.cp, { verification: ['2 errors'] });
+  await assert.rejects(apply(), /stale.*regenerate/i);
+  assert.deepEqual(await inbox(), []);
+  await x.refresh();
+  await save();
+  await apply();
+  assert.equal((await inbox()).length, 1);
+});
+
+test('delivery receipt binds named outputs of a stopped run', async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt');
+  const x = access(root, task.id);
+  await writeFile(path.join(root, 'report.txt'), 'reviewed');
+  for (let i = 0; i < 3; i++) await run(batch);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  await writeFile(path.join(root, 'report.txt'), 'changed');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+test('delivery receipt on an amendment survives repeated refresh until the bytes change', async t => {
+  const { root, task, run } = await fixture(t, 'Check local output.');
+  const x = access(root, task.id);
+  const dir = path.join(x.dir, 'amendments');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, '0001.json'), JSON.stringify({ sequence: 1, instruction: 'Required-File: report.txt' }));
+  await run(delivery + 'cp.amendment_version=1;', { requiresHumanGate: true });
+  const { artifact } = await x.approve();
+  assert.ok(artifact.delivery_digests['report.txt']);
+  assert.equal((await x.refresh()).status, 'completed');
+  await writeFile(path.join(root, 'report.txt'), 'new version');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+test('delivery receipt hashes beyond the literal check size limit for a plain required file', async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt');
+  const x = access(root, task.id);
+  await run(delivery, { requiresHumanGate: true });
+  const file = path.join(root, 'report.txt');
+  const bytes = Buffer.alloc(1024 * 1024 + 17, 0xff);
+  await writeFile(file, bytes);
+  const { artifact } = await x.approve();
+  assert.equal(artifact.delivery_digests['report.txt'], createHash('sha256').update(bytes).digest('hex'));
+  bytes[bytes.length - 1] = 0;
+  await writeFile(file, bytes);
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+});
+
+test('apply revalidates restored delivery and never queues a redundant child', async t => {
+  const { root, task, run } = await fixture(t, 'Required-File: report.txt');
+  const x = access(root, task.id);
+  await run(delivery);
+  await unlink(path.join(root, 'report.txt'));
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  const plan = await current.queueRevisionPlan(root, queue, task.id);
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+  await writeFile(path.join(root, 'report.txt'), 'ok');
+  await assert.rejects(current.queueRevisionApplyPlan(root, 'plan.json'), /stale.*regenerate/i);
+  assert.deepEqual(await readdir(path.join(root, 'runtime/loops/q/inbox')), []);
+});
+
+test('batch apply skips a newly stale revision, reports why and applies the valid plan', async t => {
+  const { root, task, run } = await fixture(t, 'Check a local file.');
+  const x = access(root, task.id);
+  await run("cp.verification=['1 failed'];");
+  const plans = path.join(root, 'plans');
+  await mkdir(plans);
+  await writeFile(path.join(plans, 'a.json'), JSON.stringify(await current.queueRevisionPlan(root, queue, task.id)));
+  const other = { queue, sourceTaskId: 'independent', plannedTask: { title: 'Manual revision', body: 'Revise it', revisionOf: 'independent' } };
+  await writeFile(path.join(plans, 'b.json'), JSON.stringify(other));
+  const review = await current.queueRevisionReview(root, queue, { dir: 'plans' });
+  review.plans.sort((a, b) => a.file.localeCompare(b.file));
+  await writeFile(path.join(root, 'review.json'), JSON.stringify(review));
+  await update(x.cp, { verification: ['1 passed'] });
+  const before = await readFile(x.judge);
+  await current.queueRevisionReview(root, queue, { dir: 'plans' });
+  assert.deepEqual(await readFile(x.judge), before);
+  const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'queue-revision-apply-plan', '--root', root,
+    '--queue', queue, '--from-review', 'review.json', '--json'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.applied.map(item => item.sourceTaskId), ['independent']);
+  assert.equal(report.skipped.length, 1);
+  assert.match(report.skipped[0].reason, /stale.*regenerate/i);
+  assert.equal((await readdir(path.join(root, 'runtime/loops/q/inbox'))).length, 1);
+});
+
+for (const [reason, request, worker] of [
+  ['missing file', 'Required-File: report.txt', ''],
+  ['missing literal', 'create file report.txt containing ok.', "fs.writeFileSync('report.txt','not ready');cp.files_changed=['report.txt'];"]
+]) test('apply revalidates unchanged delivery failure without duplicating goals: ' + reason, async t => {
+  const { root, task, run } = await fixture(t, request);
+  assert.equal((await run(worker)).status, 'needs_revision');
+  const plan = await current.queueRevisionPlan(root, queue, task.id);
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+  await current.queueRevisionApplyPlan(root, 'plan.json');
+  assert.equal((await current.queueRevisionPlan(root, queue, task.id)).revisionDigest, plan.revisionDigest);
+  assert.equal((await readdir(path.join(root, 'runtime/loops/q/inbox'))).length, 1);
 });

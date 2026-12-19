@@ -2830,12 +2830,17 @@ async function queueRevisionApplyFromReview(root, reviewPath, options = {}) {
       continue;
     }
     if (!plan.canEnqueue || !plan.guardAllowed) {
-      skipped.push({ plan: plan.file, action: plan.recommendedAction, reason: 'plan is blocked by revision guard' });
+      skipped.push({ plan: plan.file, action: plan.recommendedAction, reason: plan.staleReason ?? 'plan is blocked by revision guard' });
       continue;
     }
-    const result = await queueRevisionApplyPlan(root, plan.file, {
-      queue
-    });
+    let result;
+    try {
+      result = await queueRevisionApplyPlan(root, plan.file, { queue });
+    } catch (error) {
+      if (error.code !== 'STALE_REVISION_PLAN') throw error;
+      skipped.push({ plan: plan.file, action: plan.recommendedAction, reason: error.message });
+      continue;
+    }
     applied.push({
       plan: plan.file,
       action: plan.recommendedAction,
