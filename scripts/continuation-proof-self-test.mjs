@@ -10,14 +10,14 @@ import path from 'node:path';
 import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
 import { snapshotWork, filesChangedErrors, changedClaimedFiles, verifiedWait } from '../lib/continuation-progress.mjs';
 
-async function fixture(t, body, request = 'Implement local stages') {
+async function fixture(t, body, request = 'Implement local stages', taskScope = 'scoped_task') {
   const root = await mkdtemp(path.join(tmpdir(), 'loop-proof-')); t.after(() => rm(root, { recursive:true, force:true }));
   const worker = path.join(root,'worker.mjs');
   await writeFile(worker, `import {readFile,writeFile,mkdir,utimes,unlink} from 'node:fs/promises';
 const s=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')).checkpoint_schema;
 ${body}
 await writeFile(process.env.LOOP_CHECKPOINTS_DIR+'/'+s.checkpoint_id+'.json',JSON.stringify({...s,loop_run_id:process.env.LOOP_RUN_ID,sequence:Number(s.checkpoint_id.slice(2)),created_at:new Date().toISOString(),summary:'verified stage',verification:['stage-specific evidence '+s.checkpoint_id],blockers:[],risks:[],...fields}));`);
-  const {task}=await enqueueTask(root,{queue:'q',title:'local stages',task:request,taskScope:'scoped_task'});
+  const {task}=await enqueueTask(root,{queue:'q',title:'local stages',task:request,taskScope});
   return {root,task,options:{queue:'q',dispatcher:`node '${worker}'`,checkpointPollMs:0,progressHeartbeatMs:0}};
 }
 
@@ -438,5 +438,80 @@ test('initial delivery needs a change even with correct existing bytes; literals
     await writeFile(path.join(root,'input'),content);
     const result = await runQueueOnce(root,options);
     assert.equal(result.run.acceptanceReviews.accepted,Number(accepted),literal);
+  }
+});
+
+test('refresh of edited prose needs observed delivery and a still-valid literal', async t => {
+  const { refreshTaskAcceptance, taskRuntimeDirFor } = await import('../lib/core.mjs');
+  for (const mode of ['missing', 'unchanged', 'corrupt', 'valid']) {
+    const { root, task, options } = await fixture(t, `
+      await writeFile('other', 'done');
+      if (${['valid', 'corrupt'].includes(mode)}) await writeFile('report', 'ok');
+      const fields = { status:'ready_for_acceptance', files_changed:['other'] };`, 'create file report containing ok.');
+    const report = path.join(root, 'report');
+    if (mode === 'unchanged') await writeFile(report, 'ok');
+    const result = await runQueueOnce(root, options);
+    assert.equal(result.status, ['valid', 'corrupt'].includes(mode) ? 'completed' : 'needs_revision');
+    if (mode === 'corrupt') await writeFile(report, 'bad');
+    const dir = taskRuntimeDirFor(root, 'q', task.id);
+    const cp = path.join(dir, 'checkpoints', 'cp1.json');
+    await writeFile(cp, JSON.stringify({ ...JSON.parse(await readFile(cp)), summary: 'edited' }));
+    const later = new Date(Date.now() + 2000);
+    await utimes(path.join(dir, 'dev_plan.json'), later, later);
+    const refreshed = await refreshTaskAcceptance(root, { queue: 'q', taskId: task.id });
+    assert.equal(refreshed.status, mode === 'valid' ? 'completed' : 'needs_revision', mode);
+  }
+});
+
+test('ignored to tracked or unignored compares actual Git blob bytes', async t => {
+  for (const mode of ['commit', 'unignore', 'edit', 'excluded']) {
+    const name = mode === 'excluded' ? '.cache/report' : 'report';
+    const { root, options } = await fixture(t, `
+      const { spawnSync } = await import('node:child_process');
+      const git = (...args) => {
+        if (spawnSync('git', ['-c', 'user.email=test@example.invalid', '-c', 'user.name=test', ...args]).status !== 0) throw Error('git failed');
+      };
+      if ('${mode}' === 'edit') await writeFile('report', 'changed ok');
+      if ('${mode}' === 'unignore') await writeFile('.gitignore', '');
+      else { git('add', '-f', '${name}'); git('commit', '-qm', 'save'); }
+      const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'create file ' + name + ' containing ok.');
+    assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+    if (mode === 'excluded') await mkdir(path.join(root, '.cache'));
+    await writeFile(path.join(root, name), 'ok');
+    await writeFile(path.join(root, '.gitignore'), 'report\n');
+    const result = await runQueueOnce(root, options);
+    assert.equal(result.status, mode === 'edit' ? 'completed' : 'needs_revision');
+    if (mode !== 'edit') assert.match(JSON.stringify(result.run.acceptanceReviews), /no observed change/);
+  }
+});
+
+test('verification distinguishes exit codes and failure counts from flags and zero failures', async t => {
+  for (const [evidence, ok] of [
+    ['npm test exitCode=1', false], ['exit_code=1', false], ['npm test: 1 failing', false],
+    ['pytest: errors: 2', false], ['node --test: # fail 0', true],
+    ['curl --fail localhost succeeded', true], ['12 passed, 0 failed', true],
+    ['# fail 0; exitCode=1', false]
+  ]) {
+    const { root, options } = await fixture(t, `await writeFile('result', 'done');
+      const fields = { status:'ready_for_acceptance', files_changed:['result'], verification:[${JSON.stringify(evidence)}] };`, 'create file result');
+    assert.equal((await runQueueOnce(root, options)).status, ok ? 'completed' : 'needs_revision', evidence);
+  }
+});
+
+test('project milestone credits only observed directives and rechecks all at closeout', async t => {
+  for (const mode of ['early', 'late', 'gone', 'wrong', 'untouched']) {
+    const { root, options } = await fixture(t, `
+      const first = s.checkpoint_id === 'cp1', mode = '${mode}';
+      const early = first && !['late','untouched'].includes(mode);
+      if (early || (!first && mode === 'late')) await writeFile('report','ok');
+      if (!first && mode === 'gone') await unlink('report');
+      if (!first && mode === 'wrong') await writeFile('report','wrong');
+      if (!first) await writeFile('last','done');
+      const fields = { status:'ready_for_acceptance', files_changed:early ? ['report'] : [],
+        project_completion:{status:first?'in_progress':'accepted',summary:'done'}, next_action:first?'continue':'complete' };`,
+      'create file report containing ok.\ncreate file last', 'project');
+    if (mode === 'untouched') await writeFile(path.join(root, 'report'), 'ok');
+    assert.equal((await runQueueOnce(root, options)).status, 'project_in_progress', mode);
+    assert.equal((await runQueueOnce(root, options)).status, ['early','late'].includes(mode) ? 'completed' : 'needs_revision', mode);
   }
 });

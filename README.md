@@ -1151,7 +1151,10 @@ the same conversation. Waiting gates still require separate resolution. Chat rep
 nonblank channel, target, account and message ID. A source-free direct
 `routeLoopMessage` call must set `localOperator: true` explicitly to use
 `supersedeActive`; the local CLI does this for `--supersede-active`.
-Partial chat metadata never enables operator replacement. A late reply
+Partial chat metadata never enables operator replacement. Conflicts
+(`ambiguous_replacement` or `replacement_pending`) consume the message ID:
+send a new message after choosing a target. A committed receipt prevents
+recovery of a leftover intent from undoing a later operator requeue. A late reply
 then gets `gate_not_waiting`; a reply to a gate whose task was canceled gets
 `task_canceled`, one whose task is done gets `task_finished` and one whose
 task is gone gets `task_missing`, and none of them requeues the task. A notify
@@ -1370,6 +1373,11 @@ even when omitted from `files_changed`. A Git commit alone is not a content
 change. Each directive needs an observed change on first delivery. Later
 rounds recheck previously accepted files and their conditions without requiring
 a rewrite. Repeating the directive in a new amendment requires a new change.
+An accepted project milestone can satisfy a subset of directives; final
+acceptance rechecks all of them. Changing ignore rules or force-adding
+identical bytes is not a delivery. An acceptance refresh checks current
+files against the directives and runner evidence: editing a summary cannot
+replace a missing observation. Run a new checkpoint to show the change.
 Only list files actually changed this round in `files_changed`.
 
 For a case-sensitive literal substring, end the line with e.g. `create file
@@ -1697,7 +1705,10 @@ the instruction, copy the exact integer `amendment_version` and matching
 `amendment_ack` from the refreshed dev plan's `checkpoint_schema`. The ack
 binds the checkpoint to a published amendment, not proof of the work itself:
 verification evidence is still required. Legacy amendments without an ack
-retain integer-version confirmation. Both commands use a lease lock so overlapping ticks do not process the same
+retain integer-version confirmation. If a new amendment arrives after a
+checkpoint but before exit, otherwise accepted work continues once for
+that new version. This does not override a human gate. An unconfirmed
+version on the next run still requires review. Both commands use a lease lock so overlapping ticks do not process the same
 task. A task left in `active/` by a runner that died is requeued when the next
 runner takes the lock, up to `retry.orphanRecoveryMaxAttempts` (default 3)
 times, then moved to `failed/` as `orphan_recovery_exhausted`. `staleActiveMs`
