@@ -440,3 +440,64 @@ for (const fault of ['latest.json', 'dev_plan.json', 'receipt']) {
     }
   });
 }
+
+for (const fault of [false, true]) {
+  test('completion covers late amendment exactly once: ' + (fault ? 'interrupted append' : 'live application'), async () => {
+    const { runQueueOnce } = await import('../lib/core.mjs');
+    const { default: fs } = await import('node:fs/promises');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const root = await tempRoot('late'), queue = 'q';
+    const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+    const { task } = await enqueueTask(root, { ...source, queue, title: 'readme', task: 'Update README and verify' });
+    const dir = taskRuntimeDirFor(root, queue, task.id);
+    const record = path.join(dir, 'amendments', '0001.json');
+    await writeFile(path.join(root, 'worker.mjs'), `
+      import fs from 'node:fs';
+      fs.writeFileSync('started', '1');
+      while (!fs.existsSync('release')) await new Promise(r => setTimeout(r, 20));
+      const plan = JSON.parse(fs.readFileSync(process.env.LOOP_DEV_PLAN_FILE));
+      const version = plan.amendment_version ?? 0, id = plan.checkpoint_schema.checkpoint_id;
+      fs.appendFileSync('runs', String(version));
+      if (version === 1 && plan.supplemental_instructions.some(x => x.includes('offline mode'))) fs.appendFileSync('offline', 'ok');
+      fs.writeFileSync(process.env.LOOP_CHECKPOINTS_DIR + '/' + id + '.json', JSON.stringify({
+        checkpoint_id: id, task_id: process.env.LOOP_TASK_ID, status: 'ready_for_acceptance', summary: 'readme complete',
+        files_changed: ['runs'], verification: ['test: ok'], blockers: [], risks: [], next_action: 'done', amendment_version: version
+      }));
+    `);
+    const tick = () => runQueueOnce(root, { queue, dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0, timeoutMs: 12000 });
+    const running = tick();
+    for (let i = 0; i < 150 && !await exists(path.join(root, 'started')); i++) await new Promise(r => setTimeout(r, 30));
+    assert.ok(await exists(path.join(root, 'started')));
+    const amend = () => routeLoopMessage(root, { ...source, queue, route: true, confirmExecute: true, amendActive: true,
+      sourceMessageId: 'a1', message: 'Continue the current loop with this amendment: test offline mode.' });
+    const original = fs.rename;
+    try {
+      if (fault) {
+        fs.rename = async (a, b) => {
+          if (b === record) throw Error('simulated amendment interruption');
+          return original(a, b);
+        };
+        syncBuiltinESMExports();
+        await assert.rejects(amend(), /simulated amendment interruption/);
+        assert.equal(await exists(record), false);
+      } else await amend();
+    } finally {
+      fs.rename = original;
+      syncBuiltinESMExports();
+      await writeFile(path.join(root, 'release'), '1');
+    }
+    const first = await running;
+    assert.equal(first.status, fault ? 'project_in_progress' : 'completed');
+    if (fault) {
+      assert.equal(first.run.finalJudgement.outcome, 'project_in_progress');
+      assert.deepEqual(await where(root, queue, task.id), ['inbox']);
+      assert.equal(await exists(path.join(root, 'offline')), false);
+      assert.equal((await tick()).status, 'completed');
+    }
+    assert.equal((await amend()).action, 'duplicate_message');
+    assert.equal((await tick()).status, 'empty');
+    assert.equal(await readFile(path.join(root, 'runs'), 'utf8'), fault ? '01' : '1');
+    assert.equal(await readFile(path.join(root, 'offline'), 'utf8'), 'ok');
+    assert.deepEqual(await where(root, queue, task.id), ['done']);
+  });
+}
