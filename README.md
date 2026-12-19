@@ -1402,6 +1402,10 @@ Acceptance refresh and ordinary approval use the same current judgement.
 The runner compares plan content and checkpoint digests, so saving identical
 plans preserves failed dispatches, pending retries, requeues and approvals.
 A refresh cannot replace a failed dispatch or consume a pending rerun.
+Only the current automatically continuing batch can be rejudged in the
+inbox. Operator requeues and replies to authorization gates wait for a
+new dispatch. A stopped batch retains its assigned checkpoint separately
+from the marker used for automatic continuation, including after upgrade.
 Required files are checked again during human review, including when the
 operator approves directly. If a delivery fails review after approval, the
 old decision is archived. Restore the file, refresh and approve the corrected
@@ -1501,12 +1505,16 @@ also writes `human_revision_request.json`, and `--enqueue-revision` can create
 the next queued revision task from that feedback.
 
 `queue-revision-plan` is the read-only preview for a failed task whose final
-judgement is `needs_revision`. It reads the same `revision_request.json`, builds
+judgement is `needs_revision`. It reads the current request, builds
 the next task body, runs `revisionStrategyDiff`, and reports the revision guard
 decision without writing to the queue. `queue-revision-next` uses the same plan
 path, then creates the fresh queued task when the guard allows it. Both commands
 can also use `human_revision_request.json` after a human `request_changes`
-decision.
+decision. After acceptance refresh, `refreshed_revision_request.json`
+describes any remaining failure. The original run keeps its own request.
+A completed task cannot start a revision for a superseded failure.
+New saved plans bind the source run, decision, evidence and goals.
+Applying a stale plan requires a new preview even with `--force`.
 Pass `--output plan.json` or `--output plan.md` to save one preview artifact, or
 pass `--output-dir` to write both
 `runtime/loops/<queue>/revision-plans/<source-task-id>.json` and `.md` with a
