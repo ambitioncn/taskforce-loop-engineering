@@ -1142,8 +1142,12 @@ A gate closes whenever its task stops waiting on the person: `queue-cancel`
 `--include-active`), `queue-requeue` from any directory, `queue-wait-resume`,
 `queue-human-decision --decision approve`, `queue-acceptance-refresh` or a run
 moving the task to done/ or inbox/, and `route-message --supersede-active`
-from the same conversation and account, or the CLI (which also supersedes an
-answered task no run has started yet). A late reply
+from the local operator CLI without chat metadata (which also supersedes an
+answered task no run has started yet). Chat requests append by default, even
+from legacy wrappers. Only an explicit prefix such as
+`Use Loop Engineering: Replace current loop: <task>` or
+`走 loop：替换当前任务：<任务>` requests replacement of eligible work in
+the same conversation. Waiting gates still require separate resolution. A late reply
 then gets `gate_not_waiting`; a reply to a gate whose task was canceled gets
 `task_canceled`, one whose task is done gets `task_finished` and one whose
 task is gone gets `task_missing`, and none of them requeues the task. A notify

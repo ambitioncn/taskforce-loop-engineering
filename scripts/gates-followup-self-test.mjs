@@ -260,3 +260,32 @@ test('notify reports a resolved gate as resolved, not fail_closed', async () => 
   assert.equal(again.results[0].outcome, 'resolved');
   assert.deepEqual(await where(root, queue, task.id), ['inbox']);
 });
+
+for (const directive of ['Use Loop Engineering: Replace current loop: fix the login page', '走 loop：替换当前任务：修复登录页面']) {
+  test('legacy chat defaults to append and preserves gates: ' + directive, async () => {
+    const { execFileSync } = await import('node:child_process');
+    const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
+    const root = await tempRoot('preserve');
+    const queue = 'shared';
+    const waiting = await blockedTask(root, queue, 'protected');
+    await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+    const gate = waiting.id + ':cp1';
+    const before = await readGate(root, queue, gate);
+    const { task } = await enqueueTask(root, { queue, title: 'active', task: 'running', sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' });
+    const file = task.id + '.json';
+    await rename(path.join(queueDir(root, queue, 'inbox'), file), path.join(queueDir(root, queue, 'active'), file));
+    const route = (message, ...flags) => JSON.parse(execFileSync(process.execPath, [cli, 'route-message', '--root', root,
+      '--queue', queue, '--route', '--confirm-execute', '--source-channel', 'test', '--source-target', 'owner',
+      '--source-account', 'main', '--source-message-id', String(message.length), '--message', message, '--json', ...flags], { cwd: root }));
+    const normal = route('Use Loop Engineering: 你用loop整理一下travelos的待办', '--supersede-active');
+    assert.equal(normal.action, 'enqueued');
+    assert.equal(normal.task.supersedesTaskId, undefined);
+    assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+    assert.equal(route('Use Loop Engineering: document “Replace current loop: fix login”', '--supersede-active').action, 'enqueued');
+    const explicit = route(directive);
+    assert.equal(explicit.supersededTaskId, task.id);
+    assert.deepEqual(await where(root, queue, waiting.id), ['waiting']);
+    assert.deepEqual(await readGate(root, queue, gate), before);
+    assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, waiting.id), 'supersede_request.json')), false);
+  });
+}

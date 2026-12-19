@@ -313,10 +313,10 @@ if (command === 'route') {
     process.exit();
   }
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
-  const routeMode = amendment ? '--amend-active' : '--supersede-active';
+  const routeMode = (amendment ? ['--amend-active'] : []);
   const routedArgs = rest.filter((arg) => arg !== '--relay-enqueue');
   const before = inboxTasks();
-  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', routeMode, ...routedArgs]);
+  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', ...routeMode, ...routedArgs]);
   const queueOnly = relayEnqueue || new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
   // Not queued (handled directly, a status summary): there is nothing to run.
   const added = [...inboxTasks()].some((name) => !before.has(name));

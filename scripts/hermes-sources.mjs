@@ -82,7 +82,7 @@ if (command === 'route') {
   // A message id completes the source (relay needs it to carry a project on).
   if (!rest.includes('--source-message-id')) account.push('--source-message-id', 'hermes-' + Date.now() + '-' + process.pid);
   const before = inboxTasks();
-  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', ...account, ...rest]);
+  const routeCode = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', ...(amendment ? ['--amend-active'] : []), ...account, ...rest]);
   const queueOnly = new RegExp(${JSON.stringify(queueOnlyPattern)}, 'i').test(message);
   const added = [...inboxTasks()].some((name) => !before.has(name));
   // An amendment adds a task only when it requeues a finished one: run it.

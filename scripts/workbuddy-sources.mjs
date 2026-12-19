@@ -409,7 +409,7 @@ if (command === 'route') {
   const messageIndex = rest.indexOf('--message'); const message = messageIndex >= 0 ? String(rest[messageIndex + 1] || '') : '';
   const amendment = new RegExp(${JSON.stringify(amendmentPattern)}, 'i').test(message);
   // Report what the router did: it queues only explicit loop requests.
-  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', amendment ? '--amend-active' : '--supersede-active', '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', '--source-message-id', 'workbuddy-' + Date.now() + '-' + process.pid, '--message', message, '--json'], true);
+  const routed = await run(['route-message', '--queue', ${JSON.stringify(queue)}, '--route', '--confirm-execute', ...(amendment ? ['--amend-active'] : []), '--source-channel', 'workbuddy', '--source-target', 'workbuddy:local', '--source-account', 'workbuddy', '--source-message-id', 'workbuddy-' + Date.now() + '-' + process.pid, '--message', message, '--json'], true);
   let result = null;
   try { result = JSON.parse(routed.stdout); } catch {}
   if (routed.code !== 0 || !result) { if (routed.stdout) process.stdout.write(routed.stdout); process.exitCode = routed.code || 1; }
