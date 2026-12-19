@@ -124,7 +124,7 @@ test('"continue" replaces this conversation\'s broad tasks with the item; others
   const queued = await enqueueTask(root, { queue: 'q', title: 'broad 2', task: 'more on app', projectId: 'app', ...source });
   // An unrelated task of the same conversation (another project, nothing).
   const unrelated = await enqueueTask(root, { queue: 'q', title: 'essay', task: 'write an essay', ...source });
-  const replaced = await route('走 loop：继续项目');
+  const replaced = await route('走 loop：替换当前任务：继续项目');
   assert.equal(replaced.action, 'project_item_started', JSON.stringify(replaced));
   assert.equal(replaced.itemId, 'login');
   assert.deepEqual(new Set(replaced.replacedTaskIds), new Set([running.task.id, queued.task.id]));
@@ -155,7 +155,8 @@ test('an unreadable task file does not break routing; concurrent continues over 
   const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
   await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
   await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
-  const results = await Promise.all([1, 2, 3].map((n) => route2('走 loop：继续项目 app', { sourceMessageId: 'c' + n })));
+  assert.equal((await route2('走 loop：继续项目 app')).action, 'project_already_running');
+  const results = await Promise.all([1, 2, 3].map((n) => route2('走 loop：替换当前任务：继续项目 app', { sourceMessageId: 'c' + n })));
   assert.equal(results.filter((r) => r.action === 'project_item_started').length, 1, JSON.stringify(results.map((r) => r.action)));
   const queued = await inbox2();
   assert.equal(queued.filter((task) => task.backlogItemId === 'login').length, 1);
@@ -177,7 +178,7 @@ test('a replaced task\'s notice says the item took over; without --supersede-act
   // Routed without --supersede-active: the broad task stays, nothing new starts.
   const kept = await route('走 loop：继续项目 app', { supersedeActive: false });
   assert.equal(kept.action, 'project_already_running');
-  const started = await route('走 loop：继续项目 app');
+  const started = await route('走 loop：替换当前任务：继续项目 app');
   assert.equal(started.action, 'project_item_started');
   assert.deepEqual(started.replacedTaskIds, [broad.task.id]);
   const canceled = JSON.parse(await readFile(path.join(root, 'runtime/loops/q/canceled', path.basename(broad.file)), 'utf8'));
@@ -209,7 +210,7 @@ test('a dangling task file does not break "continue"; a stopped broad task\'s re
   const broad = await enqueueTask(root2, { queue: 'q', title: 'broad', task: 'work on app', projectId: 'app', ...source });
   await mkdir(path.join(root2, 'runtime/loops/q/active'), { recursive: true });
   await rename(path.join(root2, 'runtime/loops/q/inbox', path.basename(broad.file)), path.join(root2, 'runtime/loops/q/active', path.basename(broad.file)));
-  const replaced = await route2('走 loop：继续项目 app');
+  const replaced = await route2('走 loop：替换当前任务：继续项目 app');
   const stop = JSON.parse(await readFile(path.join(root2, 'runtime/loops/q/tasks', broad.task.id, 'supersede_request.json'), 'utf8'));
   assert.equal(stop.kind, 'replaced');
   assert.equal(stop.replacementTaskId, replaced.taskId);

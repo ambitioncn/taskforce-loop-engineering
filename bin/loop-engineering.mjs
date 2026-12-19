@@ -2259,12 +2259,6 @@ async function enqueueCommand(args) {
 }
 
 async function routeMessageCommand(args) {
-  // Legacy chat wrappers passed --supersede-active for every new message.
-  // Require an explicit leading directive; never infer replacement from quoted text.
-  if (args.sourceChannel) {
-    args.supersedeActive = !args.amendActive &&
-      /^(?:Use Loop Engineering|走\s*loop)\s*[:：]\s*(?:Replace current loop|替换当前任务)\s*[:：]\s*\S/iu.test(String(args.message ?? '').trim());
-  }
   if (!args.message) throw new Error('route-message requires --message.');
   const result = args.route
     ? await routeLoopMessage(args.root, args)

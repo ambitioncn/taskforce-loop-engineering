@@ -289,3 +289,16 @@ for (const directive of ['Use Loop Engineering: Replace current loop: fix the lo
     assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, waiting.id), 'supersede_request.json')), false);
   });
 }
+
+test('direct chat API cannot replace active work with a stale boolean alone', async () => {
+  const root = await tempRoot('legacy-api'), queue = 'shared';
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main' };
+  const { task, file } = await enqueueTask(root, { queue, title: 'active', task: 'running', ...source });
+  await rename(path.resolve(root, file), path.join(queueDir(root, queue, 'active'), path.basename(file)));
+  const opts = Object.freeze({ ...source, route: true, confirmExecute: true, queue, supersedeActive: true,
+    message: 'Use Loop Engineering: 你用loop整理一下travelos的待办' });
+  const result = await routeLoopMessage(root, opts);
+  assert.equal(result.action, 'enqueued');
+  assert.equal(result.task.supersedesTaskId, undefined);
+  assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+});
