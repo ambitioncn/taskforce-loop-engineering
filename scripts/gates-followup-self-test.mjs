@@ -369,7 +369,7 @@ async function replacementFixture() {
   return { root, queue, opts, stop, inbox };
 }
 
-for (const phase of ['publish', 'stop', 'receipt', 'runner', 'cleanup']) {
+for (const phase of ['publish', 'stop', 'receipt', 'runner', 'receipt-requeue', 'cleanup']) {
   test('routing recovers after child exits before ' + phase, async () => {
     const { spawnSync } = await import('node:child_process');
     const { root, opts, stop, inbox } = await replacementFixture();
@@ -394,11 +394,13 @@ for (const phase of ['publish', 'stop', 'receipt', 'runner', 'cleanup']) {
     `], { encoding: 'utf8', timeout: 15000 });
     assert.equal(child.status, 73, child.stderr);
     assert.equal((await inbox()).length, phase === 'publish' ? 0 : 1);
-    if (phase === 'cleanup') {
+    if (phase === 'cleanup' || phase === 'receipt-requeue') {
       const old = path.basename(path.dirname(stop));
       await queueRequeue(root, opts.queue, old, { from: 'active' });
+      const marker = await readFile(stop, 'utf8');
       assert.equal((await routeLoopMessage(root, opts)).action, 'duplicate_message');
       assert.deepEqual(await where(root, opts.queue, old), ['inbox']);
+      assert.equal(await readFile(stop, 'utf8'), marker);
       assert.equal((await inbox()).length, 2);
       assert.equal(await exists(path.join(root, 'runtime/loops', opts.queue, '.route-intent.json')), false);
       return;

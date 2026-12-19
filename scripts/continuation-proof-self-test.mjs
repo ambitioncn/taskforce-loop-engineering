@@ -490,11 +490,21 @@ test('verification distinguishes exit codes and failure counts from flags and ze
     ['npm test exitCode=1', false], ['exit_code=1', false], ['npm test: 1 failing', false],
     ['pytest: errors: 2', false], ['node --test: # fail 0', true],
     ['curl --fail localhost succeeded', true], ['12 passed, 0 failed', true],
-    ['# fail 0; exitCode=1', false]
+    ['# fail 0; exitCode=1', false], ['pytest: errors 2', false], ['pytest: ERROR', false],
+    ['npm test: {"exitCode":1}', false], ['{"exit_code":-1}', false],
+    ['test: {"result":{"exit\\u0043ode":1}}', false], ['{"errors":2}', false],
+    ['pytest: errors 0', true], ['pytest: 0 errors', true], ['0 failing, 1 passing', true],
+    ['test: {"exitCode":0,"errors":0}', true], ['npm test: 0 failed, 2 errors', false],
+    ['{"summary":"pytest: ERROR"}', false], ['pytest: no errors', true],
+    ['{"command":"touch unexpected-command","exitCode":0}', true],
+    [{command:'touch unexpected-command', outcome:'passed', errors:2}, false]
   ]) {
     const { root, options } = await fixture(t, `await writeFile('result', 'done');
       const fields = { status:'ready_for_acceptance', files_changed:['result'], verification:[${JSON.stringify(evidence)}] };`, 'create file result');
-    assert.equal((await runQueueOnce(root, options)).status, ok ? 'completed' : 'needs_revision', evidence);
+    const run = await runQueueOnce(root, options);
+    assert.equal(run.status, ok ? 'completed' : 'needs_revision', JSON.stringify(evidence));
+    assert.equal(run.run.acceptanceReviews.accepted, ok ? 1 : 0);
+    await assert.rejects(readFile(path.join(root, 'unexpected-command')), { code: 'ENOENT' });
   }
 });
 
