@@ -775,7 +775,10 @@ When a chat retries a change request, the same project, channel, target,
 account and message ID identify the original request. The router returns
 `duplicate_message` with its change ID and draft task ID. If registration
 was interrupted, retrying resumes the same request and reuses any matching
-draft already in the queue. Send a new message to request a separate change.
+draft already in the queue. The change record saves the original draft
+queue before publication, so a retry through a different queue can find
+the same draft even after project routing changes. Send a new message to
+request a separate change.
 
 Confirmation checks the proposal against the project as it is now. These are
 refused, with the reasons:
@@ -1389,11 +1392,18 @@ replace a missing observation. Run a new checkpoint to show the change.
 Only list files actually changed this round in `files_changed`. The runner
 records even an empty list so later edits cannot add unobserved changes.
 When a run initializes Git, the runner compares file contents using the same
-workspace snapshot method it used before dispatch.
+workspace snapshot method it used before dispatch. The default non-Git
+snapshot includes explicitly required files under `dist/` within the same
+size limits, without scanning the whole build directory.
 
-With no new checkpoint or plan evidence, a delivery check preserves failed
-dispatches, pending retries, manual requeues and human approvals. A missing
-or invalid required file can still invalidate a completed task.
+Acceptance refresh and ordinary approval use the same current judgement.
+The runner compares plan content and checkpoint digests, so saving identical
+plans preserves failed dispatches, pending retries, requeues and approvals.
+A refresh cannot replace a failed dispatch or consume a pending rerun.
+Required files are checked again during human review, including when the
+operator approves directly. If a delivery fails review after approval, the
+old decision is archived. Restore the file, refresh and approve the corrected
+delivery without `--force`.
 
 For a case-sensitive literal substring, end the line with e.g. `create file
 offline containing ok.` (optional final period). The token must be 1–128 ASCII

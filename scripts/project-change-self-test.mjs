@@ -85,6 +85,39 @@ test('redelivery rebinds an already published draft when the final record write 
   assert.deepEqual(await f.queueFiles('inbox'), []);
 });
 
+for (const retry of ['same queue', 'different queue', 'original queue removed', 'legacy record']) {
+  test('recover an interrupted draft registration with ' + retry, async t => {
+    const f = await workspace(t);
+    const config = 'configs/loops/projects/p.json';
+    const spec = await readJson(path.join(f.root, config));
+    const queues = ['q', 'other'].map(queue => ({ queue, kind:'standard', autostart:true }));
+    await f.put(config, { ...spec, queues });
+    const message = '走 loop：需求变更 p：优化结算页面';
+    const first = await f.route(message, conv);
+    assert.equal(first.action, 'change_requested');
+    const file = 'runtime/loops/projects/p/changes/CR-001.json';
+    const { draftTask, ...incomplete } = await readJson(path.join(f.root, file));
+    assert.equal(draftTask.taskId, first.draftTaskId);
+    if (retry === 'legacy record') delete incomplete.draftQueue;
+    await f.put(file, incomplete);
+    if (retry === 'original queue removed' || retry === 'legacy record') {
+      await f.put(config, { ...spec, queues:queues.slice(1) });
+    }
+    const source = { ...conv, queue:retry === 'same queue' ? 'q' : 'other' };
+    const second = await f.route(message, source);
+    assert.equal(second.draftTaskId, first.draftTaskId);
+    assert.equal(second.queue, 'q');
+    assert.deepEqual((await readJson(path.join(f.root, file))).draftTask, draftTask);
+    assert.equal((await f.route(message, source)).action, 'duplicate_message');
+    assert.deepEqual(await f.queueFiles('inbox'), [first.draftTaskId + '.json']);
+    const other = path.join(f.root, 'runtime/loops/other/inbox');
+    assert.deepEqual(await readdir(other).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    }), []);
+  });
+}
+
 // The drafting task "runs": it writes the proposal and finishes.
 async function draftFinishes(f, record, proposal) {
   const dir = path.join(f.root, 'runtime/loops/q/tasks', record.draftTask.taskId);

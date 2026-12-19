@@ -4,7 +4,7 @@ import { inputDigest } from '../lib/business-outcomes.mjs';
 import { checkCheckpointClocks } from '../lib/checkpoint-clocks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, utimes, rm, chmod } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, readdir, utimes, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
@@ -470,6 +470,115 @@ for (const declared of [false, true]) {
     assert.equal(result.status, 'needs_revision');
   });
 }
+
+async function reviewableDelivery(t, worker = '', requiresHumanGate = false) {
+  const { queueRequeue, queueHumanDecision, refreshTaskAcceptance, taskRuntimeDirFor } = await import('../lib/core.mjs');
+  const { root, task, options } = await fixture(t, `
+    await writeFile('report.txt', 'ok');
+    ${worker}
+    const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'Required-File: report.txt');
+  const initial = await runQueueOnce(root, { ...options, requiresHumanGate });
+  return {
+    initial: initial.status,
+    dir: taskRuntimeDirFor(root, 'q', task.id),
+    output: path.join(root, 'report.txt'),
+    refresh: () => refreshTaskAcceptance(root, { queue:'q', taskId:task.id }),
+    approve: () => queueHumanDecision(root, 'q', task.id, { decision:'approve' }),
+    requeue: () => queueRequeue(root, 'q', task.id, { from:'done' }),
+    state: async subdir => JSON.parse(await readFile(path.join(root, 'runtime/loops/q', subdir, task.id + '.json')))
+  };
+}
+
+test('refresh detects a missing file during human review', async t => {
+  const x = await reviewableDelivery(t, '', true);
+  assert.equal(x.initial, 'ready_for_human_review');
+  await rm(x.output);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  assert.equal((await x.state('failed')).status, 'needs_revision');
+});
+
+test('approval checks required files even without an explicit refresh', async t => {
+  const x = await reviewableDelivery(t, '', true);
+  await rm(x.output);
+  await assert.rejects(x.approve(), /Cannot approve latest outcome needs_revision/);
+  assert.equal((await x.state('failed')).status, 'needs_revision');
+});
+
+test('approval cannot use a successful run after refresh invalidated its delivery', async t => {
+  const x = await reviewableDelivery(t);
+  assert.equal(x.initial, 'completed');
+  await rm(x.output);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  await assert.rejects(x.approve(), /Cannot approve latest outcome needs_revision/);
+  assert.equal((await x.state('failed')).status, 'needs_revision');
+});
+
+test('invalidated approval is archived and restored delivery permits a new decision', async t => {
+  const x = await reviewableDelivery(t, '', true);
+  const first = await x.approve();
+  await rm(x.output);
+  assert.equal((await x.refresh()).status, 'needs_revision');
+  assert.equal((await x.state('failed')).humanApprovedAt, undefined);
+  const archived = (await readdir(x.dir)).find(name => /^human_review_decision\..+\.json$/.test(name));
+  assert.ok(archived);
+  assert.deepEqual(JSON.parse(await readFile(path.join(x.dir, archived))), first.artifact);
+  await writeFile(x.output, 'ok');
+  assert.equal((await x.refresh()).status, 'ready_for_human_review');
+  await x.approve();
+  assert.equal((await x.state('done')).status, 'completed');
+});
+
+for (const [role, worker, initial, subdir] of [
+  ['exit 1', 'process.exitCode = 1;', 'failed', 'failed'],
+  ['requeue', '', 'completed', 'inbox'],
+  ['interruption', 'console.error(JSON.stringify({kind:"incomplete_turn"}));', 'runtime_interrupted', 'inbox'],
+  ['permission blocker', 'console.error("Permission denied"); process.exitCode = 1;', 'needs_human_input', 'failed'],
+  ['approval', '', 'ready_for_human_review', 'done']
+]) test('identical plan rewrite preserves ' + role, async t => {
+  const x = await reviewableDelivery(t, worker, role === 'approval');
+  assert.equal(x.initial, initial);
+  if (role === 'requeue') await x.requeue();
+  if (role === 'approval') await x.approve();
+  const before = await x.state(subdir);
+  const plan = path.join(x.dir, 'dev_plan.json');
+  await writeFile(plan, await readFile(plan));
+  const later = new Date(Date.now() + 2000);
+  await utimes(plan, later, later);
+  await x.refresh();
+  const after = await x.state(subdir);
+  assert.equal(after.status, before.status);
+  assert.equal(after.humanApprovedAt, before.humanApprovedAt);
+  assert.equal(after.requeueGeneration, before.requeueGeneration);
+});
+
+for (const [dir, existing] of [['dist', false], ['src', false], ['dist', true]]) {
+  test(`git init with ${existing ? 'identical' : 'new'} required file in ${dir}`, async t => {
+    const { root, options } = await fixture(t, `
+      (await import('node:child_process')).execFileSync('git', ['init', '-q']);
+      await mkdir('${dir}', { recursive:true });
+      await writeFile('${dir}/report.txt', 'ok');
+      const fields = { status:'ready_for_acceptance', files_changed:[] };`, 'Required-File: ' + dir + '/report.txt');
+    if (existing) {
+      await mkdir(path.join(root, dir));
+      await writeFile(path.join(root, dir, 'report.txt'), 'ok');
+    }
+    const result = await runQueueOnce(root, options);
+    await readFile(path.join(root, '.git/HEAD'));
+    assert.equal(await readFile(path.join(root, dir, 'report.txt'), 'utf8'), 'ok');
+    assert.equal(result.status, existing ? 'needs_revision' : 'completed');
+  });
+}
+
+for (const [receipt, passed] of [
+  ['1 failed 0 passed', false], ['npm test: 1 failed 0 skipped', false],
+  ['npm test: 1 failed, 0 skipped', false], ['npm test: 10 passed, 0 failed', true],
+  ['npm test: 1 failed 0 errors', false], ['pytest: 1 failed in 0.28s', false],
+  ['npm test: 1 error 0 warnings', false]
+]) test('verification counters: ' + receipt, async t => {
+  const { root, options } = await fixture(t, `
+    const fields = { status:'ready_for_acceptance', verification:[${JSON.stringify(receipt)}], files_changed:[] };`, 'Check the local result.');
+  assert.equal((await runQueueOnce(root, options)).status, passed ? 'completed' : 'needs_revision');
+});
 
 test('directory requests, punctuation in filenames and permission-only changes', async t => {
   for (const [request, action, expected] of [
