@@ -1361,6 +1361,16 @@ and success library. Similar failed runs are written to `task_contract.json` as
 `success_pattern_matches`. The contract also carries guidance so the dispatcher
 can avoid known blockers and reuse successful tactics before it starts work.
 
+For explicit workspace outputs, put one `Required-File: reports/result.txt`
+line per file in the request or amendment (quote paths with spaces). Named
+directives such as `create file result.txt` and `创建文件 result.txt` are also
+recognized. This is a limited syntax, not arbitrary natural-language inference.
+New ready submissions must show regular files in the observed workspace,
+even when omitted from `files_changed`. A Git commit alone is not a content
+change. Use a registered independent outcome check to verify business behavior.
+Verification strings reporting failure or nonzero exit codes are rejected;
+prefer structured receipts such as `{"command":"npm test","outcome":"passed","exitCode":0}`.
+
 Acceptance review includes a deterministic multi-critic baseline. Each
 checkpoint review writes `critic_reviews` for correctness, safety, regression,
 and domain/risk coverage. These critics are intentionally local and conservative

@@ -10,14 +10,14 @@ import path from 'node:path';
 import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
 import { snapshotWork, filesChangedErrors, changedClaimedFiles, verifiedWait } from '../lib/continuation-progress.mjs';
 
-async function fixture(t, body) {
+async function fixture(t, body, request = 'Implement local stages') {
   const root = await mkdtemp(path.join(tmpdir(), 'loop-proof-')); t.after(() => rm(root, { recursive:true, force:true }));
   const worker = path.join(root,'worker.mjs');
   await writeFile(worker, `import {readFile,writeFile,mkdir,utimes,unlink} from 'node:fs/promises';
 const s=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')).checkpoint_schema;
 ${body}
 await writeFile(process.env.LOOP_CHECKPOINTS_DIR+'/'+s.checkpoint_id+'.json',JSON.stringify({...s,loop_run_id:process.env.LOOP_RUN_ID,sequence:Number(s.checkpoint_id.slice(2)),created_at:new Date().toISOString(),summary:'verified stage',verification:['stage-specific evidence '+s.checkpoint_id],blockers:[],risks:[],...fields}));`);
-  const {task}=await enqueueTask(root,{queue:'q',title:'local stages',task:'Implement local stages',taskScope:'scoped_task'});
+  const {task}=await enqueueTask(root,{queue:'q',title:'local stages',task:request,taskScope:'scoped_task'});
   return {root,task,options:{queue:'q',dispatcher:`node '${worker}'`,checkpointPollMs:0,progressHeartbeatMs:0}};
 }
 
@@ -371,5 +371,55 @@ test('a claimed delivery needs runner evidence, including after acceptance refre
       const refreshed=await refreshTaskAcceptance(root,{queue:'q',taskId:task.id});
       assert.equal(refreshed.status,'needs_revision');
     } else assert.equal(result.run.acceptanceReviews.accepted,1,mode);
+  }
+});
+
+test('explicit outputs cannot disappear from an empty worker declaration', async t => {
+  for (const [request, write, accepted] of [
+    ['create file report.txt', false, false],
+    ['创建文件 report.txt', false, false],
+    ['Required-File: report.txt', true, true],
+    ['Required-File: report.txt\nRequired-File: "second report.txt"', true, false],
+    ['Read only. Do not create file report.txt', false, true]
+  ]) {
+    const {root,options} = await fixture(t,`
+      if (${write}) await writeFile('report.txt','done');
+      const fields={status:'ready_for_acceptance',files_changed:[]};`,request);
+    const result = await runQueueOnce(root,options);
+    assert.equal(result.run.acceptanceReviews.accepted,Number(accepted),request);
+    if (!accepted) assert.match(JSON.stringify(result.run.acceptanceReviews),/Required file missing/);
+  }
+});
+
+test('a failure cannot be counted as verification just because it is text', async t => {
+  for (const [item, accepted] of [
+    ['npm test: FAILED, exit code 1',false], ['exit code 2',false], ['测试失败',false],
+    [{command:'test',outcome:'passed',exitCode:1},false], ['12 passed, 0 failed',true]
+  ]) {
+    const {root,options} = await fixture(t,`const fields={status:'ready_for_acceptance',verification:['checked',${JSON.stringify(item)}]};`);
+    const result = await runQueueOnce(root,options);
+    assert.equal(result.run.acceptanceReviews.accepted,Number(accepted),JSON.stringify(item));
+  }
+});
+
+test('committing existing dirty bytes is not delivery or progress; new bytes are', async t => {
+  const {observeWork,claimedChanges,unchangedClaims}=await import('../lib/continuation-progress.mjs');
+  const root=await mkdtemp(path.join(tmpdir(),'commit-proof-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const git=(...args)=>{
+    const r=spawnSync('git',['-c','user.email=test@example.invalid','-c','user.name=test',...args],{cwd:root});
+    assert.equal(r.status,0,String(r.stderr));
+  };
+  git('init','-q');
+  const file=path.join(root,'report');
+  await writeFile(file,'base');git('add','report');git('commit','-qm','base');
+  for (const changed of [false,true]) {
+    await writeFile(file,'draft '+changed);
+    const before=await observeWork(root);
+    if (changed) await writeFile(file,'final');
+    git('add','report');git('commit','-qm','save');
+    const after=await observeWork(root);
+    assert.equal((await unchangedClaims(root,['report'],before,after)).length,changed?0:1);
+    assert.deepEqual(await claimedChanges(root,['report'],before,after),changed?['report']:[]);
   }
 });
