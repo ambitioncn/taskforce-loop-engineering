@@ -300,3 +300,27 @@ test('a fresh worktree checkout is not the worker\'s change; a relative symlinke
   const after = await snapshotWork(root, { paths: ['app/src'] });
   assert.deepEqual(await claimedChanges(root, ['app/src/a.js'], before, after, { runStartedMs: 0 }), [], 'a touch is not a change');
 });
+
+test('ignored claims count actual edits, not recent writes, touches or identical rewrites', async t => {
+  const { observeWork, claimedChanges } = await import('../lib/continuation-progress.mjs');
+  const { utimes } = await import('node:fs/promises');
+  const root = await mkdtemp(path.join(tmpdir(), 'ignored-claim-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  const file = path.join(root, 'work.txt');
+  await writeFile(path.join(root, '.gitignore'), 'work.txt\n');
+  await writeFile(file, 'one');
+  const before = await observeWork(root);
+  const changes = async () => {
+    const after = await observeWork(root);
+    assert.equal(before.digest, after.digest);
+    return claimedChanges(root, ['work.txt'], before, after, { runStartedMs: 0 });
+  };
+  assert.deepEqual(await changes(), []);
+  await utimes(file, new Date(), new Date());
+  assert.deepEqual(await changes(), []);
+  await writeFile(file, 'one');
+  assert.deepEqual(await changes(), []);
+  await writeFile(file, 'two');
+  assert.deepEqual(await changes(), ['work.txt']);
+});

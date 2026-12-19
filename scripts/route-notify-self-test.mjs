@@ -340,6 +340,7 @@ const original = await routeLoopMessage(root, {
   route: true,
   confirmExecute: true,
   supersedeActive: true,
+  localOperator: true,
   queue: supersedeQueue,
   message: '走 loop original task'
 });
@@ -360,6 +361,7 @@ const replacement = await routeLoopMessage(root, {
   route: true,
   confirmExecute: true,
   supersedeActive: true,
+  localOperator: true,
   queue: supersedeQueue,
   message: '走 loop corrected replacement task'
 });

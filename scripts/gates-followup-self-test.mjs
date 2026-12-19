@@ -44,7 +44,7 @@ test('route --supersede-active racing a reply never leaves the superseded task r
     const task = await blockedTask(root, queue, 'job');
     await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
     const [routed] = await Promise.all([
-      routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：换个任务' }),
+      routeLoopMessage(root, { route: true, confirmExecute: true, localOperator: true, supersedeActive: true, queue, message: '走 loop：换个任务' }),
       new Promise((resolve) => setTimeout(resolve, i % 8)).then(() => resolveHumanInput(root, { queue, gateId: `${task.id}:cp1`, input: 'logged in' }))
     ]);
     if (routed.action !== 'supersede_requested') continue; // the reply fully preceded the route: nothing to supersede
@@ -301,4 +301,22 @@ test('direct chat API cannot replace active work with a stale boolean alone', as
   assert.equal(result.action, 'enqueued');
   assert.equal(result.task.supersedesTaskId, undefined);
   assert.equal(await exists(path.join(taskRuntimeDirFor(root, queue, task.id), 'supersede_request.json')), false);
+});
+
+test('partial chat source or absent operator intent cannot retire waiting work', async () => {
+  const root = await tempRoot('source'), queue = 'shared';
+  const task = await blockedTask(root, queue, 'keep');
+  await notifyHumanInputRequests(root, { queue, notifyCommand: '/bin/true' });
+  const gate = task.id + ':cp1', before = await readGate(root, queue, gate);
+  const source = { sourceChannel: 'test', sourceTarget: 'owner', sourceAccount: 'main', sourceMessageId: 'm' };
+  const request = { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：替换当前任务：修复登录' };
+  for (const key of Object.keys(source)) {
+    for (const value of [undefined, null, '  ']) {
+      await assert.rejects(routeLoopMessage(root, { ...request, ...source, [key]: value, localOperator: true }), /Incomplete conversation/);
+    }
+  }
+  await assert.rejects(routeLoopMessage(root, request), /local operator/);
+  assert.deepEqual(await where(root, queue, task.id), ['waiting']);
+  assert.deepEqual(await readGate(root, queue, gate), before);
+  assert.deepEqual(await readdir(queueDir(root, queue, 'inbox')), []);
 });

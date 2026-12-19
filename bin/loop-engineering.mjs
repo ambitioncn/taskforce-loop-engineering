@@ -2261,7 +2261,7 @@ async function enqueueCommand(args) {
 async function routeMessageCommand(args) {
   if (!args.message) throw new Error('route-message requires --message.');
   const result = args.route
-    ? await routeLoopMessage(args.root, args)
+    ? await routeLoopMessage(args.root, { ...args, localOperator: args.supersedeActive === true })
     : classifyLoopMessage(args.message);
   // A request queued while the queue is paused waits for queue-resume: say so.
   if (args.route && args.queue && ['enqueued', 'supersede_requested', 'finished_task_amended', 'project_item_started'].includes(result.action)) {

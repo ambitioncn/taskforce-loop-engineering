@@ -100,7 +100,7 @@ const other = await enqueueTask(root, { queue, title: 'Other project task', task
 const openreel = await enqueueTask(root, { queue, title: 'OpenReel target', task: 'Project openreel', projectId: 'openreel' });
 await rename(path.join(root, other.file), path.join(root, 'runtime', 'loops', queue, 'active', path.basename(other.file)));
 await rename(path.join(root, openreel.file), path.join(root, 'runtime', 'loops', queue, 'active', path.basename(openreel.file)));
-const replacement = await routeLoopMessage(root, { route: true, confirmExecute: true, supersedeActive: true, queue, message: '走 loop：继续 openreel 项目' });
+const replacement = await routeLoopMessage(root, { route: true, confirmExecute: true, localOperator: true, supersedeActive: true, queue, message: '走 loop：继续 openreel 项目' });
 assert.equal(replacement.supersededTaskId, openreel.task.id);
 assert.equal(await readFile(path.join(taskRuntimeDirFor(root, queue, other.task.id), 'supersede_request.json'), 'utf8').then(() => true, () => false), false);
 
