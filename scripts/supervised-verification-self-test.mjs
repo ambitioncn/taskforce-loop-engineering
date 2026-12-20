@@ -479,6 +479,13 @@ test("explicit retry recovers a dead launcher after publishing the running recei
   const next = await f.start("one");
   assert.notEqual(next.receipt, old.receipt);
   assert.equal(await f.count(), 2);
+
+  // A reclaimer can die after removing launch.lock but before releasing its guard.
+  await mkdir(lock + ".reclaim");
+  const recovered = await f.start("one");
+  assert.equal(recovered.status, "running");
+  assert.notEqual(recovered.receipt, next.receipt);
+  assert.equal(await f.count(), 3);
 });
 
 test("a shared wait follows its receipt when another plan starts an earlier suite", async t => {
