@@ -364,3 +364,51 @@ test("source-impact accepts a pinned union with all receipts and rejects unrelat
   await writeFile(path.join(f.root, "two"), "modified again");
   await assert.rejects(check("covered", scopes), /verification required/);
 });
+
+for (const newer of ["running", "failed"]) {
+  test("index rollback cannot hide a newer " + newer + " attempt", async t => {
+    const f = await sharedFixture(t);
+    const index = path.join(f.root, "runtime/loops/verifications/one/latest.json");
+    const src = path.join(f.root, "one");
+    await f.run(await f.start("A"));
+    await f.run(await f.start("B"));
+    const old = await readFile(index);
+    await writeFile(src, "bad");
+    const next = await f.start("B");
+    assert.equal(next.wait_verified, true);
+    if (newer === "failed") {
+      assert.equal((await f.run(next)).status, "failed");
+      await writeFile(src, "good");
+    }
+    await writeFile(index, old);
+    for (const id of ["A", "one"]) {
+      const state = await f.start(id);
+      assert.equal(state.ok, false);
+      assert.equal(state.status, "failed_or_stale");
+    }
+    assert.equal(await f.count(), 3);
+  });
+}
+
+test("deadline ends waiting, not ownership: retry only after confirmed exit", async t => {
+  const f = await sharedFixture(t);
+  const a = await f.start("A");
+  const file = path.join(f.root, a.receipt);
+  const r = JSON.parse(await readFile(file));
+  r.deadline_at = new Date(Date.now() - 5000).toISOString();
+  await writeFile(file, JSON.stringify(r));
+  const ctl = path.join(f.root, "bin/systemctl");
+  for (const command of ["echo active", "exit 1"]) {
+    await writeFile(ctl, "#!/bin/sh\n" + command + "\n");
+    for (const id of ["B", "one"]) {
+      const status = await f.start(id);
+      assert.equal(status.status, "failed_or_stale");
+      assert.equal(status.wait_verified, false);
+      assert.equal(await f.count(), 1);
+    }
+  }
+  await writeFile(ctl, "#!/bin/sh\necho inactive\nexit 3\n");
+  assert.equal((await f.start("A")).status, "failed_or_stale");
+  assert.equal((await f.start("one")).status, "running");
+  assert.equal(await f.count(), 2);
+});

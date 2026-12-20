@@ -2508,3 +2508,14 @@ attempts and damaged evidence with unchanged inputs block automatic retry:
 inspect and explicitly restart the child after resolving the cause.
 This is suite-level incrementality, not automatic dependency discovery.
 A plan pass does not replace project review or human approval.
+
+**Attempt history and recovery.** Native launches bind the receipt to the
+set of attempt directories under the suite lock. Preserve the full suite
+directory, not just latest.json. An index pointing back to an older attempt,
+an ambiguous missing index, or multiple legacy attempts without a history
+binding require operator reconciliation; do not delete history to force a
+retry. A single legacy attempt remains readable. This check detects index
+drift, not rollback of the entire storage volume. Deadline expiry ends a
+verified wait but does not prove that the unit exited. Direct retry of an
+expired running receipt requires confirmed inactive/failed unit state;
+an unknown manager state blocks replacement.
