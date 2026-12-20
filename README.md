@@ -2474,3 +2474,48 @@ data or blindly increase quotas. A start-time probe does **not** reserve
 space or prevent another process exhausting a quota later in the run.
 Use `npm run check:temp-health` for the helper and native preflight regressions;
 these tests require Python 3 as well as the package's supported Node runtime.
+
+### Opt-in shared verification plans
+
+A task may register a plan instead of a monolithic supervised command.
+In configs/loops/verifications/TASK.json use only these fields:
+
+```json
+{
+  "task_id": "TASK",
+  "batches": ["flow"],
+  "required_suites": [
+    {"id":"project-web","policy_sha256":"<SHA256 of project-web.json bytes>"},
+    {"id":"project-api","policy_sha256":"<SHA256 of project-api.json bytes>"}
+  ]
+}
+```
+
+Register each child as an ordinary native suite with its own stable ID,
+all applicable batches and **shareable: true**. Only share deterministic,
+task-independent checks. Include all dependencies, toolchain/version inputs
+and shared files in each affected suite. Do not share approvals, mutable
+external checks or task-specific attestations. No nested plans. The pin
+covers the exact policy bytes; rotate it explicitly when changing policy.
+
+Use the normal verification CLI start/status with TASK. A start launches
+at most one missing or changed suite; on completion call start again for
+the next one. Concurrent consumers use the same child launch lock.
+A running child is not success. Status lists the actual child receipts;
+all are rechecked against current inputs, policy and artifacts before pass.
+Only the latest attempt per suite is considered. Failed or interrupted
+attempts and damaged evidence with unchanged inputs block automatic retry:
+inspect and explicitly restart the child after resolving the cause.
+This is suite-level incrementality, not automatic dependency discovery.
+A plan pass does not replace project review or human approval.
+
+**Attempt history and recovery.** Native launches bind the receipt to the
+set of attempt directories under the suite lock. Preserve the full suite
+directory, not just latest.json. An index pointing back to an older attempt,
+an ambiguous missing index, or multiple legacy attempts without a history
+binding require operator reconciliation; do not delete history to force a
+retry. A single legacy attempt remains readable. This check detects index
+drift, not rollback of the entire storage volume. Deadline expiry ends a
+verified wait but does not prove that the unit exited. Direct retry of an
+expired running receipt requires confirmed inactive/failed unit state;
+an unknown manager state blocks replacement.
