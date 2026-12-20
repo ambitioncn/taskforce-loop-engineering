@@ -304,3 +304,63 @@ test("concurrent plans cannot double launch",async t => {
   for (const r of results) if (r.status === "rejected") assert.match(r.reason.message,/launch already in progress/);
   assert.equal(await f.count(),1);
 });
+
+test("lost latest pointer recovers one native attempt without another launch", async t => {
+  const { rename } = await import("node:fs/promises");
+  const f = await sharedFixture(t);
+  const a = await f.start("A");
+  const pointer = path.join(f.root, "runtime/loops/verifications/one/latest.json");
+  await rename(pointer, pointer + ".lost");
+  const b = await f.start("B");
+  assert.equal(b.receipt, a.receipt);
+  assert.equal(b.wait_verified, true);
+  assert.equal((await f.start("one")).unit, a.unit);
+  assert.equal(await f.count(), 1);
+  await f.run(a);
+  assert.equal((await supervisedStatus(f.root, "one")).ok, true);
+  await writeFile(pointer, "{broken");
+  assert.equal((await f.start("one")).ok, false);
+  assert.equal(await f.count(), 1);
+});
+
+test("ambiguous history cannot replay an earlier pass or launch a duplicate", async t => {
+  const { rename } = await import("node:fs/promises");
+  const f = await sharedFixture(t);
+  await f.run(await f.start("one"));
+  await writeFile(path.join(f.root, "one"), "changed");
+  await f.start("one");
+  const pointer = path.join(f.root, "runtime/loops/verifications/one/latest.json");
+  await rename(pointer, pointer + ".lost");
+  for (const id of ["A", "one"]) {
+    const state = await f.start(id);
+    assert.equal(state.status, "failed_or_stale");
+    assert.equal(state.ok, false);
+  }
+  assert.equal(await f.count(), 2);
+});
+
+test("source-impact accepts a pinned union with all receipts and rejects unrelated inputs", async t => {
+  const { beginSourceImpact, finishSourceImpact, requireSourceVerification } =
+    await import("../lib/source-impact.mjs");
+  const f = await sharedFixture(t);
+  const scopes = { ui: { inputs: ["one", "two"], verification_task_id: "A" } };
+  const unrelated = { ui: { inputs: ["other"], verification_task_id: "A" } };
+  await writeFile(path.join(f.root, "other"), "old");
+  const begin = (id, s) => beginSourceImpact(f.root, id, "flow", "run", s);
+  const check = (id, s) => requireSourceVerification(f.root, id, "flow", s);
+  const a = await begin("covered", scopes);
+  const b = await begin("unrelated", unrelated);
+  for (const name of ["one", "two", "other"]) await writeFile(path.join(f.root, name), "edit");
+  await finishSourceImpact(f.root, a);
+  await finishSourceImpact(f.root, b);
+  const first = await f.start("A");
+  await f.run(first);
+  await assert.rejects(check("covered", scopes), /verification required/);
+  const second = await f.start("A");
+  await f.run(second);
+  const rows = await check("covered", scopes);
+  assert.deepEqual(rows.map(r => r.receipt), [first.receipt, second.receipt]);
+  await assert.rejects(check("unrelated", unrelated), /does not cover/);
+  await writeFile(path.join(f.root, "two"), "modified again");
+  await assert.rejects(check("covered", scopes), /verification required/);
+});
