@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.36 - 2026-12-20
+
+- Clarified that Apache-2.0 covers the npm CLI and MIT-0 covers the instructions and reference documents distributed through ClawHub. Both licenses remain unchanged.
+- Updated the installation examples to pin 0.16.36. This release contains no runtime changes.
+
 ## 0.16.35 - 2026-12-20
 
 - Shared verification plans can pin task-independent suites and reuse passing results when inputs, policies and artifacts still match. Concurrent consumers share each launch and wait on their own receipt.
