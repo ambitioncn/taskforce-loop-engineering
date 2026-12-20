@@ -1,3 +1,31 @@
+# Upgrading to Taskforce Loop Engineering 0.16.35
+
+## Verification history and acceptance
+
+1. Let running jobs finish and pause the scheduler before changing versions.
+   Back up each complete `runtime/loops/verifications/<suite>/` directory,
+   including every attempt, index and artifact. Preserve the workspace path.
+2. Install `taskforce-loop-engineering@0.16.35` and update the integration that
+   runs the CLI. Restart long-lived runners. From the workspace root, run
+   `loop-engineering-verification status <suite>` for each native suite.
+   A single legacy attempt remains readable. Shared plans are opt-in.
+3. If a launch stopped during index publication, review the suite and run
+   `loop-engineering-verification start <suite>` explicitly. Use the native
+   child ID for a shared plan. The launcher can finish a matching interrupted
+   publication under its lock. A plan cannot retry a failed attempt by itself.
+4. If `unresolved_receipt_index` persists, keep the scheduler paused for the
+   affected task. Multiple legacy attempts without a history binding, missing
+   records or a rolled-back index require operator review. Check for live units
+   and compare the complete history with a trusted backup. Restore a consistent
+   suite directory if available. If ordering cannot be established, preserve
+   the old history and register a fresh suite ID with reviewed policy pins
+   before rerunning verification. Never delete attempts or select an older pass
+   to force a retry.
+5. Resume scheduling after confirming the expected policies and receipts.
+   If acceptance reports changed evidence, allow all required checks to settle
+   and retry the boundary. Acceptance requires the task, source scopes and
+   business outcome to pass together.
+
 # Migrating to Taskforce Loop Engineering 0.16.0
 
 0.16.0 is a correctness and security release. No artifact rewrite is needed:

@@ -524,13 +524,60 @@ test("a shared wait follows its receipt when another plan starts an earlier suit
   assert.equal(await readFile(path.join(root, "calls"), "utf8"), "2");
 });
 
+async function outcomeFixture(f, scopes, policy = null) {
+  const { stat } = await import("node:fs/promises");
+  const { setTimeout: sleep } = await import("node:timers/promises");
+  const { verifyOutcomeBoundary, outcomeCheckpointGate } = await import("../lib/business-outcomes.mjs");
+  const at = (...names) => path.join(f.root, ...names);
+  // Keep the validator in flight while a real, newer attempt fails.
+  const validator = `
+    import { existsSync, writeFileSync } from "node:fs";
+    import { setTimeout as sleep } from "node:timers/promises";
+    writeFileSync("started", "1");
+    while (!existsSync("resume")) await sleep(10);
+    writeFileSync(process.env.LOOP_OUTCOME_DIR + "/out", "valid");
+    writeFileSync(process.env.LOOP_OUTCOME_OUTPUT, JSON.stringify({ checks: { ok: true }, artifacts: ["out"] }));`;
+  await writeFile(at("validator.mjs"), validator);
+  await writeFile(at("terminal.json"), '{"terminalState":{"accepted":false}}');
+  await writeFile(at("backlog.json"), '{"items":[]}');
+  const batch = {
+    id: "flow", criteria: ["ok"],
+    steps: [{
+      id: "check", script: "validator.mjs", script_sha256: sha(validator),
+      argv: ["$NODE", "validator.mjs"], cwd: ".", timeout_ms: 15000,
+    }],
+  };
+  const config = JSON.stringify({
+    task_id: "covered", mode: "enforce", inputs: ["one", "two"], verification_scopes: scopes,
+    source_refs: { terminal: "terminal.json", backlog: "backlog.json" }, batches: [batch],
+  });
+  await mkdir(at("configs/loops/outcomes"), { recursive: true });
+  await writeFile(at("configs/loops/outcomes/covered.json"), config);
+  const cp = {
+    task_id: "covered", loop_run_id: "run", sequence: 1, status: "ready_for_acceptance",
+    delivery: { kind: "business", batch_id: "flow" },
+  };
+  const bytes = JSON.stringify(cp);
+  await mkdir(at("task/checkpoints"), { recursive: true });
+  await writeFile(at("task/checkpoints/cp1.json"), bytes);
+  const verify = () => verifyOutcomeBoundary(f.root, at("task"), "covered", "run", batch, sha(config), policy);
+  const gate = () => outcomeCheckpointGate(f.root, "covered", cp, bytes);
+  const proof = at("runtime/loops/business-outcomes/covered/acceptance", sha(bytes) + ".json");
+  const waitForStart = async () => {
+    const until = Date.now() + 10000;
+    while (!await stat(at("started")).catch(() => null)) {
+      if (Date.now() > until) throw Error("validator did not start");
+      await sleep(10);
+    }
+  };
+  return { verify, gate, proof, waitForStart, resume: () => writeFile(at("resume"), "1") };
+}
+
 for (const [kind, suite] of [["native suite", "one"], ["shared plan", "A"]]) {
   test("acceptance rejects source evidence superseded during outcome execution: " + kind, async t => {
     const { stat } = await import("node:fs/promises");
-    const { setTimeout: sleep } = await import("node:timers/promises");
     const { beginSourceImpact, finishSourceImpact, requireSourceVerification } =
       await import("../lib/source-impact.mjs");
-    const { verifyOutcomeBoundary, outcomeCheckpointGate } = await import("../lib/business-outcomes.mjs");
     const f = await sharedFixture(t);
     const at = (...names) => path.join(f.root, ...names);
     const scopes = { src: { inputs: ["one"], verification_task_id: suite } };
@@ -543,53 +590,16 @@ for (const [kind, suite] of [["native suite", "one"], ["shared plan", "A"]]) {
     const sources = () => requireSourceVerification(f.root, "covered", "flow", scopes);
     assert.equal((await sources())[0].receipt, old.receipt);
 
-    // Keep the validator in flight while a real, newer attempt fails.
-    const validator = `
-      import { existsSync, writeFileSync } from "node:fs";
-      import { setTimeout as sleep } from "node:timers/promises";
-      writeFileSync("started", "1");
-      while (!existsSync("resume")) await sleep(10);
-      writeFileSync(process.env.LOOP_OUTCOME_DIR + "/out", "valid");
-      writeFileSync(process.env.LOOP_OUTCOME_OUTPUT, JSON.stringify({ checks: { ok: true }, artifacts: ["out"] }));`;
-    await writeFile(at("validator.mjs"), validator);
-    await writeFile(at("terminal.json"), '{"terminalState":{"accepted":false}}');
-    await writeFile(at("backlog.json"), '{"items":[]}');
-    const batch = {
-      id: "flow", criteria: ["ok"],
-      steps: [{
-        id: "check", script: "validator.mjs", script_sha256: sha(validator),
-        argv: ["$NODE", "validator.mjs"], cwd: ".", timeout_ms: 15000,
-      }],
-    };
-    const config = JSON.stringify({
-      task_id: "covered", mode: "enforce", inputs: ["one", "two"], verification_scopes: scopes,
-      source_refs: { terminal: "terminal.json", backlog: "backlog.json" }, batches: [batch],
-    });
-    await mkdir(at("configs/loops/outcomes"), { recursive: true });
-    await writeFile(at("configs/loops/outcomes/covered.json"), config);
-    const cp = {
-      task_id: "covered", loop_run_id: "run", sequence: 1, status: "ready_for_acceptance",
-      delivery: { kind: "business", batch_id: "flow" },
-    };
-    const bytes = JSON.stringify(cp);
-    await mkdir(at("task/checkpoints"), { recursive: true });
-    await writeFile(at("task/checkpoints/cp1.json"), bytes);
-    const verify = () => verifyOutcomeBoundary(f.root, at("task"), "covered", "run", batch, sha(config), null);
-    const gate = () => outcomeCheckpointGate(f.root, "covered", cp, bytes);
-    const proof = at("runtime/loops/business-outcomes/covered/acceptance", sha(bytes) + ".json");
+    const { verify, gate, proof, waitForStart, resume } = await outcomeFixture(f, scopes);
     const result = verify().then(() => null, error => error);
     try {
-      const until = Date.now() + 10000;
-      while (!await stat(at("started")).catch(() => null)) {
-        if (Date.now() > until) throw Error("validator did not start");
-        await sleep(10);
-      }
+      await waitForStart();
       await writeFile(at("one"), "bad");
       assert.equal((await f.run(await f.start("one"))).status, "failed");
       await writeFile(at("one"), "edited");
       await assert.rejects(sources(), /verification required/);
     } finally {
-      await writeFile(at("resume"), "1");
+      await resume();
     }
     assert.match((await result)?.message ?? "", /source-impact verification required/);
     await assert.rejects(stat(proof), { code: "ENOENT" });
@@ -634,4 +644,111 @@ test("an input lost before the first receipt is published permits an explicit re
   assert.equal(await f.count(), 1);
   assert.equal((await f.run(retry)).status, "passed");
   assert.equal((await supervisedStatus(f.root, "one")).ok, true);
+});
+
+for (const taskKind of ["native", "shared"]) for (const sourceKind of ["native", "shared"]) {
+  test(`acceptance requires overlapping evidence (task=${taskKind}, source=${sourceKind})`, async t => {
+    const { default: fs } = await import("node:fs/promises");
+    const { syncBuiltinESMExports } = await import("node:module");
+    const { beginSourceImpact, finishSourceImpact } = await import("../lib/source-impact.mjs");
+    const f = await sharedFixture(t);
+    const at = name => path.join(f.root, name);
+    const taskLeaf = taskKind === "shared" ? "one" : "covered";
+    if (taskKind === "shared") await f.plan("covered", [f.refs[0]]);
+    else {
+      const native = JSON.parse(await readFile(f.cfg("one")));
+      await writeFile(f.cfg("covered"), JSON.stringify({ ...native, task_id: "covered" }));
+    }
+    if (sourceKind === "shared") await f.plan("B", [f.refs[1]]);
+    const scopes = { src: { inputs: ["two"], verification_task_id: sourceKind === "shared" ? "B" : "two" } };
+    const impact = await beginSourceImpact(f.root, "covered", "flow", "run", scopes);
+    await writeFile(at("two"), "edited");
+    await finishSourceImpact(f.root, impact);
+    const run = async (id, status) => {
+      const attempt = await f.start(id);
+      assert.equal((await f.run(attempt)).status, status);
+      return attempt.receipt;
+    };
+    await run("two", "passed");
+    const policy = sha(await readFile(f.cfg("covered")));
+    const { verify, gate, proof, waitForStart, resume } = await outcomeFixture(f, scopes, policy);
+    const original = fs.readFile;
+    let switched = false;
+    const result = verify().then(() => null, error => error);
+    try {
+      await waitForStart();
+      // Supersede the source pass before the task passes.
+      await writeFile(at("two"), "bad");
+      await run("two", "failed");
+      await writeFile(at("two"), "edited");
+      await run(taskLeaf, "passed");
+      // Supersede the task pass before restoring the source pass. Neither
+      // the inputs nor either suite in isolation reveal the mixed snapshot.
+      fs.readFile = async (file, ...args) => {
+        if (!switched && file === at("runtime/loops/verifications/two/latest.json")) {
+          switched = true;
+          await writeFile(at("one"), "bad");
+          await run(taskLeaf, "failed");
+          await writeFile(at("one"), "good");
+          await run("two", "passed");
+        }
+        return original(file, ...args);
+      };
+      syncBuiltinESMExports();
+      await resume();
+      assert.match((await result)?.message ?? "", /verification_required|evidence changed/);
+    } finally {
+      fs.readFile = original;
+      syncBuiltinESMExports();
+    }
+    assert.equal(switched, true);
+    await assert.rejects(fs.stat(proof), { code: "ENOENT" });
+    assert.equal((await gate()).ok, false);
+    const retry = await run(taskLeaf, "passed");
+    await verify();
+    assert.equal((await gate()).ok, true);
+    const saved = JSON.parse(await readFile(proof));
+    assert.equal(saved.supervised_suites?.[0].receipt ?? saved.supervised_receipt, retry);
+    assert.equal(saved.source_verification[0].receipt, (await supervisedStatus(f.root, "two")).receipt);
+  });
+}
+
+test("explicit retry after an interrupted second index publication", async t => {
+  const { default: fs } = await import("node:fs/promises");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const f = await sharedFixture(t);
+  const index = path.join(f.root, "runtime/loops/verifications/one/latest.json");
+  assert.equal((await f.run(await f.start("one"))).status, "passed");
+  const old = await readFile(index);
+  await writeFile(path.join(f.root, "one"), "edit");
+  const rename = fs.rename;
+  try {
+    fs.rename = async (from, to) => {
+      if (to === index) throw Object.assign(Error("index update interrupted"), { code: "EIO" });
+      return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(f.start("one"), { code: "EIO" });
+  } finally {
+    fs.rename = rename;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await readFile(index), old);
+  const marker = path.join(path.dirname(index), "pending-index.json");
+  const pending = JSON.parse(await readFile(marker));
+  await assert.rejects(f.run(pending), /launch was not committed/);
+  await writeFile(marker, JSON.stringify({ ...pending, request_sha256: "0".repeat(64) }));
+  assert.equal((await f.start("one")).stale_reason, "unresolved_receipt_index");
+  await writeFile(marker, JSON.stringify(pending));
+  await writeFile(path.join(f.root, "one"), "good");
+  assert.equal((await f.start("A")).ok, false);
+  assert.equal(await f.count(), 1);
+  const retry = await f.start("one");
+  assert.equal(retry.status, "running");
+  assert.equal(await f.count(), 2);
+  assert.equal((await f.run(retry)).status, "passed");
+  assert.equal((await supervisedStatus(f.root, "one")).ok, true);
+  await writeFile(index, old);
+  assert.equal((await f.start("one")).stale_reason, "unresolved_receipt_index");
+  assert.equal(await f.count(), 2);
 });
