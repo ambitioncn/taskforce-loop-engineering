@@ -200,3 +200,107 @@ test("a build step that rewrites built inputs does not end the wait; a source ch
   await writeFile(path.join(root, "app/src/a.js"), "edited source");
   assert.equal((await supervisedStatus(root, "built")).wait_verified, false);
 });
+
+async function sharedFixture(t) {
+  const { chmod, rm } = await import("node:fs/promises");
+  const { startSupervisedVerification } = await import("../lib/supervised-verification.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "shared-suite-"));
+  const previous = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const cfg = id => path.join(root, "configs/loops/verifications", id + ".json");
+  await mkdir(path.dirname(cfg("one")), { recursive: true });
+  await mkdir(path.join(root, "bin"));
+  for (const cmd of ["systemctl", "systemd-run"]) {
+    const file = path.join(root, "bin", cmd);
+    await writeFile(file, cmd === "systemctl" ? "#!/bin/sh\necho active\n" :
+      '#!/bin/sh\necho launch >> "' + root + '/launches"\n');
+    await chmod(file, 0o755);
+  }
+  process.env.PATH = path.join(root, "bin") + path.delimiter + previous;
+  const script = `import fs from "node:fs";
+    fs.writeFileSync(process.env.LOOP_VERIFICATION_DIR+"/proof", "verified");
+    fs.writeFileSync(process.env.LOOP_VERIFICATION_OUTPUT, JSON.stringify({
+      artifacts:["proof"], checks:{ ok: fs.readFileSync(process.argv[2],"utf8") !== "bad" }
+    }));`;
+  await writeFile(path.join(root, "check.mjs"), script);
+  const refs = [];
+  for (const id of ["one", "two"]) {
+    await writeFile(path.join(root, id), "good");
+    const bytes = JSON.stringify({ task_id:id, shareable:true, cwd:".",
+      argv:["$NODE","check.mjs",id], inputs:[id], script:"check.mjs",
+      script_sha256:sha(script), batches:["flow"], criteria:["ok"], timeout_ms:5000 });
+    await writeFile(cfg(id), bytes);
+    refs.push({ id, policy_sha256:sha(bytes) });
+  }
+  const plan = (task_id, required_suites = refs) =>
+    writeFile(cfg(task_id), JSON.stringify({ task_id, batches:["flow"], required_suites }));
+  await plan("A"); await plan("B");
+  return { root, cfg, plan, refs,
+    count: async () => (await readFile(path.join(root,"launches"),"utf8")).trim().split("\n").length,
+    start: id => startSupervisedVerification(root,id),
+    run: state => executeSupervisedVerification(path.join(root,state.receipt)) };
+}
+
+test("two tasks share one running suite, reuse both proofs and rerun only changed inputs", async t => {
+  const f = await sharedFixture(t);
+  const a = await f.start("A");
+  assert.equal(a.next_suite,"one");
+  assert.equal(a.wait_verified,true);
+  assert.equal((await f.start("B")).receipt,a.receipt);
+  assert.equal(await f.count(),1);
+  await f.run(a);
+  const b = await f.start("B");
+  assert.equal(b.next_suite,"two");
+  assert.equal(b.ok,false);
+  await f.run(b);
+  for (const task of ["A","B"]) {
+    const state = await f.start(task);
+    assert.equal(state.ok,true);
+    assert.deepEqual(state.suites.map(s => s.receipt),[a.receipt,b.receipt]);
+  }
+  assert.equal(await f.count(),2);
+  await writeFile(path.join(f.root,"two"),"edit");
+  const changed = await f.start("A");
+  assert.equal(changed.next_suite,"two");
+  assert.equal(changed.suites[0].receipt,a.receipt);
+  await f.run(changed);
+  assert.equal((await f.start("B")).ok,true);
+  assert.equal(await f.count(),3);
+  await writeFile(path.join(f.root,path.dirname(a.receipt),"proof"),"changed");
+  assert.equal((await f.start("A")).status,"failed_or_stale");
+  assert.equal(await f.count(),3);
+});
+
+test("failed evidence never starts a retry via another plan",async t => {
+  const f = await sharedFixture(t);
+  await writeFile(path.join(f.root,"one"),"bad");
+  assert.equal((await f.run(await f.start("A"))).status,"failed");
+  assert.equal((await f.start("B")).status,"failed_or_stale");
+  assert.equal(await f.count(),1);
+});
+
+test("shared suite policy drift, opt-out and plan nesting cannot grant a pass", async t => {
+  const f = await sharedFixture(t);
+  const bytes = await readFile(f.cfg("one"),"utf8");
+  await writeFile(f.cfg("one"),bytes+" ");
+  assert.equal((await f.start("A")).status,"policy_changed");
+  const privateBytes = JSON.stringify({...JSON.parse(bytes),shareable:false});
+  await writeFile(f.cfg("one"),privateBytes);
+  await f.plan("A",[{id:"one",policy_sha256:sha(privateBytes)}]);
+  assert.equal((await f.start("A")).status,"policy_changed");
+  await f.plan("B",[{id:"A",policy_sha256:sha(await readFile(f.cfg("A")))}]);
+  assert.equal((await f.start("B")).status,"policy_changed");
+  await f.plan("B",[]);
+  await assert.rejects(f.start("B"),/invalid verification plan/);
+});
+
+test("concurrent plans cannot double launch",async t => {
+  const f = await sharedFixture(t);
+  const results = await Promise.allSettled([f.start("A"),f.start("B")]);
+  assert.ok(results.some(r => r.value?.status === "running"));
+  for (const r of results) if (r.status === "rejected") assert.match(r.reason.message,/launch already in progress/);
+  assert.equal(await f.count(),1);
+});
