@@ -114,16 +114,21 @@ isolated git worktree.
 
 ## Install
 
+The npm CLI is licensed under [Apache-2.0](LICENSE). The
+[skill distributed through ClawHub](https://clawhub.ai/ambitioncn/skills/taskforce-loop-engineering)
+contains instructions and reference documents licensed under
+[MIT-0](https://spdx.org/licenses/MIT-0.html). The CLI is installed separately.
+
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.35
+npm install -g taskforce-loop-engineering@0.16.36
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.35 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.36 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -136,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.35
+npm install -g taskforce-loop-engineering@0.16.36
 loop-engineering queue-resume --queue <name>
 ```
 
