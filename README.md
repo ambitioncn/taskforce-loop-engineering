@@ -117,13 +117,13 @@ isolated git worktree.
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.34
+npm install -g taskforce-loop-engineering@0.16.35
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.34 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.35 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -136,7 +136,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.34
+npm install -g taskforce-loop-engineering@0.16.35
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -2519,3 +2519,9 @@ drift, not rollback of the entire storage volume. Deadline expiry ends a
 verified wait but does not prove that the unit exited. Direct retry of an
 expired running receipt requires confirmed inactive/failed unit state;
 an unknown manager state blocks replacement.
+
+For upgrades from 0.16.34 and earlier, follow the [verification history
+checklist](MIGRATING.md#verification-history-and-acceptance). An explicit
+native start can recover a matching interrupted index publication. Acceptance
+rechecks the business outcome, task verification and required source scopes
+as a group before writing a checkpoint proof.

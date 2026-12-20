@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.35 - 2026-12-20
+
+- Shared verification plans can pin task-independent suites and reuse passing results when inputs, policies and artifacts still match. Concurrent consumers share each launch and wait on their own receipt.
+- Acceptance validates the business outcome, task verification and all required source scopes together. A superseded pass cannot be combined with a later success from another check.
+- Native launches stage complete receipts before publication. An explicit retry can recover an interrupted index update while preserving history and rejecting rollbacks.
+- Before upgrading, back up the complete verification history. Multiple legacy attempts without a history binding require manual review. See [upgrade steps](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.35/MIGRATING.md#verification-history-and-acceptance).
+
 ## 0.16.34 - 2026-12-20
 
 - Chat requests now append to the queue by default. Use an explicit replacement request to supersede eligible work in the same conversation. Retried messages recover the original request without creating duplicate tasks or change drafts.
