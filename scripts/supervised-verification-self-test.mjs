@@ -412,3 +412,107 @@ test("deadline ends waiting, not ownership: retry only after confirmed exit", as
   assert.equal((await f.start("one")).status, "running");
   assert.equal(await f.count(), 2);
 });
+
+for (const boundary of ["plan", "source-impact"]) {
+  test(boundary + " cannot combine an obsolete pass with a later success", async t => {
+    const { default: fs } = await import("node:fs/promises");
+    const { syncBuiltinESMExports } = await import("node:module");
+    const { beginSourceImpact, finishSourceImpact, requireSourceVerification } =
+      await import("../lib/source-impact.mjs");
+    const f = await sharedFixture(t);
+    const scopes = { web: { inputs: ["one", "two"], verification_task_id: "A" } };
+    const source = path.join(f.root, "one");
+    if (boundary === "source-impact") {
+      await writeFile(source, "baseline");
+      const record = await beginSourceImpact(f.root, "covered", "flow", "run", scopes);
+      await writeFile(source, "good");
+      await finishSourceImpact(f.root, record);
+    }
+    assert.equal((await f.run(await f.start("one"))).status, "passed");
+    const second = await f.start("two");
+
+    // Interleave real attempts at the second index read, without timing sleeps.
+    // Restore the input bytes so only the first suite's new failure exposes the race.
+    const original = fs.readFile;
+    const index = path.join(f.root, "runtime/loops/verifications/two/latest.json");
+    let fired = false;
+    try {
+      fs.readFile = async (file, ...args) => {
+        if (!fired && file === index) {
+          fired = true;
+          await writeFile(source, "bad");
+          assert.equal((await f.run(await f.start("one"))).status, "failed");
+          await writeFile(source, "good");
+          assert.equal((await f.run(second)).status, "passed");
+        }
+        return original(file, ...args);
+      };
+      syncBuiltinESMExports();
+      if (boundary === "plan") {
+        assert.equal((await supervisedStatus(f.root, "A")).ok, false);
+      } else {
+        await assert.rejects(
+          requireSourceVerification(f.root, "covered", "flow", scopes),
+          /verification required/,
+        );
+      }
+    } finally {
+      fs.readFile = original;
+      syncBuiltinESMExports();
+    }
+    assert.equal(fired, true);
+    assert.equal((await supervisedStatus(f.root, "one")).attempt_status, "failed");
+    assert.equal((await supervisedStatus(f.root, "two")).ok, true);
+  });
+}
+
+test("explicit retry recovers a dead launcher after publishing the running receipt", async t => {
+  const f = await sharedFixture(t);
+  const old = await f.start("one");
+  const lock = path.join(f.root, "runtime/loops/verifications/one/launch.lock");
+  await mkdir(lock);
+  const owner = pid => writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid, host: os.hostname() }));
+  await writeFile(path.join(f.root, "bin/systemctl"), "#!/bin/sh\necho inactive\nexit 3\n");
+  await owner(process.pid);
+  assert.equal((await f.start("one")).receipt, old.receipt);
+  await owner(99999999);
+  const next = await f.start("one");
+  assert.notEqual(next.receipt, old.receipt);
+  assert.equal(await f.count(), 2);
+});
+
+test("a shared wait follows its receipt when another plan starts an earlier suite", async t => {
+  const { enqueueTask, runQueueOnce } = await import("../lib/core.mjs");
+  const f = await sharedFixture(t);
+  const { root } = f;
+  const { task } = await enqueueTask(root, {
+    queue: "q", title: "local stages", task: "Implement local stages", taskScope: "scoped_task",
+  });
+  const worker = path.join(root, "worker.mjs");
+  await writeFile(worker, `
+    import { readFile, writeFile } from "node:fs/promises";
+    const s = JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE)).checkpoint_schema;
+    await writeFile("calls", String(Number(await readFile("calls", "utf8").catch(() => 0)) + 1));
+    await writeFile(process.env.LOOP_CHECKPOINTS_DIR + "/" + s.checkpoint_id + ".json", JSON.stringify({
+      ...s, loop_run_id: process.env.LOOP_RUN_ID, sequence: Number(s.checkpoint_id.slice(2)),
+      created_at: new Date().toISOString(), summary: "verified stage", verification: ["stage " + s.checkpoint_id],
+      blockers: [], risks: [], status: "in_progress", files_changed: [],
+      verification_wait: JSON.parse(await readFile("ticket.json")),
+    }));`);
+  const options = { queue: "q", dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  const tick = async () => (await runQueueOnce(root, options)).status;
+  await f.plan(task.id);
+  await f.plan("B", [f.refs[1]]);
+  await f.plan("C", [f.refs[0]]);
+  const second = await f.start("B");
+  await writeFile(path.join(root, "ticket.json"), JSON.stringify({ receipt: second.receipt }));
+  assert.equal(await tick(), "project_in_progress");
+  assert.equal(await tick(), "verification_wait");
+  await f.start("C");
+  assert.equal((await supervisedStatus(root, task.id)).next_suite, "one");
+  assert.equal(await tick(), "verification_wait");
+  assert.equal(await readFile(path.join(root, "calls"), "utf8"), "1");
+  await f.run(second);
+  await tick();
+  assert.equal(await readFile(path.join(root, "calls"), "utf8"), "2");
+});
