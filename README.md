@@ -1858,6 +1858,25 @@ failed or blocked), the task is queued again for the same milestone, up to
 person is asked. Runs that change nothing stop sooner
 (`retry.maxIdleContinuations`).
 
+On each dispatch, read `checkpoint_schema.checkpoint_id` from
+`LOOP_DEV_PLAN_FILE` again. For example, if cp3 continued and the plan
+now assigns cp4, record new verified progress in `LOOP_CHECKPOINTS_DIR/cp4.json`.
+A successful exit with only a message such as `stop_unchanged` does not
+renew cp3. On an automatic batch continuation, a missing or misbound assigned
+checkpoint stops dispatch with `runtime_blocked` (exit 1, no automatic retry).
+If authorization is also due, the task waits for human input and retains the
+protocol error. Check `checkpoint_protocol_error` in the final judgement.
+Reconcile possible side effects before resuming. After a protocol error,
+requeuing the task or answering a gate still requires a fresh checkpoint
+under the new assignment. Never backfill a sealed ID. Older workers may omit
+`loop_run_id`. When present, it must match the current `LOOP_RUN_ID`.
+This guard does not apply to legacy project repairs, independent item reviews
+or interrupted-run recovery.
+Do not copy old evidence to keep a task alive. If one diagnostic is unchanged,
+try another authorized local step; if none is possible, report the concrete
+blocker in the assigned checkpoint. Use the human gate only for actual
+required input, and never claim acceptance in place of independent review.
+
 Dispatcher command timeouts terminate the whole spawned process group, not just
 the shell wrapper, so child processes such as `frida`, `tcpdump`, or `adb`
 cannot keep running after the queue run has timed out. Dispatcher failures are
