@@ -85,7 +85,7 @@ await appendFile('work.txt', 'x\\n');
 await writeFile(process.env.LOOP_CHECKPOINTS_DIR + '/cp1.json', JSON.stringify({ checkpoint_id: plan.checkpoint_schema.checkpoint_id, task_id: process.env.LOOP_TASK_ID, status: 'in_progress', summary: 's', verification: ['ok'], blockers: [], risks: [], files_changed: ['work.txt'] }));`);
   await enqueueTask(old.root, { queue: 'q', title: 'Old file', task: 'Add a small local feature' });
   assert.equal((await runQueueOnce(old.root, old.options)).status, 'project_in_progress', 'cp1 is the first run\'s own file');
-  assert.equal((await runQueueOnce(old.root, old.options)).status, 'needs_revision', 'cp1 rewritten as cp2 is not the second run\'s file');
+  assert.equal((await runQueueOnce(old.root, old.options)).status, 'runtime_blocked', 'cp1 rewritten as cp2 is not the second run\'s file');
   // A worker that keeps changing files but never finishes stops at the cap.
   const busy = await workspace('loop-batch-cap-', '');
   await writeFile(busy.options.dispatcher.match(/'(.*)'/)[1], batchWorker(busy.root));

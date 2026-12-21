@@ -1862,7 +1862,13 @@ On each dispatch, read `checkpoint_schema.checkpoint_id` from
 `LOOP_DEV_PLAN_FILE` again. For example, if cp3 continued and the plan
 now assigns cp4, record new verified progress in `LOOP_CHECKPOINTS_DIR/cp4.json`.
 A successful exit with only a message such as `stop_unchanged` does not
-renew cp3: its outstanding status review can lead to `needs_revision`.
+renew cp3. On an automatic batch continuation, a missing or misbound assigned
+checkpoint stops dispatch with `runtime_blocked` (exit 1, no automatic retry).
+See `checkpoint_protocol_error` in the final judgement. Historical reviews are
+retained but cannot settle this dispatch. Reconcile any possible side effects
+before manually resuming; use the new assignment, never backfill a sealed ID.
+This guard does not apply to legacy project repairs, independent item reviews
+or interrupted-run recovery.
 Do not copy old evidence to keep a task alive. If one diagnostic is unchanged,
 try another authorized local step; if none is possible, report the concrete
 blocker in the assigned checkpoint. Use the human gate only for actual
