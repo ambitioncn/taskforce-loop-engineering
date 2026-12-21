@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.37 - 2026-12-21
+
+- Added opt-in independent review through a trusted Linux host. Read the [deployment guide](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.37/REVIEW-HOST.md) before enabling it. The deployment supplies the adapter.
+- Chat and the scheduler reject invalid review policies and require matching host approval for completed prerequisites and the final item.
+- Turning off relay on a file-backed project keeps its progress and acceptance record. Replanning with the same legacy backlog field preserves valid host approvals.
+- Recovery advice now identifies the developer task and queue needed for protected resubmission.
+
 ## 0.16.36 - 2026-12-20
 
 - Clarified that Apache-2.0 covers the npm CLI and MIT-0 covers the instructions and reference documents distributed through ClawHub. Both licenses remain unchanged.

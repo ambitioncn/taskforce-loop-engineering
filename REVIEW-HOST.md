@@ -1,6 +1,65 @@
-# Independent review host v1 (not deployed)
+# Independent review host v1
 
-In protected project configuration require both itemReview: "required" and reviewIdentity: "host-v1". No migration of legacy submissions; resubmit after controlled rollout. Legacy projects unchanged. No fallback to tokens on host failure. No automatic relay status reconciliation in this mode.
+Host review is optional. The npm package includes the client and this guide.
+The operator supplies a trusted Linux service, its adapter and a durable
+authorization ledger. Installing the CLI or the ClawHub skill alone leaves
+host review disabled.
+
+## Deploy and enable
+
+1. Pause the scheduler, drain active work and back up the project configuration,
+   authoritative backlog, acceptance records and runtime review directories
+   together. Keep the project root stable.
+2. Establish the writer isolation described below. Deploy an adapter exporting
+   `async function consume(event)` at `/etc/taskforce-loop/review-host.mjs`.
+   The file and each parent directory must be root-owned, free of symlinks and
+   unwritable by group or others. Protect imports and ledger storage too.
+   Test authentication, rejection of reused grants and recovery after a restart
+   in an isolated staging project.
+3. Ensure the project has a readable file specified by `backlogSource` or
+   `authoritativeBacklog`. For an embedded project, preview the conversion
+   with `project-relay-setup` and review its proposed changes before applying.
+   Set both fields below in the protected project configuration
+   (`configs/loops/projects/<project>.json`) and pin that policy in the host.
+
+   ```json
+   {
+     "itemReview": "required",
+     "reviewIdentity": "host-v1"
+   }
+   ```
+
+4. Preview `loop-engineering project-relay-setup --root "$ROOT" --project "$PROJECT" --queue "$QUEUE"`
+   without `--apply`. Confirm that old approvals are held for review. Verify
+   the complete submission, dispatch, review and applicable owner decision
+   flow through authenticated sessions before resuming scheduling.
+
+Projects that omit `reviewIdentity` retain their legacy behavior. An explicit
+null, an unsupported version or a missing required review setting stops relay.
+Host mode disables automatic status reconciliation. No token fallback is
+available when host authorization fails.
+
+## Recover a missing or legacy approval
+
+A completed row without a matching host PASS needs fresh evidence. Use the
+protected host to submit from the authenticated developer session. Supply
+the original developer task and its queue, even if the reviewer uses a
+different queue. The host must verify those values independently.
+
+```bash
+loop-engineering project-item-submit --root "$ROOT" --project "$PROJECT" \
+  --item "$ITEM" --queue "$DEVELOPER_QUEUE" --task-id "$DEVELOPER_TASK_ID" \
+  --evidence "$EVIDENCE" --summary "$SUMMARY" --replace
+```
+
+Wait for independent review and any required owner decision. A pending
+review remains pending. Changing a bound policy requires a fresh approval.
+If dispatch fails or a write is interrupted, pause the queue and reconcile
+the host ledger and project files together before issuing a new grant.
+Preserve the policy and ledger during rollback. A legacy CLI cannot enforce
+the host contract.
+
+## Adapter and writer contract
 
 Relay and chat require a committed host PASS for completed prerequisites. For owner-tier items, the owner must also accept the same verification digest. To replace a legacy acceptance, use `project-item-submit --replace` through the protected host with fresh evidence. A refused dispatch stops before the worker starts.
 

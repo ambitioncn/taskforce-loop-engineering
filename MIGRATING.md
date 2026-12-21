@@ -1,4 +1,19 @@
-# Upgrading to Taskforce Loop Engineering 0.16.35
+# Upgrading to Taskforce Loop Engineering 0.16.37
+
+## From 0.16.36
+
+Pause scheduling and back up project configurations, backlog files, acceptance
+records and the corresponding project runtime directories together. Install
+`taskforce-loop-engineering@0.16.37`, update the integration that runs the CLI
+and restart long-lived runners. Use `project-status` and a read-only
+`project-relay-setup` preview to check each relay project before resuming.
+
+Existing projects need no identity setting. To enable host review, follow
+[the deployment guide](REVIEW-HOST.md) first. If a previous replan already
+overwrote progress, restore a consistent backup before resuming. This upgrade
+cannot reconstruct lost receipts.
+
+## Earlier upgrades through 0.16.35
 
 ## Verification history and acceptance
 

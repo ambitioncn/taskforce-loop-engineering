@@ -179,22 +179,25 @@ const chatOptions = {
 };
 
 async function acceptWithHost(root, replace = false) {
-  const host = await connectHost(root);
+  return acceptSubmission(root, await connectHost(root), { ...args, replace });
+}
+
+async function acceptSubmission(root, host, options) {
   host.response = host.grant('D');
-  const sub = await host.api.projectItemSubmit(root, { ...args, replace });
+  const sub = await host.api.projectItemSubmit(root, options);
   host.response = host.grant('runner');
-  const reviewToken = await running(host.api, root, sub.reviewTaskId);
+  const reviewToken = await running(host.api, root, sub.reviewTaskId, options.queue);
   host.response = host.grant('R');
-  const result = await host.api.projectItemReview(root, { ...args, reviewToken, verdict: 'accept', reason: 'ok' });
+  const result = await host.api.projectItemReview(root, { ...options, reviewToken, verdict: 'accept', reason: 'ok' });
   if (sub.tier === 'owner') {
     assert.equal(result.state, 'awaiting_owner_decision');
     host.response = host.grant('owner');
-    const decided = await host.api.projectItemDecide(root, { ...args, decision: 'accept' });
+    const decided = await host.api.projectItemDecide(root, { ...options, decision: 'accept' });
     assert.equal(decided.state, 'accepted');
   } else {
     assert.equal(result.state, 'accepted');
   }
-  const dir = path.join(root, 'runtime/loops/opsq');
+  const dir = path.join(root, 'runtime/loops', options.queue);
   await rename(path.join(dir, 'active', sub.reviewTaskId + '.json'), path.join(dir, 'done', sub.reviewTaskId + '.json'));
   return sub.file;
 }
@@ -211,16 +214,20 @@ for (const mode of ['missing', 'legacy', 'pending']) test(`chat waits for host a
   }
 });
 
-for (const mode of ['legacy', 'missing', 'host']) test(`scheduler resume with ${mode} review`, async t => {
-  const { root, write } = await relayFixture(t, mode);
-  if (mode === 'host') await acceptWithHost(root);
+async function resumeAfterA({ root, write }) {
   await write('runtime/loops/opsq/done/dev.json', {
     id: 'dev', projectId: 'ops', backlogItemId: 'A', status: 'completed',
     body: '[project-relay:ops/A]\nInspect data', enqueuedAt: '2026-01-01T00:00:00Z',
     source: { channel: 'feishu', target: 'owner', account: 'default', message_id: 'm' }
   });
   await write('runtime/loops/opsq/tasks/dev/final_judgement.json', { outcome: 'ready_to_apply', requires_human_gate: false });
-  const result = await core.projectRelayResume(root, { queue: 'opsq', project: 'ops' });
+  return core.projectRelayResume(root, { queue: 'opsq', project: 'ops' });
+}
+
+for (const mode of ['legacy', 'missing', 'host']) test(`scheduler resume with ${mode} review`, async t => {
+  const { root, write } = await relayFixture(t, mode);
+  if (mode === 'host') await acceptWithHost(root);
+  const result = await resumeAfterA({ root, write });
   assert.equal(result?.itemId, mode === 'host' ? 'B' : undefined);
 });
 
@@ -314,4 +321,136 @@ for (const mode of ['missing', 'legacy', 'replacing', 'host']) test(`last item c
     assert.equal(out.action, 'project_no_startable_item');
     assert.deepEqual(out.waiting, { [mode === 'replacing' ? 'under_review' : 'host_review_required']: ['A'] });
   }
+});
+
+const relayOptions = { queue: 'opsq', project: 'ops' };
+for (const route of ['chat', 'scheduler']) {
+  const advance = fixture => route === 'chat' ? core.routeLoopMessage(fixture.root, chatOptions) : resumeAfterA(fixture);
+
+  for (const identity of ['host-v1', 'host-v2', null]) test(`${route} blocks legacy proof with reviewIdentity=${identity}`, async t => {
+    const fixture = await relayFixture(t, 'legacy', true);
+    const { root, read, write } = fixture;
+    await write(config, { ...await read(config), reviewIdentity: identity });
+    if (identity === 'host-v1') {
+      assert.equal((await advance(fixture))?.itemId, undefined);
+    } else {
+      await assert.rejects(core.projectRelaySetup(root, relayOptions), /reviewIdentity/);
+      await assert.rejects(advance(fixture), /reviewIdentity/);
+    }
+    assert.equal((await core.queueStatus(root, 'opsq')).queued, 0);
+  });
+
+  test(`${route} still advances an unchanged legacy project`, async t => {
+    const fixture = await relayFixture(t, 'legacy', true);
+    const spec = await fixture.read(config);
+    delete spec.reviewIdentity;
+    await fixture.write(config, spec);
+    assert.equal((await advance(fixture)).itemId, 'B');
+  });
+}
+
+async function acceptedPlan(t, { alias = false, reconciliation = true } = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-host-plan-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const intake = { name: 'ops', brief: 'Build a small website' };
+  await core.projectIntake(root, intake);
+  await core.projectPlan(root, { project: 'ops' });
+  const file = path.join(root, config);
+  const spec = { ...await core.readJson(file), reviewIdentity: 'host-v1', itemReview: 'required' };
+  const source = spec.backlogSource;
+  if (alias) {
+    spec.authoritativeBacklog = source;
+    delete spec.backlogSource;
+  }
+  if (reconciliation === 'unset') delete spec.relayStatusReconciliation;
+  else spec.relayStatusReconciliation = reconciliation;
+  await core.writeJson(file, spec);
+  await writeFile(path.join(root, 'report.txt'), 'report');
+  const host = await connectHost(root);
+  const queue = spec.queues[0].queue;
+  const options = { project: 'ops', item: 'task-01', taskId: 'dev', queue, evidence: 'report.txt' };
+  await acceptSubmission(root, host, options);
+  const backlog = path.join(root, source);
+  assert.equal((await core.readJson(backlog)).tasks[0].status, 'accepted');
+  return { root, file, spec, source, backlog, intake, host, queue, options };
+}
+
+for (const relay of [true, false]) test(`force keeps the live backlog and review access with relay=${relay}`, async t => {
+  const { root, file, spec, source, backlog, intake, host, options } = await acceptedPlan(t);
+  const ledger = path.join(root, spec.acceptanceLedger);
+  const before = await readFile(backlog, 'utf8');
+  const record = await readFile(ledger, 'utf8');
+  await core.projectIntake(root, { ...intake, relay });
+  const plan = await core.projectPlan(root, { project: 'ops', force: true });
+  const after = await core.readJson(file);
+  assert.equal(plan.backlogKept, true);
+  assert.equal(after.relay, relay);
+  assert.equal(after.queues[0].autostart, relay);
+  assert.equal(after.backlogSource, source);
+  assert.equal(after.acceptanceLedger, spec.acceptanceLedger);
+  assert.equal(after.reviewIdentity, 'host-v1');
+  assert.equal(after.itemReview, 'required');
+  assert.equal(await readFile(backlog, 'utf8'), before);
+  assert.equal(await readFile(ledger, 'utf8'), record);
+  host.response = host.grant('D');
+  const entry = await host.api.projectItemSubmit(root, { ...options, item: 'task-02' });
+  assert.equal(entry.state, 'pending_review');
+});
+
+for (const alias of [true, false]) test(`force preserves host proof with backlog alias=${alias}`, async t => {
+  const { root, file, queue, source } = await acceptedPlan(t, { alias });
+  const preview = () => core.projectRelaySetup(root, { project: 'ops', queue });
+  const original = await readFile(file, 'utf8');
+  const before = await preview();
+  assert.ok(before.startable.includes('task-02'));
+  const plan = await core.projectPlan(root, { project: 'ops', force: true });
+  assert.equal(plan.backlogFile, source);
+  assert.equal(await readFile(file, 'utf8'), original);
+  const after = await preview();
+  assert.deepEqual(after.startable, before.startable);
+  assert.deepEqual(after.waiting, before.waiting);
+});
+
+for (const mode of ['legacy', 'missing']) {
+  test(`host recovery advice includes the developer context for ${mode} review`, async t => {
+    const { root } = await relayFixture(t, mode, true);
+    const advice = (await core.projectRelayAdvice(root, relayOptions)).find(row => row.code === 'relay_stalled');
+    assert.match(advice.detail, /protected host/);
+    assert.match(advice.command, /--item A .*--replace/);
+    const argv = advice.command.replace('<developer-queue>', args.queue).replace('<developer-task-id>', args.taskId).split(' ');
+    const value = flag => {
+      assert.ok(argv.includes(flag));
+      return argv[argv.indexOf(flag) + 1];
+    };
+    const host = await connectHost(root);
+    host.response = host.grant('D');
+    const entry = await host.api.projectItemSubmit(root, {
+      project: value('--project'), item: value('--item'), queue: value('--queue'), taskId: value('--task-id'),
+      evidence: args.evidence, replace: true
+    });
+    assert.equal(entry.state, 'pending_review');
+    assert.equal(entry.submission.submittedBy.taskId, args.taskId);
+  });
+
+  test(`protected resubmission requires task and queue for ${mode} review`, async t => {
+    const { root } = await relayFixture(t, mode, true);
+    const host = await connectHost(root);
+    host.response = host.grant('D');
+    await assert.rejects(host.api.projectItemSubmit(root, { ...args, taskId: '', replace: true }), /binding refused/);
+    const entry = await host.api.projectItemSubmit(root, { ...args, replace: true });
+    assert.equal(entry.state, 'pending_review');
+  });
+}
+
+for (const reconciliation of ['unset', true, false]) test(`setup keeps backlog alias with reconciliation=${reconciliation}`, async t => {
+  const { root, queue, file, source } = await acceptedPlan(t, { alias: true, reconciliation });
+  const before = await readFile(file, 'utf8');
+  const preview = await core.projectRelaySetup(root, { project: 'ops', queue });
+  const applied = await core.projectRelaySetup(root, { project: 'ops', queue, apply: true });
+  assert.ok(applied.applied);
+  assert.ok(applied.startable.includes('task-02'));
+  assert.equal(applied.backlog, source);
+  assert.deepEqual(applied.changes, []);
+  assert.deepEqual(applied.startable, preview.startable);
+  assert.equal(await readFile(file, 'utf8'), before);
 });
