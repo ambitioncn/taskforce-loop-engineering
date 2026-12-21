@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.36
+npm install -g taskforce-loop-engineering@0.16.37
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.36 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.37 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.36
+npm install -g taskforce-loop-engineering@0.16.37
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -645,7 +645,10 @@ Items that need a person (`humanGateRequired`) wait for one. A rerun of
 config names, and the files themselves, because they hold the project's
 progress; delete them to start over. If no item of a kept backlog can start,
 `project-plan` says so. To plan the previous
-way, with an embedded backlog and no relay, pass `project-intake --no-relay`.
+way for a new project, with an embedded backlog and no relay, pass
+`project-intake --no-relay`. For an existing file-backed project, replanning
+with this option disables automatic starts and retains the backlog file,
+history and acceptance record.
 
 ### Switching an existing project to relay
 
@@ -844,6 +847,11 @@ could still write a change record by hand. A forged change shows in
 `changes/CR-NNN-backup/`.
 
 ### Accepting project items: submit, independent review, decision
+
+For optional host-bound review, follow the [Linux deployment guide](REVIEW-HOST.md)
+before enabling `reviewIdentity`. The adapter and its authorization ledger
+are supplied by the deployment. Existing projects can keep their current
+workflow by leaving this field absent.
 
 An item of the authoritative backlog is meant to be accepted only through a
 recorded review and decision, not because the worker that did the work says
