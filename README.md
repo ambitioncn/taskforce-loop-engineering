@@ -1864,9 +1864,12 @@ now assigns cp4, record new verified progress in `LOOP_CHECKPOINTS_DIR/cp4.json`
 A successful exit with only a message such as `stop_unchanged` does not
 renew cp3. On an automatic batch continuation, a missing or misbound assigned
 checkpoint stops dispatch with `runtime_blocked` (exit 1, no automatic retry).
-See `checkpoint_protocol_error` in the final judgement. Historical reviews are
-retained but cannot settle this dispatch. Reconcile any possible side effects
-before manually resuming; use the new assignment, never backfill a sealed ID.
+If authorization is also due, the task waits for human input and retains the
+protocol error. Check `checkpoint_protocol_error` in the final judgement.
+Reconcile possible side effects before resuming. After a protocol error,
+requeuing the task or answering a gate still requires a fresh checkpoint
+under the new assignment. Never backfill a sealed ID. Older workers may omit
+`loop_run_id`. When present, it must match the current `LOOP_RUN_ID`.
 This guard does not apply to legacy project repairs, independent item reviews
 or interrupted-run recovery.
 Do not copy old evidence to keep a task alive. If one diagnostic is unchanged,
