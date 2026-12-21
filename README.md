@@ -1858,6 +1858,16 @@ failed or blocked), the task is queued again for the same milestone, up to
 person is asked. Runs that change nothing stop sooner
 (`retry.maxIdleContinuations`).
 
+On each dispatch, read `checkpoint_schema.checkpoint_id` from
+`LOOP_DEV_PLAN_FILE` again. For example, if cp3 continued and the plan
+now assigns cp4, record new verified progress in `LOOP_CHECKPOINTS_DIR/cp4.json`.
+A successful exit with only a message such as `stop_unchanged` does not
+renew cp3: its outstanding status review can lead to `needs_revision`.
+Do not copy old evidence to keep a task alive. If one diagnostic is unchanged,
+try another authorized local step; if none is possible, report the concrete
+blocker in the assigned checkpoint. Use the human gate only for actual
+required input, and never claim acceptance in place of independent review.
+
 Dispatcher command timeouts terminate the whole spawned process group, not just
 the shell wrapper, so child processes such as `frida`, `tcpdump`, or `adb`
 cannot keep running after the queue run has timed out. Dispatcher failures are
