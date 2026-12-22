@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.39 - 2026-12-22
+
+- Added opt-in [execution scope review](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.39/REVIEW-HOST.md#pre-execution-scope-opt-in-host-v1) for local-only items. Scope reviews leave formal acceptance and human gates unchanged.
+- Added a [protected reviewer library](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.39/docs/review-identity-provider.md) with mutual TLS identities, isolated sessions and single-use review receipts. Deployment requires a trusted host.
+- Persisted scope sequences across failed submissions and added recovery after the host releases an expired reservation. Cleanup continues when an individual release fails. Workspace paths can contain spaces.
+
 ## 0.16.38 - 2026-12-22
 
 - Batch continuations require fresh evidence under the assigned checkpoint. After a missing or misbound submission, a manual requeue or authorization reply cannot complete the next dispatch using old evidence, even if the earlier worker exited with an error.
