@@ -454,3 +454,70 @@ for (const reconciliation of ['unset', true, false]) test(`setup keeps backlog a
   assert.deepEqual(applied.startable, preview.startable);
   assert.equal(await readFile(file, 'utf8'), before);
 });
+
+import { executionScopeBroker } from '../lib/review-session-broker.mjs';
+import { digest as scopeDigest } from '../lib/review-host.mjs';
+
+for (const verdict of ['accept','reject']) test('execution scope: '+verdict+' never promotes', async t => {
+  const f=await setup(t);
+  const {root,write,read}=f;
+  const host=await connectHost(root);
+  const {api}=host;
+  const options={...args,executionScope:true,summary:'Only local synthetic inputs'};
+  await assert.rejects(api.projectItemSubmit(root,options),/bound developer/);
+  await write('runtime/loops/opsq/waiting/dev.json',{id:'dev',projectId:'ops',backlogItemId:'A',status:'waiting_for_human'});
+  const ledger=await mkdtemp(path.join(tmpdir(),'scope-ledger-'));
+  t.after(()=>rm(ledger,{recursive:true,force:true}));
+  let independent=false,actor='dev',released=0,last,expired=true,target='incorrect';
+  const provider={
+    async authorize(e){
+      last=e;
+      return {principal:actor,runner:actor==='scheduler',eventSha256:scopeDigest(e),
+        scopeSha256:scopeDigest('frozen scope'),localTechnical:true,external:false,targetSession:target,
+        expires:Date.now()+(expired?-1:60000),result:verdict==='accept'?'PASS':'REJECT',
+        verification:'PASS',verificationSha256:scopeDigest('scope precheck')};
+    },
+    async reserve({scopeSha256}){return {session:independent?'independent':'dev',isolated:true,readOnly:true,tools:false,independent:true,scopeSha256};},
+    async release(){released++;}
+  };
+  host.response=executionScopeBroker(ledger,provider);
+  await assert.rejects(api.projectItemSubmit(root,options),/stale host authorization/);
+  expired=false;
+  await assert.rejects(api.projectItemSubmit(root,options),e=>e.code==='review_infrastructure'&&e.needsHumanDecision===false);
+  independent=true;
+  const first=await api.projectItemSubmit(root,options);
+  assert.equal(first.submission.purpose,'execution_scope');
+  await assert.rejects(api.projectItemDecide(root,{...args,decision:'accept',ownerAttested:true}),/not an owner/);
+  actor='scheduler';
+  await assert.rejects(running(api,root,first.reviewTaskId),/reserved session mismatch/);
+  target='independent';
+  const task=await read('runtime/loops/opsq/active/'+first.reviewTaskId+'.json');
+  const token=await api.issueItemReviewToken(root,task,'run-1');
+  const decide=()=>api.projectItemReview(root,{...args,reviewToken:token,verdict,reason:'scope verified'});
+  actor='dev';
+  await assert.rejects(decide(),/refused/);
+  actor='independent';
+  // Restart the broker between dispatch and decision.
+  host.response=executionScopeBroker(ledger,provider);
+  const result=await decide();
+  assert.equal(result.state,verdict==='accept'?'scope_approved':'scope_rejected');
+  assert.equal(released,1);
+  await assert.rejects(executionScopeBroker(ledger,provider)(last),/out-of-order/);
+  assert.equal((await read('state/backlog.json')).items[0].status,'in_progress');
+  assert.deepEqual((await read('state/terminal.json')).unmet,['A']);
+  assert.equal((await read(first.file)).receipts.length,0);
+  host.response=host.grant('D');
+  const final=await api.projectItemSubmit(root,args);
+  assert.equal(final.state,'pending_review');
+  assert.equal(final.submission.sequence,2);
+});
+test('execution scope excludes owner items and old hosts',async t=>{
+  const owner=await setup(t,true);
+  const options={...args,executionScope:true,summary:'local'};
+  await assert.rejects(core.projectItemSubmit(owner.root,options),/ready local/);
+  const f=await setup(t);
+  await f.write('runtime/loops/opsq/active/dev.json',{id:'dev',projectId:'ops',backlogItemId:'A'});
+  const host=await connectHost(f.root);
+  host.response=host.grant('D');
+  await assert.rejects(host.api.projectItemSubmit(f.root,options),/binding refused/);
+});
