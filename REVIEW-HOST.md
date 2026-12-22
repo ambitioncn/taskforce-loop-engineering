@@ -74,3 +74,51 @@ Fixed /etc/taskforce-loop/review-host.mjs exports async consume(event). Trusted 
 - owner (actor owner): authenticate actual human and decision separately, validate prior PASS and same verification digest for acceptance. Owner cannot bypass review. Rejection can precede dispatch. No release or business authority is conferred.
 
 Serialize external writers through completion; multi-file writes are not transactional. On failure after grant consumption or partially written state, stop for reconciliation, not token fallback. A protected durable host ledger is required even on restart. The test replaces transport only in a disposable library and is not an adapter.
+
+## Pre-execution scope (opt-in, host-v1)
+
+Use project-item-submit with --execution-scope, --summary, --queue and
+--task-id for a bound active/waiting developer task. A ready or in-progress
+local-only auto item and required host review are mandatory.
+Include exact candidate, allowed actions and limits in the scope
+and supply the frozen evidence as usual. The review request and binding carry
+purpose=execution_scope. The verdict is scope_approved or scope_rejected.
+It cannot apply acceptance, answer a gate, start a test or authorize external
+work. Submit a separate final review with actual verification afterwards.
+A pending scope never counts as a final submission. Scope attempts reserve
+a sequence before contacting the host, so failed attempts can leave gaps.
+After the host reaps an expired, undecided scope, the same developer task
+can use --execution-scope --replace with a fresh grant. The host checks the
+prior submission receipt and release before reserving a new session.
+An executor must verify live host scope, evidence, expiry, current policy and
+cancellation independently; never treat a workspace state string as a grant.
+
+Host integrators: a protected adapter may export executionScopeVersion=1 and
+route only events with purpose=execution_scope to executionScopeBroker from
+lib/review-session-broker.mjs. Keep the existing final-review handler separate.
+The ledger is a dedicated, private, service-owned directory outside the
+workspace under protected parents. Only an authenticated host may call the
+broker. The backend must implement:
+
+* authorize(event, previous): authenticate the live caller out of band,
+  validate all event bytes and immutable evidence, independently enforce scope,
+  revocation and phase, then return principal, eventSha256, scopeSha256,
+  expires (epoch ms, maximum five minutes), localTechnical=true and
+  external=false. Dispatch additionally needs runner=true and targetSession.
+  For review, verify the independent verdict and provide result, verification
+  and verificationSha256 per host-v1, using the scope-specific precheck,
+  not the not-yet-existing final execution result.
+* reserve({key,developer,scopeSha256,expires}): atomically reserve a dedicated
+  isolated, read-only, tool-free session independent of the developer.
+  Return session, scopeSha256, isolated=true, independent=true, readOnly=true,
+  tools=false. Enforce expiry and cleanup even after a client crash.
+* release({key,session}): idempotently close the keyed session after a
+  recorded verdict, reservation refusal or expiry. Reconciliation attempts
+  all eligible sessions before reporting failures. Retry failed releases
+  with the same key and session.
+
+The broker serializes single-use transitions and binds the reserved reviewer,
+task, run, phase receipts and scope. It does not supply an identity provider.
+An unsupported adapter fails before enqueue. Infrastructure errors carry
+code=review_infrastructure and needsHumanDecision=false. This is not authority
+to dismiss existing checkpoints or owner decisions.

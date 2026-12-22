@@ -163,6 +163,7 @@ function parseArgs(argv) {
     else if (a === '--review-token') args.reviewToken = value();
     else if (a === '--summary') args.summary = value();
     else if (a === '--verdict') args.verdict = value();
+    else if (a === '--execution-scope') args.executionScope = true;
     else if (a === '--replace') args.replace = true;
     else if (a === '--note') args.note = value();
     else if (a === '--no-change') args.noChange = true;
@@ -1738,7 +1739,7 @@ Advanced compatibility commands:
   loop-engineering project-change --project project [--id CR-001 [--show | --confirm | --revise "<what to change>" | --cancel]] [--root <workspace>] [--json]
   loop-engineering project-relay-setup --project project --draft-backlog [--queue name] [--source-channel c --source-target t --source-account a --source-message-id m] [--apply] [--root <workspace>] [--json]   (queue a task that drafts a relay backlog for review)
   loop-engineering project-reconcile --project project [--note text] [--no-change] [--root <workspace>] [--json]
-  loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--replace] [--root <workspace>] [--json]
+  loop-engineering project-item-submit --project project --item id --evidence file[,file] [--summary text] [--execution-scope] [--replace] [--root <workspace>] [--json]
   loop-engineering project-item-review --request <review request file> --verdict accept|reject --reason text [--review-token <token>] [--root <workspace>] [--json]   (the review task's own run only)
   loop-engineering project-item-decide --project project --item id --decision accept|reject [--reason text] [--root <workspace>] [--json]   (the owner, at a terminal)
   loop-engineering enqueue --queue name --title "Title" (--task "Body" | --file task.md) [--backlog-item-id id] [--root <workspace>]
@@ -2204,7 +2205,7 @@ async function projectItemCommand(args, action) {
       : await projectItemDecide(args.root, args);
   if (args.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
   if (action === 'submit') {
-    console.log(`${result.project} ${result.item}: submission ${result.submission.sequence} is pending review (${result.tier === 'auto' ? 'local item: the reviewer decides' : 'the owner decides after the review'}); review task ${result.reviewTaskId}.`);
+    console.log(`${result.project} ${result.item}: submission ${result.submission.sequence} is pending review (${result.submission.purpose ? 'execution scope only; no item acceptance' : result.tier === 'auto' ? 'local item: the reviewer decides' : 'the owner decides after the review'}); review task ${result.reviewTaskId}.`);
     const pause = await readQueuePause(args.root, result.submission.reviewTask.queue).catch(() => null);
     if (pause) console.log(`note: queue ${result.submission.reviewTask.queue} is paused; the review runs after queue-resume.`);
   }
@@ -6296,6 +6297,8 @@ async function actionReservationCommand(command, args) {
 main()
   .then((code) => { process.exitCode = code; })
   .catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    if (err?.code === 'review_infrastructure' && process.argv.includes('--json')) {
+      console.error(JSON.stringify({ ok: false, code: err.code, reason: err.reason, needsHumanDecision: false }));
+    } else console.error(err instanceof Error ? err.message : String(err));
     process.exitCode = 1;
   });

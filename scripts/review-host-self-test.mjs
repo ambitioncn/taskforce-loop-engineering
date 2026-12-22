@@ -1,59 +1,16 @@
 import * as core from '../lib/core.mjs';
-import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, writeFile, cp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-// The review task records its verdict from its own run: move it to active/.
-// ... and the runner gives that run its one-time token.
-async function running(api, root, taskId, queue = 'opsq') {
-  await mkdir(path.join(root, `runtime/loops/${queue}/active`), { recursive: true });
-  const active = path.join(root, `runtime/loops/${queue}/active/${taskId}.json`);
-  await rename(path.join(root, `runtime/loops/${queue}/inbox/${taskId}.json`), active);
-  return api.issueItemReviewToken(root, JSON.parse(await readFile(active, 'utf8')), 'run-1');
-}
-const LOCAL = { scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false };
-async function project(items) {
-  const root = await mkdtemp(path.join(tmpdir(), 'loop-item-review-'));
-  const write = async (file, value) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), typeof value === 'string' ? value : JSON.stringify(value)); };
-  await write('configs/loops/projects/ops.json', { schemaVersion: 1, project: 'ops', type: 'web_app', goal: 'g', queues: [{ queue: 'opsq', kind: 'standard' }], backlogSource: 'state/backlog.json', terminalContract: 'state/terminal.json' });
-  await write('state/backlog.json', { items });
-  await write('state/terminal.json', { status: 'in_progress', unmet: items.map((item) => item.id), blockers: [] });
-  await write('evidence/metrics.txt', 'metrics ok\n');
-  const read = async (file) => JSON.parse(await readFile(path.join(root, file), 'utf8'));
-  return { root, write, read };
-}
-const config = 'configs/loops/projects/ops.json';
-const args = { project:'ops', item:'A', queue:'opsq', taskId:'dev', evidence:'evidence/metrics.txt' };
-async function setup(t, humanGateRequired = false) {
-  const f = await project([{ id:'A', title:'Check', status:'in_progress', ...LOCAL, humanGateRequired }]);
-  t.after(() => rm(f.root, {recursive:true, force:true}));
-  await f.write(config, { ...await f.read(config), itemReview:'required', reviewIdentity:'host-v1' });
-  return f;
-}
+import { args, config, connectHost, LOCAL, running, setup } from './review-host-fixture.mjs';
+
 test('plain API cannot self-attest', async t => {
   const { root } = await setup(t);
   await assert.rejects(core.projectItemSubmit(root, {...args, actor:'dev', hostAssignment:{}}), /Trusted review host unavailable/);
 });
-async function connectHost(root) {
-  // Replace only transport in a disposable library; no test overrides in production.
-  await cp(new URL('../lib',import.meta.url), path.join(root,'lib'), {recursive:true});
-  const file = path.join(root,'lib/review-host.mjs');
-  await writeFile(file,(await readFile(file,'utf8')).replace(/const adapter =[\s\S]*?export const digest/,
-    'export let host; export function connect(fn){ host = fn; } export const digest'));
-  const { connect, digest } = await import(file);
-  const api = await import(path.join(root,'lib/core.mjs'));
-  let response;
-  connect(event => response?.(event));
-  const grant = (actor, patch={}) => event => ({
-    actor, consumed:true, developer:'D', reviewer:'R', receipt:randomUUID(), eventSha256:digest(event),
-    result:'PASS', verification:'PASS', verificationSha256:digest('metrics ok'), localTechnical:true, ...patch
-  });
-  return { api, grant, set response(value) { response = value; } };
-}
-
 for (const human of [false,true]) test('host-bound public path: human=' + human, async t => {
   const { root, read, write } = await setup(t, human);
   const host = await connectHost(root);
@@ -453,4 +410,72 @@ for (const reconciliation of ['unset', true, false]) test(`setup keeps backlog a
   assert.deepEqual(applied.changes, []);
   assert.deepEqual(applied.startable, preview.startable);
   assert.equal(await readFile(file, 'utf8'), before);
+});
+
+import { executionScopeBroker } from '../lib/review-session-broker.mjs';
+import { digest as scopeDigest } from '../lib/review-host.mjs';
+
+for (const verdict of ['accept','reject']) test('execution scope: '+verdict+' never promotes', async t => {
+  const f=await setup(t);
+  const {root,write,read}=f;
+  const host=await connectHost(root);
+  const {api}=host;
+  const options={...args,executionScope:true,summary:'Only local synthetic inputs'};
+  await assert.rejects(api.projectItemSubmit(root,options),/bound developer/);
+  await write('runtime/loops/opsq/waiting/dev.json',{id:'dev',projectId:'ops',backlogItemId:'A',status:'waiting_for_human'});
+  const ledger=await mkdtemp(path.join(tmpdir(),'scope-ledger-'));
+  t.after(()=>rm(ledger,{recursive:true,force:true}));
+  let independent=false,actor='dev',released=0,last,expired=true,target='incorrect';
+  const provider={
+    async authorize(e){
+      last=e;
+      return {principal:actor,runner:actor==='scheduler',eventSha256:scopeDigest(e),
+        scopeSha256:scopeDigest('frozen scope'),localTechnical:true,external:false,targetSession:target,
+        expires:Date.now()+(expired?-1:60000),result:verdict==='accept'?'PASS':'REJECT',
+        verification:'PASS',verificationSha256:scopeDigest('scope precheck')};
+    },
+    async reserve({scopeSha256}){return {session:independent?'independent':'dev',isolated:true,readOnly:true,tools:false,independent:true,scopeSha256};},
+    async release(){released++;}
+  };
+  host.response=executionScopeBroker(ledger,provider);
+  await assert.rejects(api.projectItemSubmit(root,options),/stale host authorization/);
+  expired=false;
+  await assert.rejects(api.projectItemSubmit(root,options),e=>e.code==='review_infrastructure'&&e.needsHumanDecision===false);
+  independent=true;
+  const first=await api.projectItemSubmit(root,options);
+  assert.equal(first.submission.purpose,'execution_scope');
+  await assert.rejects(api.projectItemDecide(root,{...args,decision:'accept',ownerAttested:true}),/not an owner/);
+  actor='scheduler';
+  await assert.rejects(running(api,root,first.reviewTaskId),/reserved session mismatch/);
+  target='independent';
+  const task=await read('runtime/loops/opsq/active/'+first.reviewTaskId+'.json');
+  const token=await api.issueItemReviewToken(root,task,'run-1');
+  const decide=()=>api.projectItemReview(root,{...args,reviewToken:token,verdict,reason:'scope verified'});
+  actor='dev';
+  await assert.rejects(decide(),/refused/);
+  actor='independent';
+  // Restart the broker between dispatch and decision.
+  host.response=executionScopeBroker(ledger,provider);
+  const result=await decide();
+  assert.equal(result.state,verdict==='accept'?'scope_approved':'scope_rejected');
+  assert.equal(released,2); // refused reservation and completed review
+  await assert.rejects(executionScopeBroker(ledger,provider)(last),/out-of-order/);
+  assert.equal((await read('state/backlog.json')).items[0].status,'in_progress');
+  assert.deepEqual((await read('state/terminal.json')).unmet,['A']);
+  assert.equal((await read(first.file)).receipts.length,0);
+  host.response=host.grant('D');
+  const final=await api.projectItemSubmit(root,args);
+  assert.equal(final.state,'pending_review');
+  assert.equal(first.submission.sequence,3); // two failed prepares consumed their sequences
+  assert.equal(final.submission.sequence,4);
+});
+test('execution scope excludes owner items and old hosts',async t=>{
+  const owner=await setup(t,true);
+  const options={...args,executionScope:true,summary:'local'};
+  await assert.rejects(core.projectItemSubmit(owner.root,options),/ready local/);
+  const f=await setup(t);
+  await f.write('runtime/loops/opsq/active/dev.json',{id:'dev',projectId:'ops',backlogItemId:'A'});
+  const host=await connectHost(f.root);
+  host.response=host.grant('D');
+  await assert.rejects(host.api.projectItemSubmit(f.root,options),/binding refused/);
 });
