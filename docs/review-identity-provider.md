@@ -53,7 +53,12 @@ for a complete synthetic record. Required fields:
 
 - developer and runner: distinct lowercase SHA-256 of DER client certificates.
 - prepare: exact core prepare binding, checked against trusted task, project,
-  item and spec snapshots. scope: {summary,localTechnical:true,external:false}
+  item and spec snapshots. For recovery only, include the final prepare field
+  replacesScope: {sequence,receipt} from the expired submission. Verify the
+  prior assignment and issue a new grant for the new sequence. Sequence numbers
+  can have gaps after a failed prepare or submit. The broker returns
+  replacedReceipt only after checking expiry and release in the private ledger.
+  scope: {summary,localTechnical:true,external:false}
   plus any independently determined constraints. expires: epoch ms within
   five minutes. revoked: false. Never un-revoke or reuse a grant.
 - evidence: ordered {sourcePath,sha256,text} without snapshot paths; text contains exact

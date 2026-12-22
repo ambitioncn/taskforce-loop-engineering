@@ -79,12 +79,17 @@ Serialize external writers through completion; multi-file writes are not transac
 
 Use project-item-submit with --execution-scope, --summary, --queue and
 --task-id for a bound active/waiting developer task. A ready or in-progress
-local-only auto item and required host review are mandatory. This is not
---replace. Include exact candidate, allowed actions and limits in the scope
+local-only auto item and required host review are mandatory.
+Include exact candidate, allowed actions and limits in the scope
 and supply the frozen evidence as usual. The review request and binding carry
 purpose=execution_scope. The verdict is scope_approved or scope_rejected.
 It cannot apply acceptance, answer a gate, start a test or authorize external
 work. Submit a separate final review with actual verification afterwards.
+A pending scope never counts as a final submission. Scope attempts reserve
+a sequence before contacting the host, so failed attempts can leave gaps.
+After the host reaps an expired, undecided scope, the same developer task
+can use --execution-scope --replace with a fresh grant. The host checks the
+prior submission receipt and release before reserving a new session.
 An executor must verify live host scope, evidence, expiry, current policy and
 cancellation independently; never treat a workspace state string as a grant.
 
@@ -107,9 +112,10 @@ broker. The backend must implement:
   isolated, read-only, tool-free session independent of the developer.
   Return session, scopeSha256, isolated=true, independent=true, readOnly=true,
   tools=false. Enforce expiry and cleanup even after a client crash.
-* release({key,session}): close the session after a recorded verdict. An
-  interrupted transaction, failed cleanup, or expired reservation requires host
-  reconciliation, not automatic retry or a fabricated identity.
+* release({key,session}): idempotently close the keyed session after a
+  recorded verdict, reservation refusal or expiry. Reconciliation attempts
+  all eligible sessions before reporting failures. Retry failed releases
+  with the same key and session.
 
 The broker serializes single-use transitions and binds the reserved reviewer,
 task, run, phase receipts and scope. It does not supply an identity provider.
