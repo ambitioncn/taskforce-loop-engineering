@@ -1,4 +1,18 @@
-# Upgrading to Taskforce Loop Engineering 0.16.38
+# Upgrading to Taskforce Loop Engineering 0.16.39
+
+## From 0.16.38
+
+Pause scheduling, let active workers finish and back up project and runtime
+records together. Install `taskforce-loop-engineering@0.16.39` and restart
+long-lived runners. Existing review settings and formal submissions carry
+over. Pre-execution review is disabled by default.
+
+To opt in, first deploy the [protected reviewer](docs/review-identity-provider.md)
+and configure the [host adapter](REVIEW-HOST.md). Keep the per-item sequence
+files under `item-reviews/sequences/` with the review records. Failed attempts
+can leave gaps. Reconcile expired sessions on the host before requesting a
+fresh grant. Scope approval always requires a separate final submission
+with verification evidence.
 
 ## From 0.16.37
 

@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.38
+npm install -g taskforce-loop-engineering@0.16.39
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.38 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.39 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.38
+npm install -g taskforce-loop-engineering@0.16.39
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -852,6 +852,11 @@ For optional host-bound review, follow the [Linux deployment guide](REVIEW-HOST.
 before enabling `reviewIdentity`. The adapter and its authorization ledger
 are supplied by the deployment. Existing projects can keep their current
 workflow by leaving this field absent.
+
+For a local-only item, a configured host can review the proposed scope before
+work begins. See [pre-execution scope](REVIEW-HOST.md#pre-execution-scope-opt-in-host-v1)
+and the [protected reviewer guide](docs/review-identity-provider.md).
+Submit the finished work separately for item acceptance.
 
 An item of the authoritative backlog is meant to be accepted only through a
 recorded review and decision, not because the worker that did the work says
