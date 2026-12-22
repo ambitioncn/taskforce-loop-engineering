@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 From npm:
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.37
+npm install -g taskforce-loop-engineering@0.16.38
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.37 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.38 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.37
+npm install -g taskforce-loop-engineering@0.16.38
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -1862,10 +1862,13 @@ On each dispatch, read `checkpoint_schema.checkpoint_id` from
 `LOOP_DEV_PLAN_FILE` again. For example, if cp3 continued and the plan
 now assigns cp4, record new verified progress in `LOOP_CHECKPOINTS_DIR/cp4.json`.
 A successful exit with only a message such as `stop_unchanged` does not
-renew cp3. On an automatic batch continuation, a missing or misbound assigned
-checkpoint stops dispatch with `runtime_blocked` (exit 1, no automatic retry).
-If authorization is also due, the task waits for human input and retains the
-protocol error. Check `checkpoint_protocol_error` in the final judgement.
+renew cp3. A successful batch continuation with a missing or misbound
+checkpoint stops with `runtime_blocked` (exit 1, no automatic retry).
+A failed dispatch keeps its failure status and the same requirement for
+fresh evidence. Check `checkpoint_protocol_error` in the final judgement.
+If the failed handoff includes a pending authorization for this task and
+run, the runner waits for human input. Reply using the gate ID in the
+notification. A missing or incorrect worker ID cannot claim a later gate.
 Reconcile possible side effects before resuming. After a protocol error,
 requeuing the task or answering a gate still requires a fresh checkpoint
 under the new assignment. Never backfill a sealed ID. Older workers may omit

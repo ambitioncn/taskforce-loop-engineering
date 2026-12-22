@@ -1,4 +1,17 @@
-# Upgrading to Taskforce Loop Engineering 0.16.37
+# Upgrading to Taskforce Loop Engineering 0.16.38
+
+## From 0.16.37
+
+Let running workers finish, pause scheduling and back up the queue runtime.
+Install `taskforce-loop-engineering@0.16.38` and restart long-lived runners.
+For each batch dispatch, read the assignment from `LOOP_DEV_PLAN_FILE` and
+write the new checkpoint under its assigned name. If you supply
+`loop_run_id`, use the current `LOOP_RUN_ID`.
+
+Check any failed or waiting tasks before resuming. The upgrade does not
+rewrite earlier judgements or gate records. Reconcile side effects before
+requeuing a failed handoff. Use the gate ID from the current notification
+for each authorization reply.
 
 ## From 0.16.36
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.38 - 2026-12-22
+
+- Batch continuations require fresh evidence under the assigned checkpoint. After a missing or misbound submission, a manual requeue or authorization reply cannot complete the next dispatch using old evidence, even if the earlier worker exited with an error.
+- The runner checks task and run ownership before raising authorization requests from a failed handoff. Workers that omit `loop_run_id` remain supported.
+- Authorization notifications and replies use the runner's assignment and reviewed file. Missing, repeated or incorrect checkpoint IDs no longer reopen answered requests or suppress a later request.
+
 ## 0.16.37 - 2026-12-21
 
 - Added opt-in independent review through a trusted Linux host. Read the [deployment guide](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.37/REVIEW-HOST.md) before enabling it. The deployment supplies the adapter.
