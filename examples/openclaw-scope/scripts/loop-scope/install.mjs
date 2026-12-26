@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
+const entry='scripts/loops/openclaw-loop.mjs';
+const data=fs.readFileSync(entry,'utf8');
+const target="#!/usr/bin/env node\nimport '../loop-scope/entry.mjs';\n";
+if(data===target)process.exit(0);
+if(createHash('sha256').update(data).digest('hex')!=='e47bbe646c634774c4a5f2057b7fa3e976643912fcb825b47c209c028a029aa3')throw Error('Review generated wrapper drift before installing');
+if(process.argv[2]!=='--apply')throw Error('Run isolated verification before --apply');
+const tmp=entry+'.'+randomUUID();
+fs.writeFileSync(tmp,target,{flag:'wx',mode:fs.statSync(entry).mode&511});
+fs.renameSync(tmp,entry);

@@ -1,0 +1,6 @@
+#!/bin/sh
+cli=$HOME/.npm-global/bin/loop-engineering
+case "$1" in
+ doctor|summarize) exec node --import "$HOME/.openclaw/workspace/scripts/loop-scope/doctor-hook.mjs" "$cli" "$@" ;;
+ *) exec "$cli" "$@" ;;
+esac
