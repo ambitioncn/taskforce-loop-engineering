@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, closeSync, readdirSync } from 'node:fs';
-const {classifyLoopMessage}=await import('file://'+process.env.HOME+'/.npm-global/lib/node_modules/taskforce-loop-engineering/lib/core.mjs');
-import {identify,key,shared,choose,remember,config,scope,lock,conflict,queues} from './router.mjs';
+import {installation} from './installation.mjs';
+import {identify,key,shared,choose,routeControls,remember,config,scope,lock,conflict,queues} from './router.mjs';
+const {cli,core}=installation();
+const {classifyLoopMessage}=await import(core);
 let queue=shared, writer=null;
 const [command, ...rest] = process.argv.slice(2);
 // Tasks waiting to run; a worker is launched only when route added one.
@@ -23,7 +25,7 @@ async function launchWorker() {
 function inspectRunner(args){return ['run-queue','queue-scheduler-tick'].includes(args[0])}
 function run(args, inspectLock = false) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...(inspectRunner(args) ? ["--import",new URL("./hook.mjs",import.meta.url).href] : []),process.env.HOME+"/.npm-global/lib/node_modules/taskforce-loop-engineering/bin/loop-engineering.mjs", ...args], {
+    const child = spawn(process.execPath, [...(inspectRunner(args) ? ["--import",new URL("./hook.mjs",import.meta.url).href] : []),cli, ...args], {
       cwd: process.cwd(), env: process.env,
       stdio: inspectRunner(args)?['ignore',inspectLock?'pipe':'inherit','inherit',writer]:'inherit'
     });
@@ -83,7 +85,7 @@ if (command === 'route') {
     process.exitCode = 2;
     process.exit();
   }
-  const amendment = new RegExp("(?:continue\\s+(?:the\\s+)?(?:current\\s+)?loop|amend\\s+(?:the\\s+)?(?:current\\s+)?loop|add\\s+(?:this\\s+)?amendment\\s+to\\s+(?:the\\s+)?(?:current\\s+)?loop)", 'i').test(message);
+  const {amendment,queueOnly}=routeControls(message,relayEnqueue);
   const routeMode = (amendment ? ['--amend-active'] : []);
   const routedArgs = rest.filter((arg) => arg !== '--relay-enqueue');
   const seen=new Set();
@@ -108,7 +110,6 @@ if (command === 'route') {
   console.error(JSON.stringify({queue,scope:scope(queue)}));
   const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', queue, '--route', '--confirm-execute', ...routeMode, ...routedArgs]);
-  const queueOnly = relayEnqueue || new RegExp("(?:queue\\s+(?:this|it)\\s+only|only\\s+queue\\s+(?:this|it)|enqueue\\s+(?:this|it)\\s+only|do\\s+not\\s+(?:run|execute)\\s+(?:this|it)\\s+(?:yet|now))", 'i').test(message);
   // Not queued (handled directly, a status summary): there is nothing to run.
   const added = [...inboxTasks()].some((name) => !before.has(name));
   // An amendment adds a task only when it requeues a finished one: run it.

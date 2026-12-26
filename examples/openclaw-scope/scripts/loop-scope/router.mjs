@@ -39,6 +39,13 @@ export function config(q){const file='configs/loops/queues/'+shared+'.json';if(q
  scope(q);const c=read(file);if(c.queue!==shared||c.workerRuntime!=='openclaw'||c.dispatcher!=='node scripts/loops/openclaw-loop-dispatch.mjs'||c.progress||c.worktree)throw Error('review changed shared policy');
  const f=registry+'/'+q+'.config.json';atomic(f,{...c,queue:q});return f;
 }
+// Preserve both languages regardless of the installer's display language.
+const amendmentCue = /继续(?:当前|这个)?\s*loop|给(?:当前|这个)?\s*loop\s*(?:补充|增加|加)|补充当前\s*loop|\b(?:continue|amend|add\s+(?:this\s+)?amendment\s+to)\s+(?:the\s+)?(?:current\s+)?loop\b/iu;
+const queueOnlyCue = /只入队|只排队|暂不执行|不立即执行|\b(?:(?:en)?queue\s+(?:this|it)\s+only|only\s+queue\s+(?:this|it)|do\s+not\s+(?:run|execute)\s+(?:this|it)\s+(?:yet|now))\b/iu;
+export function routeControls(message,relay) {
+ const text=message.normalize('NFKC');
+ return {amendment:amendmentCue.test(text),queueOnly:relay||queueOnlyCue.test(text)};
+}
 export function choose(message,source,amend,relay){
  const all=queues(), unique=qs=>{if(qs.length>1)throw Error('ambiguous queue; specify task');return qs[0]??shared};
  if(relay||/^\s*LOOP\s+(ITEM|CHANGE)\b/i.test(message))return shared;
@@ -51,7 +58,10 @@ export function choose(message,source,amend,relay){
  const dir=identify(message);let q=dir?key(dir):shared;
  if(amend||/^(?:Use Loop Engineering|走\s*loop)\s*[:：]\s*(?:Replace current loop|替换当前任务)\s*[:：]/iu.test(message.trim())){
  const active=all.filter(k=>['active','inbox','waiting'].some(sub=>{const p=base+k+'/'+sub+'/';return list(p).filter(x=>x.endsWith('.json')).some(x=>{let t;try{t=read(p+x)}catch(e){if(e.code==='ENOENT')return false;throw e}return ['channel','target','account'].every((f,i)=>t.source?.[f]===source[i])})}));
- if(active.length)q=dir&&active.includes(q)?q:unique(active);
+ // Never redirect an explicit project to a different conversation task.
+ if(!dir&&message.includes('projects/'))throw Error('ambiguous or untrusted project for task update');
+ if(dir&&active.length&&!active.includes(q))throw Error('project does not match the current conversation task');
+ if(!dir&&active.length)q=unique(active);
  else if(!dir&&fs.existsSync(registry+'/last-'+digest(JSON.stringify(source.slice(0,3)))))q=read(registry+'/last-'+digest(JSON.stringify(source.slice(0,3)))).queue;
  }
  if(q!==shared&&!all.includes(q)){if(fs.existsSync(base+q))throw Error('unregistered queue collision');atomic(registry+'/'+q+'.json',{dir})}

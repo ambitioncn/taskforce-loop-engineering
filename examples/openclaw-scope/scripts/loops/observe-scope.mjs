@@ -1,17 +1,14 @@
 // Operator-side evidence only. Never writes a queue or starts a worker.
 import {readFileSync,writeFileSync,realpathSync,lstatSync,existsSync} from 'node:fs';
 import {resolve,dirname,relative,sep,isAbsolute,join} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {execFileSync} from 'node:child_process';
+import {installation} from '../loop-scope/installation.mjs';
 const [mode,receipt,...names]=process.argv.slice(2);
 function check(ok,msg){if(!ok)throw Error(msg)}
 check(['before','after'].includes(mode)&&receipt&&names.length,'before RECEIPT ROOT... | after RECEIPT CLAIM...');
 const root=realpathSync('.'), outside=relative(root,realpathSync(dirname(resolve(receipt))));
 check(outside==='..'||outside.startsWith('..'+sep),'store receipt outside workspace');
-const cli=realpathSync(execFileSync('which',['loop-engineering'],{encoding:'utf8'}).trim());
-const pkg=dirname(dirname(cli)), meta=JSON.parse(readFileSync(join(pkg,'package.json')));
-check(meta.name==='taskforce-loop-engineering','unexpected CLI');
-const {observeWork,unchangedClaims,progressConfigErrors}=await import(pathToFileURL(join(pkg,'lib/continuation-progress.mjs')));
+const meta=installation();
+const {observeWork,unchangedClaims,progressConfigErrors}=await import(meta.progress);
 const prior=mode==='after'?JSON.parse(readFileSync(receipt)):null;
 if(prior)check(prior.root===root&&prior.version===meta.version&&prior.snapshot?.complete,'baseline mismatch');
 const progress=prior?.progress??{paths:names,maxFiles:20000,maxBytes:134217728};

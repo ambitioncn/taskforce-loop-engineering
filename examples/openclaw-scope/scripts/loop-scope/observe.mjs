@@ -1,3 +1,4 @@
+import {assignment,identityErrors} from './assignment.mjs';
 import {baseline,claims,compare,digest,product} from './changes.mjs';
 import {evidenceErrors} from './evidence.mjs';
 import fs from 'node:fs';
@@ -50,18 +51,19 @@ export async function scan(root,dir,outputs=[]){
  return {version:2,complete:true,files,digest:digest(files),outside,products,outputs:policy,
   auxDigest:sha().update(JSON.stringify([dir,policy,outside,products])).digest('hex'),bytes,count,dir};
 }
-export async function begin(root,q,progress,outputs,native){
+export async function begin(root,q,progress,outputs,taskId,run,plan){
  if(q===shared&&(progress||fs.existsSync(path.join(root,'.git'))))throw Error('exact scope requires non-git root without progress.paths');
  if(q!==shared&&path.resolve(root)!==process.cwd())throw Error('unsupported scoped worktree');
- const dir=scope(q),before=await scan(root,dir,outputs);
- runs.set(before,{root,q,outputs,errors:[]});return before;
+ const expected=assignment(root,q,taskId,run,plan);
+ const before=await scan(root,expected.dir,outputs);
+ runs.set(before,{root,q,outputs,expected,errors:[]});return before;
 }
 export async function finish(before,file,attempt,valid){
  const r=runs.get(before);if(!r)return;
  const prefix=file.replace(/\.work-before\.json$/,'.scope-'+attempt);
  try{
   const after=await scan(r.root,scope(r.q),r.outputs);r.after=after;
-  r.task=path.dirname(path.resolve(file));
+  if(path.resolve(file)!==path.join(r.expected.task,r.expected.run+'.work-before.json'))throw Error('wrong run snapshot');
   baseline(path.resolve(file),before);
   r.delta=compare(r.root,scope(r.q),before,after);
   const {violations}=r.delta;
@@ -76,8 +78,9 @@ export async function finish(before,file,attempt,valid){
    const f=path.join(folder,name),st=fs.lstatSync(f);
    if(!st.isFile()||st.size>1024*1024)throw Error('not a bounded regular checkpoint');
    const cp=JSON.parse(fs.readFileSync(f,'utf8'));
-   if(cp.loop_run_id!==run)continue;
-   const errors=guard(before,cp,valid);
+   // A wrong or missing run ID on the assigned file is a failed check.
+   if(cp.loop_run_id!==run && path.resolve(f)!==r.expected.file)continue;
+   const errors=guard(before,f,cp,valid);
    checks.push({name,valid:!errors.length,errors});
   }catch(e){checks.push({name,valid:false,errors:[e.message]})}
  }
@@ -86,19 +89,19 @@ export async function finish(before,file,attempt,valid){
 export function bound(before,q){return q===shared||runs.get(before)?.q===q}
 export function unsafe(before){return !!runs.get(before)?.errors.length}
 export function observed(before,fallback){return runs.get(before)?.after??fallback()}
-export function guard(before,cp,valid){
+export function guard(before,file,cp,valid){
  const r=runs.get(before),errors=[];
  errors.push(...evidenceErrors(cp,valid));
  if(!r)return [...errors,'missing scoped observation context'];
- errors.push(...r.errors);
+ errors.push(...identityErrors(r.expected,file,cp),...r.errors);
  if(!r.after?.complete||!r.delta)errors.push('missing complete post-dispatch baseline');
- else errors.push(...claims(r.root,before.dir,r.task,r.delta,cp,before.outputs));
+ else errors.push(...claims(r.root,before.dir,r.expected.task,r.delta,cp,before.outputs));
  return errors;
 }
 
 export function annotate(plan,queue){
  const dir=scope(queue);
- const instruction='Before returning, in addition to official clock preflight run Node 24 scripts/loop-scope/evidence-preflight.mjs <absolute assigned checkpoint.json> <current run id> using the same run ID as clock preflight. Compare files_changed exactly with computed workspace-relative source delta. Never silently discard a discrepancy. List every changed product separately via artifact_evidence: [{path,sha256}] (raw file SHA256; root runtime limited to this task evidence/). For deleted products use {path,deleted:true,before_fingerprint} from the products baseline. Use nonblank strings for successful checks. Report real regressions separately in risks or blockers; do not relabel unsuccessful checks as successes.';
+ const instruction='Write only the assigned checkpoint file with its exact task_id and checkpoint_id. Set loop_run_id to the current LOOP_RUN_ID. Before returning, in addition to official clock preflight run Node 24 scripts/loop-scope/evidence-preflight.mjs <absolute assigned checkpoint.json> <current run id> using the same run ID as clock preflight. Compare files_changed exactly with computed workspace-relative source delta. Never silently discard a discrepancy. List every changed product separately via artifact_evidence: [{path,sha256}] (raw file SHA256; root runtime limited to this task evidence/). For deleted products use {path,deleted:true,before_fingerprint} from the products baseline. Use nonblank strings for successful checks. Report real regressions separately in risks or blockers; do not relabel unsuccessful checks as successes.';
  plan={...plan,supplemental_instructions:[...new Set([...(plan.supplemental_instructions??[]),instruction])]};
  if(!dir)return plan;
  const note='Only edit project files under '+dir+'/ and assigned task runtime records. Stop for clarification if broader authority is needed. Report exact workspace-relative paths and successful verification evidence.';
