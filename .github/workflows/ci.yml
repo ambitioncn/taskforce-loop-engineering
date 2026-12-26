@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['0.16.38', '0.16.39']
+        version: ['0.16.38', '0.16.39', '0.16.40']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -24,7 +24,7 @@ export function trusted(dir){
 export function identify(message){
  const s=message.replaceAll(process.cwd()+'/projects/','projects/');
  if(/\.\.|\\|%[a-f0-9]{2}|:\/\//i.test(s))return null;
- if(/(?:^|[\s\x60'"(：:，、（\p{Script=Han}])(?:\/|~\/|(?:\.\/)?(?!projects\/)[A-Za-z0-9_.-]+\/)/u.test(s))return null;
+ if(/(?:^|[\s\x60'"(：:，、（\p{Script=Han}])(?:\/|~\/|(?!(?:\.\/)?projects\/)[A-Za-z0-9_.-]+\/)/u.test(s))return null;
  const matches=[...s.matchAll(/(?:^|[\s`'"(：:，、（\p{Script=Han}])(?:\.\/)?(projects\/[A-Za-z0-9][A-Za-z0-9._-]*)(?=\/|$|[\s`'",;:)，。：；、）])/gu)];
  const dirs=new Set(matches.map(m=>m[1]));
  if(dirs.size!==1||matches.length!==s.split('projects/').length-1)return null;

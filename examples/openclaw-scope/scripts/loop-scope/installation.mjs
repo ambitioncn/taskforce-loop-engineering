@@ -13,6 +13,10 @@ const pins = new Map([
   ['0.16.39', {
     core: '38fca39233527fb0b4ccff3844ec0e850115c56137ae7cb3dd8a3aa8e78d61b7',
     cli: '000b5c92a96b9492a73f7862161a4baf7d492a9685e4963e62e8ac0dc6b1200d'
+  }],
+  ['0.16.40', {
+    core: '38fca39233527fb0b4ccff3844ec0e850115c56137ae7cb3dd8a3aa8e78d61b7',
+    cli: '000b5c92a96b9492a73f7862161a4baf7d492a9685e4963e62e8ac0dc6b1200d'
   }]
 ]);
 const progressHash = 'cc90e6f4717062f5708318bd9b3a5a243b61234247a9f0ba67595aabf56942b6';

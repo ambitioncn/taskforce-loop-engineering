@@ -1,6 +1,6 @@
 import {installation} from './installation.mjs';
 import {realpathSync} from 'node:fs';
-// Node 24 synchronous loader. Only the runner subprocess receives --import.
+// Node 24 synchronous loader. Only runner and human notification subprocesses receive --import.
 import {registerHooks} from 'node:module';
 import {createHash} from 'node:crypto';
 const {cli,core,coreHash}=installation();
@@ -21,7 +21,19 @@ registerHooks({load(url,ctx,next){
  const retry='hasBlockingCheckpoints: async () => {';
  edit(retry,retry+'\n              if(scopeExt.unsafe(sourceBefore))return true;');
  const guard='...verificationWaitErrors(checkpoint.verification_wait)];';
- edit(guard,guard+'\n      if(!scopeExt.bound(options.fence.sourceBefore,queue))errors.push("missing project baseline binding");\n      errors.push(...scopeExt.guard(options.fence.sourceBefore,checkpointFile,checkpoint,validVerification));');
+ edit(guard,guard+'\n      if(!scopeExt.bound(options.fence.sourceBefore,queue))errors.push("missing project baseline binding");\n      errors.push(...scopeExt.guard(options.fence.sourceBefore,checkpointFile,checkpoint,validVerification,checkpointRaw.length));');
+ const protocol='review.failed.push(...errors.map(evidence => ({ check: \'checkpoint_submission_protocol\'';
+ edit(protocol,`if (scopeExt.invalidAssignment(errors)) {
+        review.status = 'revise';
+        review.blocked = [];
+      }
+      `+protocol);
+ for (const field of ['materializableDeferredGates', 'settledDeferredGateActions']) {
+   const value = ': '+field+'(checkpoint),';
+   edit(value, ': scopeExt.invalidAssignment(errors) ? [] : '+field+'(checkpoint),');
+ }
+ const parse="checkpoint = JSON.parse(bytes.toString('utf8'));";
+ edit(parse,parse+'\n        if (!scopeExt.gateAllowed(queue,taskId,runtimeDir,checkpointFile,checkpoint,bytes)) continue;');
  for(const [call,before,n] of [['observeWork(work, options.fence.progress, options.fence.sourceBefore)','options.fence.sourceBefore',2],['observeWork(worktree?.path ?? root, options.progress ?? null, sourceBefore)','sourceBefore',1]]){
  edit('await '+call,'await scopeExt.observed('+before+',()=>'+call+')',n);
  }
