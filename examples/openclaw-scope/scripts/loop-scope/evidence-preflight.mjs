@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {assignment,identityErrors} from './assignment.mjs';
+import {assignment,identityErrors,readCheckpoint} from './assignment.mjs';
 import {scan} from './observe.mjs';
 import {baseline,compare,claims} from './changes.mjs';
 import fs from 'node:fs';
@@ -10,9 +10,7 @@ import {evidenceErrors} from './evidence.mjs';
 const [file,run]=process.argv.slice(2);
 try {
  if(!file||!run)throw Error('usage: evidence-preflight.mjs <assigned checkpoint.json> <run-id>');
- const st=fs.lstatSync(file);
- if(!st.isFile()||st.size>1024*1024)throw Error('expected bounded regular checkpoint');
- const cp=JSON.parse(fs.readFileSync(file,'utf8'));
+ const cp=readCheckpoint(file);
 
  const {core,coreHash}=installation();
  const loader=registerHooks({load(url,ctx,next){

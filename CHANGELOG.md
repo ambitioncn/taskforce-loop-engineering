@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.40 - 2026-12-26
+
+- Ship the opt-in [OpenClaw scope example](https://github.com/ambitioncn/taskforce-loop-engineering/tree/v0.16.40/examples/openclaw-scope) with consistent project routing for `./projects/`, relative and absolute paths.
+- Enforce the 1 MiB checkpoint limit during review and prevent mismatched task, run or checkpoint identities from opening human input requests.
+- Verify the extension against npm versions 0.16.38 and 0.16.39 and the packed 0.16.40 release. The default CLI and queue format are unchanged.
+
 ## 0.16.39 - 2026-12-22
 
 - Added opt-in [execution scope review](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.39/REVIEW-HOST.md#pre-execution-scope-opt-in-host-v1) for local-only items. Scope reviews leave formal acceptance and human gates unchanged.

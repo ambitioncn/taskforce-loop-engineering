@@ -88,15 +88,13 @@ test('multiple queues require an unambiguous matching project', t => {
   assert.ok(fs.existsSync(path.join(f.dir(b), 'tasks', f.inbox(b)[0].slice(0, -5), 'amendments/0001.json')));
 });
 
-for (const fault of ['task', 'id', 'filename', 'run', 'missing-run', 'none']) {
-  test('preflight, receipt and formal verdict agree: ' + fault, t => {
-    const f = fixture(t);
+function dispatchFixture(f, fault, source = 'projects/b/README.md') {
     f.write('scripts/loops/openclaw-loop-dispatch.mjs', `
       import fs from 'node:fs';
       import { spawnSync } from 'node:child_process';
       const env = process.env, fault = ${JSON.stringify(fault)};
       const schema = JSON.parse(fs.readFileSync(env.LOOP_DEV_PLAN_FILE)).checkpoint_schema;
-      const source = 'projects/b/README.md';
+      const source = ${JSON.stringify(source)};
       fs.appendFileSync(source, ' changed');
       const cp = {...schema, loop_run_id:env.LOOP_RUN_ID, created_at:new Date().toISOString(), sequence:1,
         status:'ready_for_acceptance', summary:'Updated fixture documentation.', files_changed:[source],
@@ -105,11 +103,27 @@ for (const fault of ['task', 'id', 'filename', 'run', 'missing-run', 'none']) {
       if (fault==='id') cp.checkpoint_id='cp99';
       if (fault==='run') cp.loop_run_id='other';
       if (fault==='missing-run') delete cp.loop_run_id;
+      if (fault.endsWith('-block') || fault==='block') {
+        Object.assign(cp, {status:'needs_human_input', blockers:['Owner to confirm this specific change'], next_action:'Wait for owner'});
+        if (fault==='foreign-block') cp.task_id='other-task';
+        if (fault==='stale-block') cp.loop_run_id='previous-run';
+        if (fault==='otherid-block') cp.checkpoint_id='cp9';
+      }
+      if (fault==='edge' || fault==='over') {
+        cp.details='';
+        cp.details='x'.repeat(1024*1024 + Number(fault==='over') - Buffer.byteLength(JSON.stringify(cp)));
+      }
       const file=env.LOOP_CHECKPOINTS_DIR+'/'+(fault==='filename'?'cp99':schema.checkpoint_id)+'.json';
       fs.writeFileSync(file,JSON.stringify(cp));
       const probe=spawnSync(process.execPath,['scripts/loop-scope/evidence-preflight.mjs',file,env.LOOP_RUN_ID],{encoding:'utf8'});
       fs.writeFileSync(file+'.probe',JSON.stringify({status:probe.status,stderr:probe.stderr}));
     `);
+}
+
+for (const fault of ['task', 'id', 'filename', 'run', 'missing-run', 'none']) {
+  test('preflight, receipt and formal verdict agree: ' + fault, t => {
+    const f = fixture(t);
+    dispatchFixture(f, fault);
     f.enqueue('b');
     const task = path.join(f.dir(b), 'tasks', f.inbox(b)[0].slice(0, -5));
     const result = f.entry('run-background', b, '--json');
@@ -167,3 +181,44 @@ test('Doctor PATH symlink and observation resolve the same npm package', t => {
   f.write('projects/a/README.md', 'changed');
   assert.deepEqual(observe('after', receipt, 'projects/a/README.md').verifiedClaims, ['projects/a/README.md']);
 });
+
+for (const scenario of ['control', 'plain', 'dot', 'absolute', 'edge', 'over',
+  'block', 'foreign-block', 'stale-block', 'otherid-block']) {
+  test('scope and checkpoint boundaries: ' + scenario, t => {
+    const f = fixture(t);
+    dispatchFixture(f, scenario, 'projects/a/README.md');
+    const target = {
+      plain: 'projects/b/README.md',
+      dot: './projects/b/README.md',
+      absolute: path.join(f.root, 'projects/b/README.md')
+    }[scenario];
+    const queue = target ? b : a;
+    const routed = f.route('Use Loop Engineering: Queue this only. Update ' + (target ?? 'projects/a'));
+    checked(routed);
+    assert.equal(JSON.parse(routed.stderr.split('\n')[0]).queue, queue);
+    const task = path.join(f.dir(queue), 'tasks', f.inbox(queue)[0].slice(0, -5));
+    const result = f.entry('run-background', queue, '--json');
+    const file = path.join(task, 'checkpoints/cp1.json');
+    const probe = read(file + '.probe');
+    const receipt = read(path.join(task, fs.readdirSync(task).find(x => x.endsWith('.preflight.json'))));
+    const judgement = read(path.join(task, 'final_judgement.json'));
+    const wait = scenario === 'block';
+    const invalid = scenario === 'over' || scenario.endsWith('-block');
+    if (['edge', 'over'].includes(scenario))
+      assert.equal(fs.statSync(file).size, 1024 * 1024 + Number(invalid));
+    assert.equal(probe.status, target ? 1 : invalid ? 2 : 0, probe.stderr);
+    assert.equal(receipt.checks.length, 1);
+    assert.equal(receipt.checks[0].valid, !target && !invalid);
+    if (target || invalid) {
+      const reason = target ? /out-of-scope/ : scenario === 'over' ? /bounded regular/ : /assignment mismatch/;
+      assert.match(receipt.checks[0].errors.join(), reason);
+      assert.match(JSON.stringify(read(path.join(task, 'reviews', scenario === 'otherid-block' ? 'cp9.json' : 'cp1.json')).failed), reason);
+    }
+    const files = dir => fs.existsSync(dir) ? fs.readdirSync(dir).filter(x => x.endsWith('.json')) : [];
+    const gates = path.join(f.dir(queue), 'human-input/gates');
+    assert.equal(files(gates).length, Number(wait));
+    assert.equal(files(path.join(f.dir(queue), 'waiting')).length, Number(wait));
+    if (wait) assert.equal(read(path.join(gates, files(gates)[0])).status, 'waiting_for_human');
+    assert.equal(judgement.outcome, wait ? 'blocked' : target || invalid ? 'needs_revision' : 'ready_to_apply', result.stderr);
+  });
+}

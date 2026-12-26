@@ -1,4 +1,13 @@
-# Upgrading to Taskforce Loop Engineering 0.16.39
+# Upgrading to Taskforce Loop Engineering 0.16.40
+
+## From 0.16.39
+
+Install `taskforce-loop-engineering@0.16.40`. The default CLI requires no
+state migration. If using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+pause scheduling and drain active workers before replacing its scripts together.
+Back up the wrapper and queues, then follow the extension installation checks.
+Use the updated extension even with an older supported CLI. Check existing
+human waits against their original assignments before resuming scheduling.
 
 ## From 0.16.38
 

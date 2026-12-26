@@ -1,4 +1,5 @@
-import {assignment,identityErrors} from './assignment.mjs';
+import {assignment,identityErrors,readCheckpoint} from './assignment.mjs';
+export {gateAllowed,invalidAssignment} from './assignment.mjs';
 import {baseline,claims,compare,digest,product} from './changes.mjs';
 import {evidenceErrors} from './evidence.mjs';
 import fs from 'node:fs';
@@ -75,9 +76,7 @@ export async function finish(before,file,attempt,valid){
  const run=path.basename(file,'.work-before.json');
  if(fs.existsSync(folder))for(const name of fs.readdirSync(folder).filter(x=>x.endsWith('.json'))){
   try{
-   const f=path.join(folder,name),st=fs.lstatSync(f);
-   if(!st.isFile()||st.size>1024*1024)throw Error('not a bounded regular checkpoint');
-   const cp=JSON.parse(fs.readFileSync(f,'utf8'));
+   const f=path.join(folder,name),cp=readCheckpoint(f);
    // A wrong or missing run ID on the assigned file is a failed check.
    if(cp.loop_run_id!==run && path.resolve(f)!==r.expected.file)continue;
    const errors=guard(before,f,cp,valid);
@@ -89,11 +88,11 @@ export async function finish(before,file,attempt,valid){
 export function bound(before,q){return q===shared||runs.get(before)?.q===q}
 export function unsafe(before){return !!runs.get(before)?.errors.length}
 export function observed(before,fallback){return runs.get(before)?.after??fallback()}
-export function guard(before,file,cp,valid){
+export function guard(before,file,cp,valid,bytes){
  const r=runs.get(before),errors=[];
  errors.push(...evidenceErrors(cp,valid));
  if(!r)return [...errors,'missing scoped observation context'];
- errors.push(...identityErrors(r.expected,file,cp),...r.errors);
+ errors.push(...identityErrors(r.expected,file,cp,bytes),...r.errors);
  if(!r.after?.complete||!r.delta)errors.push('missing complete post-dispatch baseline');
  else errors.push(...claims(r.root,before.dir,r.expected.task,r.delta,cp,before.outputs));
  return errors;

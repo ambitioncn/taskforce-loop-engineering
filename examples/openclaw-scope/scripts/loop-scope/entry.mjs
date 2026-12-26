@@ -25,7 +25,8 @@ async function launchWorker() {
 function inspectRunner(args){return ['run-queue','queue-scheduler-tick'].includes(args[0])}
 function run(args, inspectLock = false) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...(inspectRunner(args) ? ["--import",new URL("./hook.mjs",import.meta.url).href] : []),cli, ...args], {
+    const useHook = inspectRunner(args) || args[0] === 'queue-human-input-notify';
+    const child = spawn(process.execPath, [...(useHook ? ["--import",new URL("./hook.mjs",import.meta.url).href] : []),cli, ...args], {
       cwd: process.cwd(), env: process.env,
       stdio: inspectRunner(args)?['ignore',inspectLock?'pipe':'inherit','inherit',writer]:'inherit'
     });

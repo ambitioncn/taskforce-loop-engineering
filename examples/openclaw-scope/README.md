@@ -1,16 +1,18 @@
 # OpenClaw scoped Loop extension
 
 Standalone Linux example for Node 24 and the published taskforce-loop-engineering
-0.16.38 and 0.16.39 packages. It does not change the default runtime. Content
+0.16.38, 0.16.39 and 0.16.40 packages. It does not change the default runtime. Content
 monitoring is not a sandbox.
 
-Run both CI checks from the repository root. They install the selected npm
-package in a temporary prefix and use mock OpenClaw, systemctl, dispatcher and
-notification commands.
+Run all three CI checks from the repository root. The 0.16.40 check installs
+the CLI and example scripts from a local npm tarball. The other checks use
+the published CLI with the current example scripts. All checks use a temporary
+prefix and mock OpenClaw, systemctl, dispatcher and notification commands.
 
 ```sh
 node examples/openclaw-scope/ci.mjs 0.16.38
 node examples/openclaw-scope/ci.mjs 0.16.39
+node examples/openclaw-scope/ci.mjs 0.16.40
 ```
 
 For deployment, read the [extension notes](scripts/loop-scope/README.md) and
