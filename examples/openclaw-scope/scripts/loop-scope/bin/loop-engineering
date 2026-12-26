@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// Dynamic imports also work inside a workspace with type=commonjs.
+(async () => {
+  const { pathToFileURL } = await import('node:url');
+  const { packageRoot } = await import('../installation.mjs');
+  const cli = packageRoot() + '/bin/loop-engineering.mjs';
+  process.argv[1] = cli;
+  if (['doctor', 'summarize'].includes(process.argv[2])) await import('../doctor-hook.mjs');
+  await import(pathToFileURL(cli));
+})();
