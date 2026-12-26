@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.41 - 2026-12-26
+
+- Document installation consent, user-level scheduling, Dashboard exposure, retained data and rollback in the [Skill security guide](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.41/skills/taskforce-loop-engineering/references/security.md).
+- Add npm integrity and provenance checks, repair a link outside the Skill bundle and clarify that handoff limits preserve project history.
+- Verify packaged documentation and installation safeguards in CI. Register the unchanged CLI and core digests for the optional OpenClaw example. Runtime logic is unchanged.
+
 ## 0.16.40 - 2026-12-26
 
 - Ship the opt-in [OpenClaw scope example](https://github.com/ambitioncn/taskforce-loop-engineering/tree/v0.16.40/examples/openclaw-scope) with consistent project routing for `./projects/`, relative and absolute paths.

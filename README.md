@@ -119,16 +119,16 @@ The npm CLI is licensed under [Apache-2.0](LICENSE). The
 contains instructions and reference documents licensed under
 [MIT-0](https://spdx.org/licenses/MIT-0.html). The CLI is installed separately.
 
-From npm:
+Review the [security guide](skills/taskforce-loop-engineering/references/security.md) for npm provenance, permissions and removal before installing from npm.
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.40
+npm install -g taskforce-loop-engineering@0.16.41
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.40 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.41 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.40
+npm install -g taskforce-loop-engineering@0.16.41
 loop-engineering queue-resume --queue <name>
 ```
 
