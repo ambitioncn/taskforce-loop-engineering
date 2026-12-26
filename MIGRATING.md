@@ -1,4 +1,12 @@
-# Upgrading to Taskforce Loop Engineering 0.16.40
+# Upgrading to Taskforce Loop Engineering 0.16.41
+
+## From 0.16.40
+
+No runtime migration is required. Review the [security guide](skills/taskforce-loop-engineering/references/security.md)
+before installing `taskforce-loop-engineering@0.16.41`. Updating the Skill or
+CLI does not authorize a new scheduler, service or network listener. If using
+the optional OpenClaw scope example, update its version pins from this release
+before switching the CLI and follow the [extension checks](examples/openclaw-scope/README.md).
 
 ## From 0.16.39
 

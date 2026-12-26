@@ -84,6 +84,8 @@ jobs:
       - run: npm run check:adapters
       - run: npm run check:production-trust
       - run: npm run pack:dry
+      - name: Verify packed Skill links, release metadata and installation consent
+        run: node .github/scripts/check-skill-release.mjs
       - name: Install and upgrade the packed release
         run: npm run check:release-install
 
@@ -182,7 +184,7 @@ jobs:
             --slug taskforce-loop-engineering
             --name "Taskforce Loop Engineering"
             --version "$CLAWHUB_VERSION"
-            --changelog "Release $VERSION: https://github.com/$REPO/releases/tag/v$VERSION"
+            --changelog "Release $VERSION https://github.com/$REPO/releases/tag/v$VERSION. Security review note: this Skill contains only Markdown. Explicitly confirmed platform setup schedules recurring user-level queue checks. See references/security.md for permissions, runtime provenance and removal."
             --tags latest
             --source-repo "$REPO" --source-commit "$SHA" --source-ref "v$VERSION"
             --source-path skills/taskforce-loop-engineering)

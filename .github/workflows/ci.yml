@@ -20,6 +20,8 @@ jobs:
       - run: npm run check:adapters
       - run: npm run check:production-trust
       - run: npm run pack:dry
+      - name: Verify packed Skill links, release metadata and installation consent
+        run: node .github/scripts/check-skill-release.mjs
       - name: Install and upgrade the packed release
         run: npm run check:release-install
 
@@ -28,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['0.16.38', '0.16.39', '0.16.40']
+        version: ['0.16.38', '0.16.39', '0.16.40', '0.16.41']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

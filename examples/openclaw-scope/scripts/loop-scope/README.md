@@ -4,7 +4,7 @@
 
 ## 版本与安装
 
-支持 Linux、Node 24 和 npm 全局安装的 0.16.38、0.16.39 和 0.16.40。默认前缀是 `$HOME/.npm-global`。使用其他路径时，在可信的安装、调度、派发及诊断环境中统一设置 `LOOP_SCOPE_NPM_PREFIX` 为 `npm prefix -g` 对应的绝对路径。入口、Doctor、观察工具和预检都从同一前缀加载，并校验版本和三个源码文件的摘要。安装器核对英文或中文原生入口模板，只允许已校验的 CLI 绝对路径变化。
+支持 Linux、Node 24 和 npm 全局安装的 0.16.38、0.16.39、0.16.40 和 0.16.41。默认前缀是 `$HOME/.npm-global`。使用其他路径时，在可信的安装、调度、派发及诊断环境中统一设置 `LOOP_SCOPE_NPM_PREFIX` 为 `npm prefix -g` 对应的绝对路径。入口、Doctor、观察工具和预检都从同一前缀加载，并校验版本和三个源码文件的摘要。安装器核对英文或中文原生入口模板，只允许已校验的 CLI 绝对路径变化。
 
 中英文指令均可用。“只入队”“只排队”“暂不执行”“不立即执行”只阻止本次即时派发，后续调度仍按原队列策略运行。追加或替换时，若指定项目与会话中现有队列不符，或项目路径有歧义，入口会拒绝变更。请先核对任务归属。
 
@@ -17,7 +17,7 @@
 
 ## 验证、升级与回滚
 
-在仓库根目录运行示例首页的三条 CI 命令，覆盖中英文安装、26 项回归、Gate、Doctor 和示例测试。在工作区根目录用本机 Node 24 运行 node scripts/loop-scope/test.mjs。测试在临时目录使用实际 npm CLI 和替身 dispatcher/通知，打印证据目录，不发消息、不接真实业务。使用 TMPDIR 指向工作区时必须放在根 runtime 下。真实 Gate 另用 node scripts/loops/openclaw-loop-gate.mjs --self-test。
+在仓库根目录运行示例首页的四条 CI 命令，覆盖中英文安装、26 项回归、Gate、Doctor 和示例测试。在工作区根目录用本机 Node 24 运行 node scripts/loop-scope/test.mjs。测试在临时目录使用实际 npm CLI 和替身 dispatcher/通知，打印证据目录，不发消息、不接真实业务。使用 TMPDIR 指向工作区时必须放在根 runtime 下。真实 Gate 另用 node scripts/loops/openclaw-loop-gate.mjs --self-test。
 安装前在工作区外设置全新的私有备份目录 `LOOP_BACKUP_DIR`，保存入口及摘要。
 
 ```sh

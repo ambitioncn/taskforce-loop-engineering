@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const version = process.argv[2];
-if (!['0.16.38', '0.16.39', '0.16.40'].includes(version)) throw Error('Specify 0.16.38, 0.16.39 or 0.16.40');
+if (!['0.16.38', '0.16.39', '0.16.40', '0.16.41'].includes(version)) throw Error('Specify 0.16.38, 0.16.39, 0.16.40 or 0.16.41');
 const home = mkdtempSync(path.join(tmpdir(), 'scope-ci-'));
 const prefix = path.join(home, version === '0.16.38' ? '.npm-global' : 'npm prefix');
 const pkg = path.join(prefix, 'lib/node_modules/taskforce-loop-engineering');
@@ -17,7 +17,7 @@ const run = (cwd, ...args) => execFileSync(process.execPath, args, { cwd, env, s
 try {
   let source = fileURLToPath(new URL('./scripts/', import.meta.url));
   let spec = 'taskforce-loop-engineering@' + version;
-  if (version === '0.16.40') {
+  if (version === '0.16.41') {
     const [pack] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', home],
       { cwd: new URL('../../', import.meta.url), encoding: 'utf8' }));
     if (pack.version !== version) throw Error('Wrong candidate version: ' + pack.version);
