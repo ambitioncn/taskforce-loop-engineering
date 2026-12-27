@@ -1521,6 +1521,17 @@ reviews write `missing_evidence`, `evidence_results`, and
 lineage bundles carry those fields forward so custom critics produce actionable
 next-round work instead of a generic failed-critic note.
 
+The risk level of a task added with `enqueue` is inferred from the words in its
+title and body. Deleting or overwriting data, deploying or publishing,
+contacting people, spending money, credentials, account access and stopping
+services are L3; other local code changes are L2; everything else is L1. L2 and
+L3 tasks end in human review instead of completing. This is a hint, not a
+safeguard: it cannot recognize every phrasing, a request that merely mentions
+such an action is gated too, and the review happens after the worker has run.
+For a queue whose every result must be reviewed, set
+`"requiresHumanGate": true` in its config. Tasks routed from chat use
+`risk=model_assessed` and skip this inference.
+
 Live instrumentation and process-control requests are gated even when they are
 local-only. Tasks mentioning tools or actions such as `frida`, `tcpdump`,
 `adb`, `mitmproxy`, `hook`, `spawn`, `attach`, `decrypt`, `pcap`, `su`, `kill`,
