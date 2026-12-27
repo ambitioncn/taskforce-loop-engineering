@@ -159,7 +159,9 @@ test('changed npm bytes stop the runner before queue mutation', t => {
   const prefix = path.join(f.root, 'different prefix');
   const pkg = path.join(prefix, 'lib/node_modules/taskforce-loop-engineering');
   fs.cpSync(path.dirname(path.dirname(installation().cli)), pkg, { recursive: true });
-  for (const name of ['lib/core.mjs', 'bin/loop-engineering.mjs', 'lib/continuation-progress.mjs']) {
+  const files = ['lib/core.mjs', 'bin/loop-engineering.mjs', 'lib/continuation-progress.mjs'];
+  if (fs.existsSync(path.join(pkg, 'lib/task-risk.mjs'))) files.push('lib/task-risk.mjs');
+  for (const name of files) {
     const file = path.join(pkg, name), data = fs.readFileSync(file);
     fs.appendFileSync(file, '\n// changed');
     const result = spawnSync(process.execPath, ['scripts/loops/openclaw-loop.mjs', 'run-once'], {

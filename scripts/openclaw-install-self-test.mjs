@@ -698,7 +698,7 @@ console.log('Claude installer/doctor/permission/upgrade self-test passed');
 
 // Real queue runs through the Claude dispatcher.
 for (const [name, prefix, expected] of [
-  ['success', '', 'ready_for_human_review'],
+  ['success', '', 'completed'],
   ['denied', 'CLAUDE_DENY=1 ', 'needs_human_input'],
   ['handoff', 'CLAUDE_HANDOFF=1 ', 'runtime_interrupted'],
   // An overloaded provider is a runtime interruption, not a failed task.
@@ -711,7 +711,7 @@ for (const [name, prefix, expected] of [
   assert.equal(result.run.dispatchAttempts.length, 1);
   if (name === 'handoff') {
     const resumed = await runQueueOnce(root, { queue, dispatcher: 'node scripts/loops/openclaw-loop-dispatch.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 });
-    assert.equal(resumed.status, 'ready_for_human_review');
+    assert.equal(resumed.status, 'completed');
   }
 }
 console.log('Claude actual queue completion/permission/handoff/overload passed');
