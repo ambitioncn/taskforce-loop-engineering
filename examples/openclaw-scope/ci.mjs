@@ -1,12 +1,24 @@
 // Exercise the installed CLI and generated entry in a disposable home.
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const version = process.argv[2];
-if (!['0.16.38', '0.16.39', '0.16.40', '0.16.41'].includes(version)) throw Error('Specify 0.16.38, 0.16.39, 0.16.40 or 0.16.41');
+const target = process.argv[2];
+const candidate = target === 'candidate';
+const checkout = new URL('../../', import.meta.url);
+const released = JSON.parse(readFileSync(new URL('./scripts/loop-scope/pins.json', import.meta.url), 'utf8'));
+if (!candidate && !Object.hasOwn(released, target)) throw Error('Specify a pinned release or candidate');
+const version = candidate ? JSON.parse(readFileSync(new URL('package.json', checkout), 'utf8')).version : target;
+
+// Pin the candidate to the checkout before packing. Only the disposable example
+// copy receives these values. Published versions always use the shipped pins.
+const digest = name => createHash('sha256').update(readFileSync(new URL(name, checkout))).digest('hex');
+const candidatePins = candidate && {
+  [version]: { core: digest('lib/core.mjs'), cli: digest('bin/loop-engineering.mjs'), taskRisk: digest('lib/task-risk.mjs') }
+};
 const home = mkdtempSync(path.join(tmpdir(), 'scope-ci-'));
 const prefix = path.join(home, version === '0.16.38' ? '.npm-global' : 'npm prefix');
 const pkg = path.join(prefix, 'lib/node_modules/taskforce-loop-engineering');
@@ -17,9 +29,9 @@ const run = (cwd, ...args) => execFileSync(process.execPath, args, { cwd, env, s
 try {
   let source = fileURLToPath(new URL('./scripts/', import.meta.url));
   let spec = 'taskforce-loop-engineering@' + version;
-  if (version === '0.16.41') {
+  if (candidate) {
     const [pack] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', home],
-      { cwd: new URL('../../', import.meta.url), encoding: 'utf8' }));
+      { cwd: checkout, encoding: 'utf8' }));
     if (pack.version !== version) throw Error('Wrong candidate version: ' + pack.version);
     spec = path.join(home, pack.filename);
     source = path.join(pkg, 'examples/openclaw-scope/scripts');
@@ -38,6 +50,12 @@ try {
     run(root, path.join(pkg, 'scripts/openclaw-install.mjs'), '--root', root, '--queue', 'agent-tasks',
       '--openclaw-bin', mock, '--systemctl-bin', '/bin/true', '--language', lang, '--confirm-install', '--json');
     cpSync(path.join(source, 'loop-scope'), path.join(root, 'scripts/loop-scope'), { recursive: true });
+    if (candidate) {
+      const pins = path.join(root, 'scripts/loop-scope/pins.json');
+      if (JSON.stringify(JSON.parse(readFileSync(pins, 'utf8'))) !== JSON.stringify(released))
+        throw Error('Packaged release pins differ from checkout');
+      writeFileSync(pins, JSON.stringify(candidatePins));
+    }
     cpSync(path.join(source, 'loops/observe-scope.mjs'), path.join(root, 'scripts/loops/observe-scope.mjs'));
     // npm may strip executable bits from non-bin files in example directories.
     chmodSync(path.join(root, 'scripts/loop-scope/bin/loop-engineering'), 0o755);
@@ -52,7 +70,7 @@ try {
   run(cwd, 'scripts/loop-scope/doctor-test.mjs');
   run(cwd, '--test', 'scripts/loop-scope/regression-test.mjs');
   run(cwd, 'scripts/loop-scope/test.mjs');
-  console.log('OpenClaw scope compatibility passed on', version);
+  console.log('OpenClaw scope compatibility passed on', target);
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

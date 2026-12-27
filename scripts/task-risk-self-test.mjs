@@ -94,3 +94,13 @@ test('the contract gates by the inferred level, and chat tasks stay model assess
   const chat = await contract('t3', 'Wipe the customer database', { riskAssessment: 'model_assessed' });
   assert.equal(chat.risk_level, 'model_assessed'); assert.equal(chat.requires_human_gate, false);
 });
+
+test('token metrics stay distinct from account credentials and token files', () => {
+  expectLevel('L1', ['Count the tokens', 'Show the number of tokens', 'Explain the token budget', 'Report input tokens']);
+  expectLevel('L3', ['Read account_token', 'Copy the contents of token.txt', 'Show the value of TOKEN', 'Print account tokens']);
+});
+
+test('command and identifier boundaries preserve whole words', () => {
+  expectLevel('L3', ['SQLDeleteUser', 'Remove2FA', 'JWTToken', 'systemctl --user stop nginx', 'truncate table sales.orders']);
+  expectLevel('L1', ['dropdbase', 'sendmailer', 'taskkiller', 'Summarize the latest logs', '解释一下单词表', '在直线上取点', '介绍线上课程']);
+});

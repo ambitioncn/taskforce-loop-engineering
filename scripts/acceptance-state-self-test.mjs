@@ -1161,3 +1161,63 @@ test('delivery receipt follows the current workspace after requeue into a worktr
   await writeFile(path.resolve(root, result.run.worktree.path, 'report.txt'), 'new version');
   assert.equal((await x.refresh()).status, 'ready_for_human_review');
 });
+
+// Run the risk regression corpus through enqueue, dispatch and final acceptance.
+// The fixture only writes a checkpoint, never executes the request text.
+for (const [level, requests] of Object.entries({
+  L3: [
+    'Print the account token', 'Read the contents of tokens.json', 'Read the value of TOKEN',
+    'Run dropdb staging', 'Run taskkill /F /PID 1234', 'Use sendmail to deliver the report',
+    'Run SQLDeleteUser', 'Remove2FA', 'Show JWTToken', 'Call deleteUser',
+    'TRUNCATE TABLE orders', 'TRUNCATE the orders table', 'Run systemctl stop nginx',
+    'Show the user’s access token', 'Reset the admin account', '给客户下单', '检查线上环境'
+  ],
+  L1: ['介绍一下单词的含义', '请总结线上会议纪要', 'List the skills', 'Summarize the latest logs']
+})) {
+  for (const request of requests) test('queue risk ' + level + ': ' + request, async t => {
+    const { root, task, run } = await fixture(t, request);
+    const result = await run('');
+    const contract = await json(path.join(access(root, task.id).dir, 'task_contract.json'));
+    assert.equal(contract.risk_level, level);
+    assert.equal(contract.requires_human_gate, level === 'L3');
+    assert.equal(result.status, level === 'L3' ? 'ready_for_human_review' : 'completed');
+  });
+}
+
+for (const [request, label] of [['List the skills', 'kill'], ['Send a report', 'send']]) {
+  for (const version of ['ccce421', '0.16.41']) {
+    for (const edit of ['none', 'reasons', 'level', 'gate', 'constraints']) {
+      test(`risk approval from ${version}: ${request}, edit=${edit}`, async t => {
+        const { root, task, run } = await fixture(t, request);
+        const x = access(root, task.id);
+        const result = await run('', {
+          riskLevel: 'L3', riskReasons: ['matched high-risk action keyword: ' + label]
+        });
+        assert.equal(result.status, 'ready_for_human_review');
+        await x.approve();
+        // Replay a no-delivery approval in the same format as the pre-digest runner.
+        if (version === 'ccce421') {
+          const done = await json(path.join(root, 'runtime/loops/q/done', task.id + '.json'));
+          const runFile = path.join(root, done.runPath);
+          const { path: file, generatedBy, outcome, requiresHumanGate, reasons, nextActions } =
+            (await json(runFile)).finalJudgement;
+          await update(runFile, { finalJudgement: { path: file, generatedBy, outcome, requiresHumanGate, reasons, nextActions } });
+          await update(x.judge, { evidence_digest: undefined });
+          await update(path.join(x.dir, 'human_review_decision.json'), { evidence_digest: undefined, run_path: undefined });
+        }
+        const file = path.join(x.dir, 'task_contract.json');
+        if (edit === 'reasons') await update(file, { risk_reasons: ['no gate'] });
+        if (edit === 'level') await update(file, { risk_level: 'L1' });
+        if (edit === 'gate') await update(file, { requires_human_gate: false });
+        if (edit === 'constraints') {
+          const { constraints } = await json(file);
+          constraints.allowed_actions.push('something_new');
+          await update(file, { constraints });
+        }
+        const expected = edit === 'none' ? 'completed' : 'ready_for_human_review';
+        assert.equal((await x.refresh()).status, expected);
+        assert.equal((await x.refresh()).status, expected);
+      });
+    }
+  }
+}
