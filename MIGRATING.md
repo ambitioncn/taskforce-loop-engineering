@@ -1,4 +1,15 @@
-# Upgrading to Taskforce Loop Engineering 0.16.41
+# Upgrading to Taskforce Loop Engineering 0.16.42
+
+## From 0.16.41
+
+No state migration is required. Install `taskforce-loop-engineering@0.16.42`.
+Existing contracts, approvals and held tasks are kept. Tasks added with
+`enqueue` that run after the upgrade are assessed by the new risk rules, so
+some that used to complete now wait for human review, and some that were held
+for an unrelated word now complete. Set `"requiresHumanGate": true` in the
+config of any queue whose every result must be reviewed. If using the optional
+[OpenClaw scope example](examples/openclaw-scope/README.md), update its scripts
+together with `pins.json` from this release before switching the CLI.
 
 ## From 0.16.40
 
