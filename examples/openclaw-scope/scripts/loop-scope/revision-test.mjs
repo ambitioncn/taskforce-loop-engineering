@@ -92,6 +92,32 @@ try {
   await tick();
   await tick();
   assert.equal(count, 1);
+
+  // A task with damaged records is stopped and the next one still proceeds.
+  const names = ['a-damaged', 'b-healthy'];
+  for (const id of names) {
+    put(dir + 'failed/' + id + '.json', { ...t, id });
+    put(dir + 'tasks/' + id + '/final_judgement.json', { ...j, task_id: id });
+    put(dir + 'tasks/' + id + '/revision_request.json', { ...r, task_id: id });
+  }
+  const revised = [];
+  api.queueRevisionNext = async (_root, _q, id) => revised.push(id);
+  await reconcile(q, names.map((id) => id + '.json'), false, 'policy.json', api);
+  fs.writeFileSync(dir + 'tasks/a-damaged/final_judgement.json', '{bad');
+  Date.now = () => now + 240000;
+  await tick();
+  assert.deepEqual(revised, ['b-healthy']);
+  await tick();
+  assert.deepEqual(revised, ['b-healthy']);
+  // Damage found while enrolling does not stop later tasks either.
+  await reconcile(q, names.map((id) => id + '.json'), false, 'policy.json', api);
+  const enrolled = JSON.parse(fs.readFileSync(registry + '/' + q + '.revisions-v1'));
+  assert.deepEqual(Object.keys(enrolled), ['b-healthy.json']);
+  // An unreadable task could be an existing revision: never risk a duplicate.
+  Date.now = () => now + 480000;
+  fs.writeFileSync(dir + 'failed/unrelated.json', '{bad');
+  await assert.rejects(tick(), /unreadable revision input .*unrelated\.json/);
+  assert.deepEqual(revised, ['b-healthy']);
 } finally {
   process.chdir(cwd);
   fs.rmSync(root, { recursive: true, force: true });

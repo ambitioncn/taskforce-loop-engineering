@@ -69,6 +69,14 @@ for (const [name, { dir }] of Object.entries(reg)) {
     q,
   );
   const b = a.binding(q, 'task', true);
+  // project-plan writes the same items under `tasks`.
+  const backlog = 'runtime/loops/projects/' + name + '/backlog/test.json',
+    saved = fs.readFileSync(backlog);
+  write(backlog, { tasks: JSON.parse(saved).items });
+  assert.deepEqual(a.binding(q, 'task'), b);
+  write(backlog, {});
+  assert.throws(() => a.binding(q, 'task'), /invalid backlog/);
+  fs.writeFileSync(backlog, saved);
   assert.equal(b.work, a.location(q, 'task'));
   assert.throws(() => a.binding(q, '../task'));
   const folder = a.base + q + '/tasks/task';
@@ -101,6 +109,17 @@ for (const [name, { dir }] of Object.entries(reg)) {
 }
 assert.throws(() => a.identify('项目 alpha projects/beta'));
 assert.throws(() => a.identify('projects/alpha/../beta'));
+// Drift in one project stops that project, not ordinary queues or its siblings.
+const alpha = a.key('projects/alpha'),
+  beta = a.key('projects/beta');
+fs.appendFileSync('configs/loops/projects/alpha.json', '\n');
+assert.throws(() => a.project(alpha), /project policy drift: alpha/);
+assert.throws(() => a.identify('项目 alpha'), /project policy drift/);
+assert.equal(a.registered(alpha), true);
+assert.equal(a.project(beta).name, 'beta');
+assert.equal(a.project(a.shared), undefined);
+assert.equal(a.identify('summarize the notes'), null);
+assert.equal(a.identify('项目 beta'), 'projects/beta');
 console.log(
   'two nested repos: routing, binding, delta, escape, task, control guards passed',
 );

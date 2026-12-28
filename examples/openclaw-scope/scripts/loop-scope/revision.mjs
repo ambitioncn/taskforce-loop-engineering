@@ -6,7 +6,11 @@ import { atomic, base, registry } from './router.mjs';
 const read = (f) => {
   if (fs.realpathSync(f) !== path.resolve(f) || !fs.lstatSync(f).isFile())
     throw Error('unsafe revision input');
-  return JSON.parse(fs.readFileSync(f));
+  try {
+    return JSON.parse(fs.readFileSync(f));
+  } catch (e) {
+    throw Error('unreadable revision input ' + f + ': ' + e.message);
+  }
 };
 const list = (d) =>
   fs.existsSync(d)
@@ -77,9 +81,25 @@ export async function reconcile(q, before, scheduled, config, api) {
     )
       return t;
   };
+  // One task's damaged records stop that task only, never the ones after it.
+  const loadOrStop = (n) => {
+    try {
+      return load(n);
+    } catch (e) {
+      console.error(
+        JSON.stringify({
+          queue: q,
+          revisionOf: n.slice(0, -5),
+          status: 'revision_stopped',
+          reasons: [e.message],
+        }),
+      );
+      return null;
+    }
+  };
   for (const n of before) {
     if (!fs.existsSync(dir + 'failed/' + n) || pending[n]) continue;
-    const t = load(n);
+    const t = loadOrStop(n);
     if (!t) continue;
     const round = t.revisionRound ?? 0;
     if (
@@ -118,7 +138,12 @@ export async function reconcile(q, before, scheduled, config, api) {
   }
   for (const [n, x] of Object.entries(pending)) {
     if (x.due > Date.now() || !/^\w[\w.-]*\.json$/.test(n)) continue;
-    const t = fs.existsSync(dir + 'failed/' + n) && load(n);
+    const t = fs.existsSync(dir + 'failed/' + n) && loadOrStop(n);
+    if (t === null) {
+      delete pending[n];
+      atomic(file, pending);
+      continue;
+    }
     if (
       t &&
       t.runPath === x.run &&

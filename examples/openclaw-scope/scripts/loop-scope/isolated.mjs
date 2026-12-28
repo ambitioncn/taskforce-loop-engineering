@@ -19,66 +19,76 @@ const root = process.cwd(),
 const check = (ok, msg) => {
   if (!ok) throw Error(msg);
 };
-function records() {
+// Registered names and queues only. Each project's own policy is validated when
+// that project is used, so drift in one does not stop the other queues.
+function registrations() {
   if (!fs.existsSync('configs/isolated-projects.json')) return [];
   const seen = new Set();
   return Object.entries(read('configs/isolated-projects.json')).map(
-    ([name, { dir, head, specHash, fixtureHash }]) => {
-      const q = native.key(dir);
-      check(
-        /^[a-z0-9][a-z0-9_-]*$/.test(name) &&
-          /^[a-f0-9]{40}$/.test(head) &&
-          !seen.has(q) &&
-          native.scope(q) === dir,
-        'invalid registry',
-      );
+    ([name, entry]) => {
+      check(typeof entry?.dir === 'string', 'invalid registry');
+      const q = native.key(entry.dir);
+      check(!seen.has(q), 'invalid registry');
       seen.add(q);
-      const file = 'configs/loops/projects/' + name + '.json',
-        raw = fs.readFileSync(file);
-      check(
-        fs.realpathSync(file) === path.resolve(file) &&
-          createHash('sha256').update(raw).digest('hex') === specHash,
-        'project policy drift',
-      );
-      const spec = JSON.parse(raw),
-        backlog = spec.backlogSource;
-      check(
-        path.dirname(backlog) ===
-          'runtime/loops/projects/' + name + '/backlog' &&
-          fs.realpathSync(backlog) === path.resolve(backlog),
-        'invalid backlog path',
-      );
-      check(
-        spec.project === name &&
-          spec.itemReview === 'required' &&
-          spec.queues.length === 1 &&
-          spec.queues[0].queue === q &&
-          spec.queues[0].kind === 'code' &&
-          spec.queues[0].autostart === true &&
-          spec.checks.length === 1 &&
-          spec.checks[0] === 'npm test',
-        'invalid project policy',
-      );
-      if (fixtureHash !== undefined)
-        check(
-          typeof fixtureHash === 'string' && /^[a-f0-9]{64}$/.test(fixtureHash),
-          'invalid fixture pin',
-        );
-      return {
-        name,
-        dir,
-        head,
-        q,
-        backlog,
-        specHash,
-        ...(fixtureHash ? { fixtureHash } : {}),
-      };
+      return { name, q, ...entry, dir: entry.dir };
     },
   );
 }
-export const project = (q) => records().find((p) => p.q === q);
+function validate({ name, q, dir, head, specHash, fixtureHash }) {
+  check(
+    /^[a-z0-9][a-z0-9_-]*$/.test(name) &&
+      /^[a-f0-9]{40}$/.test(head) &&
+      native.scope(q) === dir,
+    'invalid registry',
+  );
+  const file = 'configs/loops/projects/' + name + '.json',
+    raw = fs.readFileSync(file);
+  check(
+    fs.realpathSync(file) === path.resolve(file) &&
+      createHash('sha256').update(raw).digest('hex') === specHash,
+    'project policy drift: ' + name,
+  );
+  const spec = JSON.parse(raw),
+    backlog = spec.backlogSource;
+  check(
+    path.dirname(backlog) === 'runtime/loops/projects/' + name + '/backlog' &&
+      fs.realpathSync(backlog) === path.resolve(backlog),
+    'invalid backlog path',
+  );
+  check(
+    spec.project === name &&
+      spec.itemReview === 'required' &&
+      spec.queues.length === 1 &&
+      spec.queues[0].queue === q &&
+      spec.queues[0].kind === 'code' &&
+      spec.queues[0].autostart === true &&
+      spec.checks.length === 1 &&
+      spec.checks[0] === 'npm test',
+    'invalid project policy',
+  );
+  if (fixtureHash !== undefined)
+    check(
+      typeof fixtureHash === 'string' && /^[a-f0-9]{64}$/.test(fixtureHash),
+      'invalid fixture pin',
+    );
+  return {
+    name,
+    dir,
+    head,
+    q,
+    backlog,
+    specHash,
+    ...(fixtureHash ? { fixtureHash } : {}),
+  };
+}
+// Whether the queue belongs to a registered project, valid or not.
+export const registered = (q) => registrations().some((p) => p.q === q);
+export function project(q) {
+  const entry = registrations().find((p) => p.q === q);
+  return entry && validate(entry);
+}
 function resolve(m, relay) {
-  const all = records(),
+  const all = registrations(),
     dir = native.identify(m);
   const names = [
     ...m.matchAll(
@@ -91,7 +101,8 @@ function resolve(m, relay) {
         all.some((p) => p.name === x[1].toLowerCase()),
     )
     .map((x) => x[1].toLowerCase());
-  const p = all.find((p) => names.includes(p.name) || dir === p.dir);
+  const found = all.find((p) => names.includes(p.name) || dir === p.dir),
+    p = found && validate(found);
   const paths = [...m.matchAll(/projects\/([a-zA-Z0-9._-]+)/g)].map(
     (x) => 'projects/' + x[1],
   );
@@ -167,6 +178,13 @@ export function location(q, id) {
     id.toLowerCase().slice(0, 80),
   );
 }
+// project-plan writes `tasks`; hand-written backlogs may use `items`.
+function backlogItems(file) {
+  const backlog = JSON.parse(fs.readFileSync(file)),
+    items = backlog.items ?? backlog.tasks;
+  check(Array.isArray(items), 'invalid backlog');
+  return items;
+}
 export function binding(q, id, create = false) {
   const p = project(q);
   if (!p) return null;
@@ -206,7 +224,7 @@ export function binding(q, id, create = false) {
   check(
     item &&
       (!t.itemReview || t.itemReview.item === item) &&
-      JSON.parse(fs.readFileSync(p.backlog)).items.some(
+      backlogItems(p.backlog).some(
         (i) =>
           i.id === item &&
           i.scope === 'local_only' &&

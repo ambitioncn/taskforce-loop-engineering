@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, closeSync, readdirSync } from 'node:fs';
 import {installation} from './installation.mjs';
 import {identify,key,shared,choose,routeControls,remember,config,scope,lock,conflict,queues} from './isolated.mjs';
-import {project} from './isolated.mjs';
+import {registered} from './isolated.mjs';
 const {cli,core}=installation();
 const {classifyLoopMessage}=await import(core);
 let queue=shared, writer=null;
@@ -123,7 +123,7 @@ if (command === 'route') {
     process.exit(0);
   }
   const runCode = routeCode;
-  if(project(queue))process.exit(routeCode);
+  if(registered(queue))process.exit(routeCode);
   const humanNotifyCode = await run(['queue-human-input-notify', '--queue', queue, '--notify-command', 'node scripts/loops/openclaw-loop-notify.mjs']);
   const terminalNotifyCode = await run(['queue-terminal-notify', '--queue', queue, '--notify-command', 'node scripts/loops/openclaw-loop-notify.mjs']);
   process.exitCode = routeCode || runCode || humanNotifyCode || terminalNotifyCode;
@@ -142,17 +142,17 @@ if (command === 'route') {
         console.log(JSON.stringify({queue,status:'scope_busy',processed:false}));
         if(!scheduled)code=2;
       }else{
-        const args=[scheduled?'queue-scheduler-tick':'run-queue','--config',config(queue),...(project(queue)?[]:['--progress-notify-command','node scripts/loops/openclaw-loop-notify.mjs'])];
-        if(scheduled&&!project(queue)){try{await reconcile(queue,[],true,args[2],await import(core))}catch(e){console.error(queue,e.message);code=1}}
-        const before=project(queue)?[]:snapshot(queue);
+        const args=[scheduled?'queue-scheduler-tick':'run-queue','--config',config(queue),...(registered(queue)?[]:['--progress-notify-command','node scripts/loops/openclaw-loop-notify.mjs'])];
+        if(scheduled&&!registered(queue)){try{await reconcile(queue,[],true,args[2],await import(core))}catch(e){console.error(queue,e.message);code=1}}
+        const before=registered(queue)?[]:snapshot(queue);
         const result=background?await runWhenUnlocked(args):await run([...args,...rest]);
-        if(!project(queue))await reconcile(queue,before,false,args[2],await import(core));
+        if(!registered(queue))await reconcile(queue,before,false,args[2],await import(core));
         code ||= result;
       }
     }catch(e){console.error(queue,e.message);code=1}
     finally{if(writer!==null)closeSync(writer);writer=null}
     if(!queues().includes(queue))throw Error('unknown queue');
-    if(project(queue))continue;
+    if(registered(queue))continue;
     for(const kind of ['human-input','terminal']){
       const result=await run(['queue-'+kind+'-notify','--queue',queue,'--notify-command','node scripts/loops/openclaw-loop-notify.mjs']);
       code ||= result;

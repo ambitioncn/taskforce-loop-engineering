@@ -59,7 +59,12 @@ self-contained two-repository setup. Keep the following inputs private:
   bytes) and optionally `fixtureHash` (SHA-256 of the manifest bytes).
 - `configs/loops/projects/<name>.json` requires item review, one autostart
   code queue matching the derived scope, and `npm test` as its sole check.
-  The active item must be local-only and forbid external actions.
+  The active item must be local-only and forbid external actions. Backlog
+  items may be listed under `items` or, as `project-plan` writes them, `tasks`.
+
+Each registered project is validated when it is used. Drift in one project's
+specification stops that project until its `specHash` is reviewed; ordinary
+queues and other registered projects continue.
 
 Use the project scheduler for registered work; the wrapper skips its ordinary
 notification pass for those queues. Check source changes relative to the
@@ -77,7 +82,10 @@ hidden metadata but still validates explicit IDs.
 for executable examples. Run the verification command printed in the plan
 from the assigned worktree. The helper refuses existing destination roots,
 checks pins, runs npm in offline mode with a 180-second timeout and cleans up
-its temporary roots. Only use trusted tests: they inherit the environment;
+its temporary roots. Symbolic and hard links are refused, so a whole
+`node_modules` tree fails on the links npm creates in `node_modules/.bin`.
+List the package directories and files the test needs, and call tools by their
+script path instead. Only use trusted tests: they inherit the environment;
 npm offline mode does not block arbitrary network or file access.
 
 ## Ordinary task revisions
@@ -88,4 +96,7 @@ uses its revision module modification time as the enrollment cutoff. Scheduled
 ticks defer while paused, busy or waiting, apply exponential delay, and ask
 the native planner before enqueueing a child. The limit is the lower of three
 and maxRevisionRounds. Human gates, project items and runtime retries are
-excluded. The wrapper does not sweep historical failures or modify timers.
+excluded. A task whose own records are damaged is reported and skipped. An
+unreadable task file elsewhere in the queue stops revisions until it is
+repaired, because it could be an existing revision. The wrapper does not sweep
+historical failures or modify timers.

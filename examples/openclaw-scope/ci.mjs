@@ -102,7 +102,12 @@ try {
   symlinkSync(path.join(cwd, 'scripts/loop-scope/bin/loop-engineering'), path.join(shim, 'loop-engineering'));
   env.PATH = shim + path.delimiter + env.PATH;
   run(cwd, 'scripts/loop-scope/doctor-test.mjs');
-  for (const suite of ['isolated', 'offline', 'revision']) run(cwd, 'scripts/loop-scope/' + suite + '-test.mjs');
+  for (const suite of ['isolated', 'offline', 'revision']) {
+    // A replayed older release predates these suites. Decide from its checkout,
+    // so a new release that fails to pack one still stops here.
+    if (release && !existsSync(new URL(scope + suite + '-test.mjs', checkout))) continue;
+    run(cwd, 'scripts/loop-scope/' + suite + '-test.mjs');
+  }
   run(cwd, '--test', 'scripts/loop-scope/regression-test.mjs');
   run(cwd, 'scripts/loop-scope/test.mjs');
   console.log('OpenClaw scope compatibility passed on', target);
