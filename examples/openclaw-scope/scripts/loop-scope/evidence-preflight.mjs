@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {assignment,identityErrors,readCheckpoint} from './assignment.mjs';
-import {scan} from './observe.mjs';
+import {scan,verifyRoots} from './observe.mjs';
 import {baseline,compare,claims} from './changes.mjs';
 import fs from 'node:fs';
 import {registerHooks} from 'node:module';
@@ -26,12 +26,13 @@ try {
  const expected=assignment(root,q,id,run,plan);
  const identity=identityErrors(expected,full,cp);
  if(identity.length)throw Error(identity.join('; '));
- const {dir}=expected;
+
  const errors=evidenceErrors(cp,validVerification);
  const before=baseline(path.join(task,run+'.work-before.json'));
- const delta=compare(root,dir,before,await scan(root,dir,before.outputs),{legacyReadOnly:true});
+ const work=await verifyRoots(before,q,id),dir=before.binding?null:expected.dir;
+ const delta=compare(work,dir,before,await scan(work,dir,before.outputs),{legacyReadOnly:!before.binding});
  if(delta.violations.length)errors.push('out-of-scope changes: '+JSON.stringify(delta.violations.slice(0,12)));
- errors.push(...claims(root,dir,task,delta,cp,before.outputs));
+ errors.push(...claims(work,dir,task,delta,cp,before.outputs));
  console.log(JSON.stringify({checked:1,run,ok:!errors.length,files_changed:delta.files_changed,productChanges:delta.products?.length??null,productDelta:delta.products?delta.productDelta:null,coverage:delta.products?"source+products":"legacy source only; no before inventory for products",errors}));
  if(errors.length)process.exitCode=1;
 }catch(e){console.error(e.message);process.exitCode=2}

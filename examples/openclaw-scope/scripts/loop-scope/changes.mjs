@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 const hash=buf=>createHash('sha256').update(buf).digest('hex');
-export const digest=files=>hash(JSON.stringify(Object.entries(files).sort(([a],[b])=>a.localeCompare(b))));
+export const digest=files=>hash(JSON.stringify(Object.entries(files).sort(([a],[b])=>a.localeCompare(b,'zh-CN'))));
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const under=(p,d)=>p.startsWith(d+path.sep);
 const diff=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>a[k]!==b[k]).sort();
@@ -68,7 +68,7 @@ export function claims(root,dir,task,delta,cp,outputs=[]){
    try{
     if(!exact(n)||seen.has(n)||!product(n,explicit))throw Error('invalid path, duplicate or SHA256');
     seen.add(n);
-    const p=path.resolve(root,n);
+    const p=path.resolve(n.startsWith('runtime/')?process.cwd():root,n);
     if(n.startsWith('runtime/')?!under(p,path.join(task,'evidence')):!under(p,allowed))throw Error('out-of-scope');
     const change=required.get(n);
     if(item.deleted===true){

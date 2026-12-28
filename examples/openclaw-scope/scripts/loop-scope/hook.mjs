@@ -10,6 +10,8 @@ registerHooks({load(url,ctx,next){
  if(createHash('sha256').update(mod.source).digest('hex')!==coreHash)throw Error('Loop core changed');
  let s=Buffer.from(mod.source).toString();
  function edit(a,b,n=1){if(s.split(a).length!==n+1)throw Error('Loop adapter drift: '+a);s=s.replaceAll(a,()=>b)}
+ const prep='worktree = await prepareWorktree(root, queue, task, runId, options.worktree);';
+ edit(prep,'scopeExt.binding(queue,task.id,true);'+prep);
  const merge="plan = await mergeLiveAmendments(root, queue, task.id, plan, 'supplemental_instructions');";
  edit(merge,merge+"\n  plan=scopeExt.annotate(plan,queue);");
  edit('sourceBefore = await observeWork(workRoot, options.progress ?? null, null, outputs);',

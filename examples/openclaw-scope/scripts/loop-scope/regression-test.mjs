@@ -16,7 +16,7 @@ function checked(result) {
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'routing-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const dir of ['scripts', 'configs']) fs.cpSync(dir, path.join(root, dir), { recursive: true });
+  for (const dir of ['scripts', 'configs']) fs.cpSync(dir, path.join(root, dir), { recursive: true, filter: f => path.basename(f) !== 'isolated-projects.json' });
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
   for (const dir of ['projects/a', 'projects/b']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
