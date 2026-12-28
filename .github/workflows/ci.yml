@@ -38,3 +38,19 @@ jobs:
           node-version: 24
       - name: Scoped routing, checkpoint preflight and Doctor
         run: node examples/openclaw-scope/ci.mjs "${{ matrix.version }}"
+      - name: Check the unmodified release archive and reject missing or stale pins
+        if: matrix.version == 'candidate'
+        run: node .github/scripts/check-scope-release.mjs
+      - name: Check out the original 0.16.41 release with embedded pins
+        if: matrix.version == '0.16.41'
+        uses: actions/checkout@v4
+        with:
+          ref: 30a1d19c834f35683318f7093e0025b755b084b6
+          path: legacy-release
+      - name: Rehearse a release retry with the current verifier
+        if: matrix.version == '0.16.41'
+        working-directory: legacy-release
+        run: |
+          archive=$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")
+          git -C .. show "$GITHUB_WORKFLOW_SHA:examples/openclaw-scope/ci.mjs" > "$RUNNER_TEMP/verify-scope.mjs"
+          node "$RUNNER_TEMP/verify-scope.mjs" release "$RUNNER_TEMP/$archive"

@@ -108,6 +108,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Verify the exact npm archive with its bundled OpenClaw pins
+        run: |
+          set -euo pipefail
+          file=$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")
+          archive="$RUNNER_TEMP/$file"
+          # Use the workflow revision's verifier even when replaying an older tag.
+          git show "$GITHUB_WORKFLOW_SHA:examples/openclaw-scope/ci.mjs" > "$RUNNER_TEMP/verify-scope.mjs"
+          node "$RUNNER_TEMP/verify-scope.mjs" release "$archive"
+          echo "NPM_ARCHIVE=$archive" >> "$GITHUB_ENV"
+
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="$VERSION" '
@@ -157,9 +167,9 @@ jobs:
             echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > "$HOME/.npmrc"
           fi
           if [ "$DRY_RUN" = "true" ]; then
-            npm publish --dry-run --access public
+            npm publish "$NPM_ARCHIVE" --dry-run --access public
           else
-            npm publish --provenance --access public
+            npm publish "$NPM_ARCHIVE" --provenance --access public
           fi
 
       - name: ClawHub
