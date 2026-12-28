@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.43 - 2026-12-28
+
+- The optional [OpenClaw scope example](https://github.com/ambitioncn/taskforce-loop-engineering/tree/v0.16.43/examples/openclaw-scope) can run registered nested Git projects in worktrees pinned to a reviewed commit. Drift in one project stops that project only.
+- It can verify those projects with digest-pinned temporary offline npm inputs, and schedule a bounded number of delayed revisions for eligible conversation tasks when `revisionPolicy` is enabled. Offline mode is not a sandbox.
+- File digests in the example no longer depend on the system locale. Finish outstanding runs before updating its scripts.
+- The default CLI, runtime and queue format are unchanged.
+
 ## 0.16.42 - 2026-12-28
 
 - The risk check on directly enqueued tasks matches whole words and their inflections instead of any substring. "List the skills" is no longer read as "kill", nor "latest logs" as "test".

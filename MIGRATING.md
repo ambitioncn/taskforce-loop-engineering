@@ -1,4 +1,13 @@
-# Upgrading to Taskforce Loop Engineering 0.16.42
+# Upgrading to Taskforce Loop Engineering 0.16.43
+
+## From 0.16.42
+
+Install `taskforce-loop-engineering@0.16.43`. The default CLI requires no state
+migration. If using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+pause scheduling and let active workers finish before replacing its scripts and
+`pins.json` together: the file digest order changed, so evidence from a run
+that spans the update can fail its check. Nested Git repositories under
+`projects/` must be registered before their queues can run.
 
 ## From 0.16.41
 
