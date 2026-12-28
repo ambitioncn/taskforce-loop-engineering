@@ -7,6 +7,28 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {setImmediate as yieldIO} from 'node:timers/promises';
 import {scope,shared,atomic} from './router.mjs';
+import {binding,project,location,verification} from './isolated.mjs';
+export {binding};
+async function control(live){
+ const s=await scan(process.cwd(),null), result=[s.digest,s.auxDigest];
+ if(fs.lstatSync(path.join(live.work,'runtime'),{throwIfNoEntry:false}))throw Error('runtime evidence belongs in control root');
+ for(const queue of fs.readdirSync('runtime/loops').sort()){
+  const base=path.resolve('runtime/loops',queue,'worktrees');if(!fs.existsSync(base))continue;
+  if(fs.realpathSync(base)!==base)throw Error('unsafe worktrees directory');
+  for(const item of fs.readdirSync(base).sort()){
+   const other=path.join(base,item);if(other===live.work)continue;
+   if(fs.realpathSync(other)!==other||!fs.statSync(other).isDirectory())throw Error('invalid sibling worktree');
+   const r=await scan(other,null);result.push([other,r.digest,r.auxDigest]);
+  }
+ }
+ return result;
+}
+export async function verifyRoots(before,q,id){
+ const live=binding(q,id);
+ if(JSON.stringify(live)!==JSON.stringify(before.binding??null))throw Error('worktree binding mismatch');
+ if(live&&JSON.stringify(before.control)!==JSON.stringify(await control(live)))throw Error('control root changed outside worktree');
+ return live?.work??process.cwd();
+}
 const runs=new WeakMap(), sha=()=>createHash('sha256');
 const inside=(p,dir)=>p.startsWith(dir+path.sep);
 const stable=(a,b)=>['dev','ino','size','ctimeNs','mtimeNs','mode'].every(k=>a[k]===b[k]);
@@ -54,19 +76,22 @@ export async function scan(root,dir,outputs=[]){
 }
 export async function begin(root,q,progress,outputs,taskId,run,plan){
  if(q===shared&&(progress||fs.existsSync(path.join(root,'.git'))))throw Error('exact scope requires non-git root without progress.paths');
- if(q!==shared&&path.resolve(root)!==process.cwd())throw Error('unsupported scoped worktree');
- const expected=assignment(root,q,taskId,run,plan);
- const before=await scan(root,expected.dir,outputs);
+ const live=binding(q,taskId);
+ if(q!==shared&&path.resolve(root)!==(live?.work??process.cwd()))throw Error('unsupported scoped worktree');
+ const expected=assignment(process.cwd(),q,taskId,run,plan);
+ const before=await scan(root,live?null:expected.dir,outputs);
+ if(live){before.binding=live;before.control=await control(live)}
  runs.set(before,{root,q,outputs,expected,errors:[]});return before;
 }
 export async function finish(before,file,attempt,valid){
  const r=runs.get(before);if(!r)return;
  const prefix=file.replace(/\.work-before\.json$/,'.scope-'+attempt);
  try{
-  const after=await scan(r.root,scope(r.q),r.outputs);r.after=after;
+  await verifyRoots(before,r.q,r.expected.taskId);
+  const after=await scan(r.root,before.dir,r.outputs);r.after=after;
   if(path.resolve(file)!==path.join(r.expected.task,r.expected.run+'.work-before.json'))throw Error('wrong run snapshot');
   baseline(path.resolve(file),before);
-  r.delta=compare(r.root,scope(r.q),before,after);
+  r.delta=compare(r.root,before.dir,before,after);
   const {violations}=r.delta;
   if(violations.length)r.errors.push('out-of-scope changes: '+JSON.stringify(violations.slice(0,12)));
   atomic(prefix+'.after.json',after);
@@ -103,6 +128,8 @@ export function annotate(plan,queue){
  const instruction='Write only the assigned checkpoint file with its exact task_id and checkpoint_id. Set loop_run_id to the current LOOP_RUN_ID. Before returning, in addition to official clock preflight run Node 24 scripts/loop-scope/evidence-preflight.mjs <absolute assigned checkpoint.json> <current run id> using the same run ID as clock preflight. Compare files_changed exactly with computed workspace-relative source delta. Never silently discard a discrepancy. List every changed product separately via artifact_evidence: [{path,sha256}] (raw file SHA256; root runtime limited to this task evidence/). For deleted products use {path,deleted:true,before_fingerprint} from the products baseline. Use nonblank strings for successful checks. Report real regressions separately in risks or blockers; do not relabel unsuccessful checks as successes.';
  plan={...plan,supplemental_instructions:[...new Set([...(plan.supplemental_instructions??[]),instruction])]};
  if(!dir)return plan;
- const note='Only edit project files under '+dir+'/ and assigned task runtime records. Stop for clarification if broader authority is needed. Report exact workspace-relative paths and successful verification evidence.';
+ const registered=project(queue);
+ if(registered?.fixtureHash)plan.supplemental_instructions.push(`From the assigned worktree use ${verification(registered)} for npm test with digest-pinned temporary offline fixtures. Independently verify current evidence and address unresolved reviews via official revision rules. Do not alter history or self-accept.`);
+ const note=registered?`Control root ${process.cwd()} for all Loop commands, preflights and assigned task evidence ONLY. Logical project ${dir} is read-only. Only edit and test inside ${location(queue,plan.task_id)}; files_changed and non-runtime artifacts relative to that isolated Git worktree. Runtime evidence paths relative to control root. Do not commit, merge, send, publish, access network or use funds. Reviewers inspect submitted evidence independently without editing source.`:'Only edit project files under '+dir+'/ and assigned task runtime records. Stop for clarification if broader authority is needed. Report exact workspace-relative paths and successful verification evidence.';
  return {...plan,project_scope:{dir,queue},supplemental_instructions:[...new Set([...(plan.supplemental_instructions??[]),note])]};
 }

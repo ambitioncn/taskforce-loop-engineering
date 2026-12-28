@@ -16,7 +16,7 @@ function checked(result) {
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'routing-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const dir of ['scripts', 'configs']) fs.cpSync(dir, path.join(root, dir), { recursive: true });
+  for (const dir of ['scripts', 'configs']) fs.cpSync(dir, path.join(root, dir), { recursive: true, filter: f => path.basename(f) !== 'isolated-projects.json' });
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
   for (const dir of ['projects/a', 'projects/b']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
@@ -153,6 +153,24 @@ test('installer preserves a custom wrapper and accepts an already installed entr
   f.write(file, custom);
   assert.match(f.run('scripts/loop-scope/install.mjs', '--apply').stderr, /wrapper drift/);
   assert.equal(fs.readFileSync(path.join(f.root, file), 'utf8'), custom);
+});
+test('a scheduled tick skips a drifted project and still reaches later queues', t => {
+  const f = fixture(t);
+  for (const name of ['a', 'b']) f.enqueue(name);
+  // Drift the scope that is visited first, so the other one comes after it.
+  const [drifted, later] = [a, b].sort();
+  const name = drifted === a ? 'a' : 'b';
+  fs.mkdirSync(path.join(f.root, 'configs/loops/projects'), { recursive: true });
+  f.write('configs/loops/projects/' + name + '.json', '{}');
+  fs.writeFileSync(path.join(f.root, 'configs/isolated-projects.json'), JSON.stringify({
+    [name]: { dir: 'projects/' + name, head: '0'.repeat(40), specHash: '0'.repeat(64) }
+  }), { mode: 0o600 });
+  const result = f.entry('scheduler-tick', '--json');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(drifted + ' project policy drift: ' + name));
+  const ticked = queue => fs.existsSync(path.join(f.dir(queue), 'scheduler/state.json'));
+  assert.deepEqual([ticked('agent-tasks'), ticked(drifted), ticked(later)], [true, false, true], result.stderr);
+  assert.equal(f.inbox(drifted).length, 1);
 });
 test('changed npm bytes stop the runner before queue mutation', t => {
   const f = fixture(t);
