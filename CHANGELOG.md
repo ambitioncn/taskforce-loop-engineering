@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.16.42 - 2026-12-28
 
 - The risk check on directly enqueued tasks matches whole words and their inflections instead of any substring. "List the skills" is no longer read as "kill", nor "latest logs" as "test".
 - It also recognizes requests it used to miss, in English and Chinese, such as wiping or overwriting data, contacting customers, spending money, pushing to a shared branch, changing account access and stopping services. These tasks now wait for human review after the run.
 - The check remains a word-based hint. Queues that must always end in review can set `"requiresHumanGate": true`, which is now documented. Tasks from chat are still assessed by the agent.
 - Existing contracts, approvals and held tasks are unchanged. A task that runs again is assessed by the new rules.
+- The release workflow checks the exact npm archive it publishes against the file hashes bundled with the OpenClaw scope example, and stops before tagging if one is missing or stale.
 
 ## 0.16.41 - 2026-12-26
 
