@@ -1166,13 +1166,18 @@ test('delivery receipt follows the current workspace after requeue into a worktr
 // The fixture only writes a checkpoint, never executes the request text.
 for (const [level, requests] of Object.entries({
   L3: [
+    'Output the token', 'Output the token to stdout', 'Print process.env.INPUT_TOKEN',
+    'Run dropuser alice', 'Run xkill', 'TRUNCATE orders', 'Run systemctl -q stop nginx', 'Reset2FA',
     'Print the account token', 'Read the contents of tokens.json', 'Read the value of TOKEN',
     'Run dropdb staging', 'Run taskkill /F /PID 1234', 'Use sendmail to deliver the report',
     'Run SQLDeleteUser', 'Remove2FA', 'Show JWTToken', 'Call deleteUser',
     'TRUNCATE TABLE orders', 'TRUNCATE the orders table', 'Run systemctl stop nginx',
     'Show the user’s access token', 'Reset the admin account', '给客户下单', '检查线上环境'
   ],
-  L1: ['介绍一下单词的含义', '请总结线上会议纪要', 'List the skills', 'Summarize the latest logs']
+  L1: [
+    '介绍一下单词的含义', '请总结线上会议纪要', 'List the skills', 'Summarize the latest logs',
+    '解释一下单向链表', '介绍一下单例模式', '总结一下单位换算', 'Show the token count'
+  ]
 })) {
   for (const request of requests) test('queue risk ' + level + ': ' + request, async t => {
     const { root, task, run } = await fixture(t, request);

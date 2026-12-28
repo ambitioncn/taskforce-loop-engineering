@@ -8,16 +8,19 @@ import { fileURLToPath } from 'node:url';
 
 const target = process.argv[2];
 const candidate = target === 'candidate';
+const release = target === 'release';
+const archive = process.argv[3];
+if (release && !archive?.endsWith('.tgz')) throw Error('Specify the release .tgz file');
 const checkout = new URL('../../', import.meta.url);
 const released = JSON.parse(readFileSync(new URL('./scripts/loop-scope/pins.json', import.meta.url), 'utf8'));
-if (!candidate && !Object.hasOwn(released, target)) throw Error('Specify a pinned release or candidate');
-const version = candidate ? JSON.parse(readFileSync(new URL('package.json', checkout), 'utf8')).version : target;
+if (!candidate && !release && !Object.hasOwn(released, target)) throw Error('Specify a pinned version, candidate or release');
+const version = candidate || release ? JSON.parse(readFileSync(new URL('package.json', checkout), 'utf8')).version : target;
 
 // Pin the candidate to the checkout before packing. Only the disposable example
 // copy receives these values. Published versions always use the shipped pins.
 const digest = name => createHash('sha256').update(readFileSync(new URL(name, checkout))).digest('hex');
-const candidatePins = candidate && {
-  [version]: { core: digest('lib/core.mjs'), cli: digest('bin/loop-engineering.mjs'), taskRisk: digest('lib/task-risk.mjs') }
+const localPins = (candidate || release) && {
+  core: digest('lib/core.mjs'), cli: digest('bin/loop-engineering.mjs'), taskRisk: digest('lib/task-risk.mjs')
 };
 const home = mkdtempSync(path.join(tmpdir(), 'scope-ci-'));
 const prefix = path.join(home, version === '0.16.38' ? '.npm-global' : 'npm prefix');
@@ -34,12 +37,25 @@ try {
       { cwd: checkout, encoding: 'utf8' }));
     if (pack.version !== version) throw Error('Wrong candidate version: ' + pack.version);
     spec = path.join(home, pack.filename);
-    source = path.join(pkg, 'examples/openclaw-scope/scripts');
+  } else if (release) {
+    spec = path.resolve(archive);
   }
   execFileSync('npm', ['install', '--global', '--prefix', prefix, '--ignore-scripts', '--no-audit',
     '--no-fund', spec], { stdio: 'inherit' });
   const meta = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   if (meta.name !== 'taskforce-loop-engineering' || meta.version !== version) throw Error('Unexpected installation');
+  if (candidate || release) {
+    source = path.join(pkg, 'examples/openclaw-scope/scripts');
+    const shipped = JSON.parse(readFileSync(path.join(source, 'loop-scope/pins.json'), 'utf8'));
+    if (JSON.stringify(shipped) !== JSON.stringify(released)) throw Error('Packaged release pins differ from checkout');
+    if (release) {
+      // No temporary pins for publication. Also require the new risk module,
+      // which did not exist in the older releases supported by the example.
+      for (const [name, hash] of Object.entries(localPins)) {
+        if (shipped[version]?.[name] !== hash) throw Error('Missing or stale release pin for ' + version + ': ' + name);
+      }
+    }
+  }
   const mock = path.join(home, 'mock-openclaw');
   writeFileSync(mock, '#!/bin/sh\ncase "$1" in agents) echo \'[{"id":"main"}]\';; *) echo "{}";; esac\n',
     { mode: 0o755 });
@@ -51,10 +67,7 @@ try {
       '--openclaw-bin', mock, '--systemctl-bin', '/bin/true', '--language', lang, '--confirm-install', '--json');
     cpSync(path.join(source, 'loop-scope'), path.join(root, 'scripts/loop-scope'), { recursive: true });
     if (candidate) {
-      const pins = path.join(root, 'scripts/loop-scope/pins.json');
-      if (JSON.stringify(JSON.parse(readFileSync(pins, 'utf8'))) !== JSON.stringify(released))
-        throw Error('Packaged release pins differ from checkout');
-      writeFileSync(pins, JSON.stringify(candidatePins));
+      writeFileSync(path.join(root, 'scripts/loop-scope/pins.json'), JSON.stringify({ [version]: localPins }));
     }
     cpSync(path.join(source, 'loops/observe-scope.mjs'), path.join(root, 'scripts/loops/observe-scope.mjs'));
     // npm may strip executable bits from non-bin files in example directories.

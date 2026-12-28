@@ -38,3 +38,6 @@ jobs:
           node-version: 24
       - name: Scoped routing, checkpoint preflight and Doctor
         run: node examples/openclaw-scope/ci.mjs "${{ matrix.version }}"
+      - name: Check the unmodified release archive and reject missing or stale pins
+        if: matrix.version == 'candidate'
+        run: node .github/scripts/check-scope-release.mjs

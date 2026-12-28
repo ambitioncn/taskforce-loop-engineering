@@ -76,7 +76,7 @@ test('the title counts, and high risk outranks local work', () => {
 });
 
 test('long hostile text is scanned quickly', () => {
-  for (const unit of ['push ', 'email the ', 'reset a ', 'rm -', 'drag and ', 'a', '清']) {
+  for (const unit of ['push ', 'email the ', 'reset a ', 'rm -', 'drag and ', 'a', '清', '\n', 'systemctl -q ']) {
     const started = Date.now();
     inferTaskRisk({ title: 'x', body: unit.repeat(200_000 / unit.length) });
     assert.ok(Date.now() - started < 3000, `${unit}: ${Date.now() - started} ms`);
@@ -103,4 +103,28 @@ test('token metrics stay distinct from account credentials and token files', () 
 test('command and identifier boundaries preserve whole words', () => {
   expectLevel('L3', ['SQLDeleteUser', 'Remove2FA', 'JWTToken', 'systemctl --user stop nginx', 'truncate table sales.orders']);
   expectLevel('L1', ['dropdbase', 'sendmailer', 'taskkiller', 'Summarize the latest logs', '解释一下单词表', '在直线上取点', '介绍线上课程']);
+});
+
+test('token output and environment names are distinct from model metrics', () => {
+  expectLevel('L3', ['Output the token to logs', 'Output token.txt', 'Print $INPUT_TOKEN', 'Show OUTPUT_TOKEN',
+    'Read input_token.json', 'Print process.env.INPUT_TOKEN', 'Output the token count. Then output the token.']);
+  expectLevel('L1', ['Output the token count', 'Show input and output tokens', 'Report completion tokens',
+    'Compare input_tokens and output_tokens', 'Explain prompt token limits', 'Show the total token usage']);
+});
+
+test('database and process commands respect command and option boundaries', () => {
+  expectLevel('L3', ['/usr/bin/dropuser alice', 'Run XKILL', '执行 DROP USER alice', 'TRUNCATE orders;',
+    'truncate sales.orders', 'TRUNCATE "Orders"', 'systemctl --user -q stop nginx',
+    'systemctl -q --no-block restart nginx', 'systemctl -M host stop nginx']);
+  expectLevel('L1', ['dropuserguide', 'xkiller', 'systemctl -q status nginx', 'Explain the truncate option']);
+});
+
+test('identifier splitting keeps the 2FA object intact', () => {
+  expectLevel('L3', ['Reset2FA', 'reset2fa', 'reset_2FA', 'Reset 2FA', 'Disable2FAForUser', 'Reset2FASettings', 'Reset2FA_settings']);
+  expectLevel('L1', ['Explain 2FA', 'ResetButton', 'Reset2FactorLabel']);
+});
+
+test('Chinese explanatory phrases do not splice 一下 into an order', () => {
+  expectLevel('L1', ['解释一下单向链表', '介绍一下单例模式', '总结一下单位换算', '说一下单价']);
+  expectLevel('L3', ['请立即下单', '周一下单', '星期一下单', '五一下单', '统一下单', '双十一下单', '总结一下单词，然后给客户下单']);
 });
