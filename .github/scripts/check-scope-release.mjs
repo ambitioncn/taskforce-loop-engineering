@@ -14,7 +14,8 @@ const pack = cwd => path.join(temp, execFileSync('npm', ['pack', '--silent', '--
 const read = name => readFileSync(path.join(root, name));
 const save = (name, value) => writeFileSync(path.join(root, name), JSON.stringify(value));
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
-const check = archive => ['examples/openclaw-scope/ci.mjs', 'release', archive];
+const verifier = path.resolve('examples/openclaw-scope/ci.mjs');
+const check = archive => [verifier, 'release', archive];
 
 try {
   mkdirSync(root);

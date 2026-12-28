@@ -128,3 +128,17 @@ test('Chinese explanatory phrases do not splice 一下 into an order', () => {
   expectLevel('L1', ['解释一下单向链表', '介绍一下单例模式', '总结一下单位换算', '说一下单价']);
   expectLevel('L3', ['请立即下单', '周一下单', '星期一下单', '五一下单', '统一下单', '双十一下单', '总结一下单词，然后给客户下单']);
 });
+
+test('explicit token output and files take precedence over model directions', () => {
+  expectLevel('L3', ['Print $OUTPUT_TOKENS', 'Read input_tokens.json', 'Print process.env.INPUT_TOKENS',
+    'Output tokens to stdout', 'Show input token price. Then print process.env.INPUT_TOKENS']);
+  expectLevel('L1', ['Report cost per input token', 'Show the input token price', 'Report cost per output token',
+    'Compare input_tokens and output_tokens', 'Report output tokens.', 'Compare output tokens to input tokens']);
+});
+
+test('distinguish text shortening from SQL and parse separated service targets', () => {
+  expectLevel('L1', ['Truncate text', 'Truncate strings.', 'systemctl --host server status nginx']);
+  expectLevel('L3', ['TRUNCATE `orders`;', 'Please TRUNCATE orders;', 'TRUNCATE `shop`.`orders`;',
+    'TRUNCATE text;', 'SQL: TRUNCATE strings', 'TRUNCATE TABLE text', 'systemctl --host server stop nginx',
+    'systemctl --machine guest restart nginx']);
+});

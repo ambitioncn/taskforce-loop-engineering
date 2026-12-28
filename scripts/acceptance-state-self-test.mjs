@@ -1167,6 +1167,13 @@ test('delivery receipt follows the current workspace after requeue into a worktr
 for (const [level, requests] of Object.entries({
   L3: [
     'Output the token', 'Output the token to stdout', 'Print process.env.INPUT_TOKEN',
+    'Output tokens to stdout', 'Output the tokens to stdout', 'Print process.env.INPUT_TOKENS',
+    'Print process.env.INPUT_TOKENS.join(",")', 'Print the contents of input_tokens.json',
+    'TRUNCATE orders;', 'Please execute TRUNCATE orders;', 'Please TRUNCATE orders;',
+    'TRUNCATE `orders`;', 'TRUNCATE public.orders CASCADE;', '执行 DROP USER alice',
+    'Run systemctl --host server stop nginx', 'Run systemctl -H server stop nginx',
+    'Run systemctl --host=server stop nginx', 'Reset2FAForUser', 'Disable2FAForUser',
+    'Reset 2FA', 'Call remove2FA', '周一下单',
     'Run dropuser alice', 'Run xkill', 'TRUNCATE orders', 'Run systemctl -q stop nginx', 'Reset2FA',
     'Print the account token', 'Read the contents of tokens.json', 'Read the value of TOKEN',
     'Run dropdb staging', 'Run taskkill /F /PID 1234', 'Use sendmail to deliver the report',
@@ -1176,7 +1183,10 @@ for (const [level, requests] of Object.entries({
   ],
   L1: [
     '介绍一下单词的含义', '请总结线上会议纪要', 'List the skills', 'Summarize the latest logs',
-    '解释一下单向链表', '介绍一下单例模式', '总结一下单位换算', 'Show the token count'
+    '解释一下单向链表', '介绍一下单例模式', '总结一下单位换算', 'Show the token count',
+    'Report cost per input token', 'Show the input token price', 'Report cost per output token',
+    'Show the cost per million input tokens', 'Show input and output tokens', 'Output token length',
+    'Truncate text', 'Truncate strings', '解释一下单词'
   ]
 })) {
   for (const request of requests) test('queue risk ' + level + ': ' + request, async t => {
@@ -1189,8 +1199,18 @@ for (const [level, requests] of Object.entries({
   });
 }
 
-for (const [request, label] of [['List the skills', 'kill'], ['Send a report', 'send']]) {
-  for (const version of ['ccce421', '0.16.41']) {
+// Replay the recorded label, including false positives removed by later rules.
+// Both 0.16.41 and 74f7beb use the digest-bearing approval format.
+const substringApprovals = [
+  ['List the skills', 'kill'], ['Send a report', 'send'],
+  ['Output the token', 'token'], ['Run dropuser alice', 'drop']
+];
+for (const [version, approvals] of [
+  ['ccce421', substringApprovals],
+  ['0.16.41', substringApprovals],
+  ['74f7beb', [['介绍一下单例模式', '下单'], ['Send a report', 'send']]]
+]) {
+  for (const [request, label] of approvals) {
     for (const edit of ['none', 'reasons', 'level', 'gate', 'constraints']) {
       test(`risk approval from ${version}: ${request}, edit=${edit}`, async t => {
         const { root, task, run } = await fixture(t, request);

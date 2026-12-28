@@ -113,7 +113,9 @@ jobs:
           set -euo pipefail
           file=$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")
           archive="$RUNNER_TEMP/$file"
-          node examples/openclaw-scope/ci.mjs release "$archive"
+          # Use the workflow revision's verifier even when replaying an older tag.
+          git show "$GITHUB_WORKFLOW_SHA:examples/openclaw-scope/ci.mjs" > "$RUNNER_TEMP/verify-scope.mjs"
+          node "$RUNNER_TEMP/verify-scope.mjs" release "$archive"
           echo "NPM_ARCHIVE=$archive" >> "$GITHUB_ENV"
 
       - name: Release notes from CHANGELOG.md
