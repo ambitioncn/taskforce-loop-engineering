@@ -2,7 +2,10 @@
 // import only parts listed before it, so there are no import cycles.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import * as core from '../lib/core.mjs';
 
 const layers = [
@@ -54,6 +57,21 @@ test('a part imports only earlier parts, never lib/core.mjs', async () => {
       assert.notEqual(from, '../core.mjs', `core/${file} must import the part it needs`);
     }
   }
+});
+
+// A path taken from a part's own location breaks when the code moves.
+test('only base.mjs works out where the package is', async () => {
+  for (const file of layers) {
+    if (file !== 'base.mjs') assert.doesNotMatch(await read(`core/${file}`), /import\.meta/, `core/${file}: use PACKAGE_ROOT`);
+  }
+  assert.equal(JSON.parse(await readFile(path.join(core.PACKAGE_ROOT, 'package.json'), 'utf8')).name, 'taskforce-loop-engineering');
+});
+
+test('the CLI command given to workers runs', async () => {
+  const { workerCli } = await import('../lib/core/contract.mjs');
+  const { cmd, root } = workerCli(core.PACKAGE_ROOT);
+  const { stdout } = await promisify(execFile)(process.platform === 'win32' ? 'cmd' : 'sh', [process.platform === 'win32' ? '/c' : '-c', `${cmd} --help ${root}`]);
+  assert.match(stdout, /project-item-submit/);
 });
 
 test('modules the core uses do not import the core back', async () => {
