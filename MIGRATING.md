@@ -1,4 +1,12 @@
-# Upgrading to Taskforce Loop Engineering 0.16.43
+# Upgrading to Taskforce Loop Engineering 0.16.44
+
+## From 0.16.43
+
+Install `taskforce-loop-engineering@0.16.44`. No state migration is required.
+A queue already waiting out an idle backoff when it is upgraded keeps that
+deadline once; `queue-scheduler-tick --force-due` runs it sooner. If using the
+optional [OpenClaw scope example](examples/openclaw-scope/README.md), update its
+scripts and `pins.json` from this release together with the CLI.
 
 ## From 0.16.42
 
