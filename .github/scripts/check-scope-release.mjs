@@ -24,10 +24,6 @@ try {
   save('package.json', { ...JSON.parse(read('package.json')), version });
   const name = 'examples/openclaw-scope/scripts/loop-scope/pins.json';
   const pins = JSON.parse(read(name));
-  const digest = file => hash(path.join(root, file));
-  const core = digest('lib/core.mjs');
-  const cli = digest('bin/loop-engineering.mjs');
-  const taskRisk = digest('lib/task-risk.mjs');
   function reject(entry, key) {
     pins[version] = entry;
     save(name, pins);
@@ -35,9 +31,21 @@ try {
     assert.equal(bad.status, 1, bad.stderr);
     assert.ok(bad.stderr.includes('Missing or stale release pin for ' + version + ': ' + key), bad.stderr);
   }
-  reject({ core, cli }, 'taskRisk');
-  reject({ core: '0'.repeat(64), cli, taskRisk }, 'core');
-  pins[version] = { core, cli, taskRisk };
+  // The release helper writes the entry; it covers every runtime module.
+  execFileSync(process.execPath, [path.join(root, 'examples/openclaw-scope/pin.mjs')], { stdio: 'inherit' });
+  const { [version]: entry, ...published } = JSON.parse(read(name));
+  assert.deepEqual(published, pins, 'The helper changed a published entry');
+  const { 'lib/task-risk.mjs': taskRisk, ...others } = entry.files;
+  const core = entry.files['lib/core.mjs'];
+  assert.equal(core, hash(path.join(root, 'lib/core.mjs')));
+  reject({ files: others }, 'lib/task-risk.mjs');
+  reject({ files: { ...entry.files, 'lib/core.mjs': '0'.repeat(64) } }, 'lib/core.mjs');
+  reject({ files: { ...entry.files, 'lib/removed.mjs': core } }, 'lib/removed.mjs');
+  reject({ core, cli: entry.files['bin/loop-engineering.mjs'], taskRisk }, 'bin/loop-engineering.mjs');
+  // A stale entry is never overwritten in place.
+  const stale = spawnSync(process.execPath, [path.join(root, 'examples/openclaw-scope/pin.mjs')], { encoding: 'utf8' });
+  assert.match(stale.stderr, /already has a different entry/);
+  pins[version] = entry;
   save(name, pins);
   const archive = pack(root);
   const before = hash(archive);

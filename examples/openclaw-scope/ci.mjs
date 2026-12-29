@@ -33,8 +33,12 @@ if (legacy) checkEmbedded(checkout);
 const released = legacy ? null : JSON.parse(readFileSync(pinFile, 'utf8'));
 if (!candidate && !release && !Object.hasOwn(released, target)) throw Error('Specify a pinned version, candidate or release');
 
+// Checkouts with the core adapter pin every runtime module, so a release from
+// one may not fall back to the earlier entry with a few named files.
+const everyModule = (candidate || release) && existsSync(new URL(scope + 'adapter.mjs', checkout));
+const runtimePins = everyModule && (await import(new URL(scope + 'installation.mjs', checkout))).runtimePins;
 // Only a disposable candidate copy may replace published pins.
-const localPins = (candidate || release) && !legacy && {
+const localPins = everyModule ? { files: runtimePins(fileURLToPath(checkout)) } : (candidate || release) && !legacy && {
   core: digest(new URL('lib/core.mjs', checkout)),
   cli: digest(new URL('bin/loop-engineering.mjs', checkout)),
   taskRisk: digest(new URL('lib/task-risk.mjs', checkout))
@@ -70,10 +74,11 @@ try {
     const shipped = JSON.parse(readFileSync(path.join(source, 'loop-scope/pins.json'), 'utf8'));
     if (JSON.stringify(shipped) !== JSON.stringify(released)) throw Error('Packaged release pins differ from checkout');
     if (release) {
-      // No temporary pins for publication. Also require the new risk module,
-      // which did not exist in the older releases supported by the example.
-      for (const [name, hash] of Object.entries(localPins)) {
-        if (shipped[version]?.[name] !== hash) throw Error('Missing or stale release pin for ' + version + ': ' + name);
+      // No temporary pins for publication.
+      const expected = localPins.files ?? localPins;
+      const pinned = (localPins.files ? shipped[version]?.files : shipped[version]) ?? {};
+      for (const name of new Set([...Object.keys(expected), ...Object.keys(pinned)])) {
+        if (pinned[name] !== expected[name]) throw Error('Missing or stale release pin for ' + version + ': ' + name);
       }
     }
   }
@@ -102,7 +107,7 @@ try {
   symlinkSync(path.join(cwd, 'scripts/loop-scope/bin/loop-engineering'), path.join(shim, 'loop-engineering'));
   env.PATH = shim + path.delimiter + env.PATH;
   run(cwd, 'scripts/loop-scope/doctor-test.mjs');
-  for (const suite of ['isolated', 'offline', 'revision']) {
+  for (const suite of ['adapter', 'isolated', 'offline', 'revision']) {
     // A replayed older release predates these suites. Decide from its checkout,
     // so a new release that fails to pack one still stops here.
     if (release && !existsSync(new URL(scope + suite + '-test.mjs', checkout))) continue;
