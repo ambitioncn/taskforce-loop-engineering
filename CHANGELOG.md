@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.44 - 2026-12-29
 
 - Feishu replies work when rich text escapes the hyphens in their identifiers: decisions on project items (`LOOP ITEM`), answers to questions (`LOOP <gate-id>`) and replies to change proposals (`LOOP CR`). Answers and reasons are kept as sent, and conversation checks still apply. The OpenClaw scope example finds the right queue for them.
 - Work added while a queue waits out an empty-queue backoff runs on the next scheduler tick. Backoff after failures and human gates, pauses and usage limits still hold.
