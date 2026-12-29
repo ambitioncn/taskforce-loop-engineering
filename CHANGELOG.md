@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The OpenClaw scope example pins the CLI and every module under `lib/` for releases after 0.16.44, and stops if one is changed, missing or added. `node examples/openclaw-scope/pin.mjs` records a release's hashes. Earlier entries are unchanged.
+- The example finds the core code it adapts in `lib/core.mjs` or in parts under `lib/core/`, in preparation for splitting that file. The CLI and runtime are unchanged.
+
 ## 0.16.44 - 2026-12-29
 
 - Feishu replies work when rich text escapes the hyphens in their identifiers: decisions on project items (`LOOP ITEM`), answers to questions (`LOOP <gate-id>`) and replies to change proposals (`LOOP CR`). Answers and reasons are kept as sent, and conversation checks still apply. The OpenClaw scope example finds the right queue for them.

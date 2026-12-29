@@ -191,14 +191,29 @@ test('changed npm bytes stop the runner before queue mutation', t => {
   fs.cpSync(path.dirname(path.dirname(installation().cli)), pkg, { recursive: true });
   const files = ['lib/core.mjs', 'bin/loop-engineering.mjs', 'lib/continuation-progress.mjs'];
   if (fs.existsSync(path.join(pkg, 'lib/task-risk.mjs'))) files.push('lib/task-risk.mjs');
-  for (const name of files) {
-    const file = path.join(pkg, name), data = fs.readFileSync(file);
-    fs.appendFileSync(file, '\n// changed');
+  const pinned = read(path.join(f.root, 'scripts/loop-scope/pins.json'))[installation().version].files;
+  if (pinned) files.push('lib/file-mutex.mjs', ...Object.keys(pinned).filter(name => name.startsWith('lib/core/')).slice(0, 1));
+  const stops = name => {
     const result = spawnSync(process.execPath, ['scripts/loops/openclaw-loop.mjs', 'run-once'], {
       cwd: f.root, env: { ...process.env, LOOP_SCOPE_NPM_PREFIX: prefix }, encoding: 'utf8'
     });
-    assert.match(result.stderr, /installation drift/);
+    assert.match(result.stderr, /installation drift/, name);
+  };
+  for (const name of files) {
+    const file = path.join(pkg, name), data = fs.readFileSync(file);
+    fs.appendFileSync(file, '\n// changed');
+    stops(name);
+    fs.rmSync(file);
+    stops(name + ' removed');
     fs.writeFileSync(file, data);
+  }
+  // An unreviewed part of core, or any added module once all are pinned.
+  for (const name of ['lib/core/added.mjs', ...(pinned ? ['lib/added.mjs'] : [])]) {
+    const file = path.join(pkg, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    stops(name);
+    fs.rmSync(file);
   }
   assert.equal(fs.existsSync(path.join(f.root, 'runtime/loops')), false);
 });

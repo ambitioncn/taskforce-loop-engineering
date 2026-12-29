@@ -3,8 +3,7 @@ import {assignment,identityErrors,readCheckpoint} from './assignment.mjs';
 import {scan,verifyRoots} from './observe.mjs';
 import {baseline,compare,claims} from './changes.mjs';
 import fs from 'node:fs';
-import {registerHooks} from 'node:module';
-import {createHash} from 'node:crypto';
+import {adaptCore} from './adapter.mjs';
 import {installation} from './installation.mjs';
 import {evidenceErrors} from './evidence.mjs';
 const [file,run]=process.argv.slice(2);
@@ -12,13 +11,8 @@ try {
  if(!file||!run)throw Error('usage: evidence-preflight.mjs <assigned checkpoint.json> <run-id>');
  const cp=readCheckpoint(file);
 
- const {core,coreHash}=installation();
- const loader=registerHooks({load(url,ctx,next){
-  const mod=next(url,ctx);if(url!==core)return mod;
-  if(createHash('sha256').update(mod.source).digest('hex')!==coreHash)throw Error('review upstream validator upgrade');
-  return {...mod,source:Buffer.from(mod.source).toString()+'\nexport {validVerification};'};
- }});
- const {validVerification}=await import(core);loader.deregister();
+ const loader=adaptCore(installation(),{uses:['validVerification']});
+ const {validVerification}=await import(loader.definedIn.validVerification);loader.deregister();
  const root=process.cwd(),full=path.resolve(file),task=path.dirname(path.dirname(full));
  const [runtime,loops,q,tasks,id,...rest]=path.relative(root,task).split('/');
  if(runtime!=='runtime'||loops!=='loops'||tasks!=='tasks'||!id||rest.length)throw Error('invalid task location or run');

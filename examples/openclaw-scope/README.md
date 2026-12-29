@@ -7,7 +7,7 @@ monitoring is not a sandbox.
 Run the five CI checks from the repository root. Each numbered check installs
 the published CLI from npm and uses the current example with its fixed release
 hashes. The candidate check installs the local npm tarball and runs its bundled
-example. It pins the CLI, core and task risk module to the source checkout in a
+example. It pins the CLI and every library module to the source checkout in a
 temporary copy of the example. The published pins stay unchanged even when the
 candidate has the same package version. All checks use a temporary prefix and
 mock OpenClaw, systemctl, dispatcher and notification commands.
@@ -20,11 +20,14 @@ node examples/openclaw-scope/ci.mjs 0.16.41
 node examples/openclaw-scope/ci.mjs candidate
 ```
 
-Before tagging a new version, add its own entry to
-`scripts/loop-scope/pins.json` using the SHA-256 values of `lib/core.mjs`
-(`core`), `bin/loop-engineering.mjs` (`cli`) and `lib/task-risk.mjs` (`taskRisk`).
-Keep the existing entries unchanged. The release workflow installs and checks
-the exact archive it will publish, using the bundled pins without overrides.
+After bumping the version and before tagging it, run
+`node examples/openclaw-scope/pin.mjs`. It adds an entry to
+`scripts/loop-scope/pins.json` with the SHA-256 of the CLI and every module
+under `lib/`, and refuses to change an entry that differs. Entries up to 0.16.44
+name a few files only; leave them as they are. The release workflow installs and
+checks the exact archive it will publish, using the bundled pins without
+overrides. An added, missing or changed module stops the example until its
+version is reviewed.
 To reproduce the check from the repository root, run
 
 ```sh
