@@ -350,9 +350,12 @@ test('a command with its own stop handler (dashboard-serve) still exits cleanly 
 test('ticks that come before the due time do not push it further out', async () => {
   const { queueSchedulerTick } = await import('../lib/core.mjs');
   const root = await mkdtemp(path.join(tmpdir(), 'loop-due-'));
-  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(0)');
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(1)');
   const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
   const start = Date.parse('2026-12-07T00:00:00Z');
+  // The backoff after a failure holds new work; an idle deadline does not
+  // (see the next test).
+  await enqueueTask(root, { queue: 'q', title: 'fails', task: 'Inspect a local file.' });
   const first = await queueSchedulerTick(root, { ...options, nowMs: start });
   const due = Date.parse(first.nextRunAt ?? first.state?.nextRunAt);
   assert.ok(due > start, JSON.stringify(first).slice(0, 300));
@@ -367,6 +370,24 @@ test('ticks that come before the due time do not push it further out', async () 
   assert.equal(reached.executed, true, 'the queued task runs at the due time');
 });
 
+test('work queued during an idle backoff runs on the next tick, once the queue is not paused', async () => {
+  const { queuePause, queueResume, queueSchedulerTick } = await import('../lib/core.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-idle-'));
+  const worker = path.join(root, 'w.mjs'); await writeFile(worker, 'process.exit(1)');
+  const options = { queue: 'q', dispatcher: `node '${worker}'`, checkpointPollMs: 0, progressHeartbeatMs: 0 };
+  const start = Date.parse('2026-12-07T00:00:00Z');
+  const tick = (offset) => queueSchedulerTick(root, { ...options, nowMs: start + offset });
+  assert.equal((await tick(0)).status, 'empty');
+  assert.equal((await tick(1000)).executed, false, 'an empty queue keeps its idle backoff');
+  await enqueueTask(root, { queue: 'q', title: 'inspect', task: 'Inspect a local file.' });
+  await queuePause(root, 'q', { reason: 'test' });
+  assert.equal((await tick(2000)).executed, false, 'a paused queue is not woken');
+  await queueResume(root, 'q');
+  assert.equal((await tick(3000)).executed, true);
+  await enqueueTask(root, { queue: 'q', title: 'second', task: 'Inspect a local file.' });
+  assert.equal((await tick(4000)).executed, false, 'the backoff after a failure still holds');
+});
+
 test('a "LOOP <gate> <answer>" reply answers the question instead of starting a new task', async () => {
   const { notifyHumanInputRequests, routeLoopMessage } = await import('../lib/core.mjs');
   const box = await setup(`(tick) => tick === 0 ? ({ status: 'needs_human_input', blockers: ['Which database should the export use?'] }) : ({ next_action: 'complete' })`);
@@ -377,8 +398,14 @@ test('a "LOOP <gate> <answer>" reply answers the question instead of starting a 
   const route = (message, target = 'chat:1') => routeLoopMessage(box.root, { queue: 'cq', route: true, confirmExecute: true, supersedeActive: true, message, sourceChannel: 'feishu', sourceTarget: target, sourceAccount: 'main' });
   // From another conversation: refused, nothing changes.
   assert.equal((await route(`LOOP ${gate.gateId} postgres`, 'chat:2')).action, 'gate_reply_refused');
-  const answered = await route(`LOOP ${gate.gateId} postgres`);
+  // Feishu rich text escapes the hyphens every gate id contains. Only the id
+  // is decoded, only for Feishu; the answer reaches the task as it was sent.
+  const escaped = gate.gateId.replaceAll('-', '\\-');
+  assert.equal((await routeLoopMessage(box.root, { queue: 'cq', route: true, message: `LOOP ${escaped} postgres`, sourceChannel: 'slack', sourceTarget: 'chat:1', sourceAccount: 'main' })).action, 'handle_directly');
+  assert.equal((await route(`LOOP ${escaped} postgres`, 'chat:2')).action, 'gate_reply_refused');
+  const answered = await route(`LOOP ${escaped} postgres\\-main`);
   assert.equal(answered.action, 'gate_answered', JSON.stringify(answered));
   assert.deepEqual(await box.where(task.id), ['inbox'], 'the task resumes; no new task was created');
+  assert.match(await readFile(path.join(box.root, 'runtime/loops/cq/human-input/gates', `${gate.gateId.replace(':', '.')}.json`), 'utf8'), /postgres\\\\-main/);
   assert.equal((await route('LOOP nope:cp9 hello')).action, 'gate_not_found');
 });

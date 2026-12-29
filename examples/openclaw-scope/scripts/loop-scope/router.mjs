@@ -46,6 +46,11 @@ export function routeControls(message,relay) {
  const text=message.normalize('NFKC');
  return {amendment:amendmentCue.test(text),queueOnly:relay||queueOnlyCue.test(text)};
 }
+// Feishu rich text escapes hyphens. Decode only the identifiers of a LOOP
+// reply so its queue can be found; the CLI still receives the original text.
+export function replyIds(message,channel){
+ return channel==='feishu'?message.replace(/^\s*LOOP[ \t]+(?:(?:ITEM|CHANGE|CR)[ \t]+)?\S+/i,ids=>ids.replaceAll('\\-','-')):message;
+}
 export function choose(message,source,amend,relay){
  const all=queues(), unique=qs=>{if(qs.length>1)throw Error('ambiguous queue; specify task');return qs[0]??shared};
  if(relay||/^\s*LOOP\s+(ITEM|CHANGE)\b/i.test(message))return shared;

@@ -154,6 +154,18 @@ test('installer preserves a custom wrapper and accepts an already installed entr
   assert.match(f.run('scripts/loop-scope/install.mjs', '--apply').stderr, /wrapper drift/);
   assert.equal(fs.readFileSync(path.join(f.root, file), 'utf8'), custom);
 });
+test('Feishu escaped hyphens still find the queue that asked the question', t => {
+  const f = fixture(t);
+  f.enqueue('a');
+  const id = f.inbox(a)[0].slice(0, -5);
+  const gates = 'runtime/loops/' + a + '/human-input/gates/';
+  fs.mkdirSync(path.join(f.root, gates), { recursive: true });
+  f.write(gates + id + '.cp-1.json', '{}');
+  const reply = (channel, n) => f.entry('route', '--message', 'LOOP ' + (id + ':cp-1').replaceAll('-', '\\-') + ' yes',
+    '--source-channel', channel, '--source-target', 'chat', '--source-account', 'test', '--source-message-id', 'reply' + n, '--json');
+  assert.match(reply('feishu', 1).stderr, new RegExp('"queue":"' + a + '"'));
+  assert.doesNotMatch(reply('test', 2).stderr, new RegExp('"queue":"' + a + '"'));
+});
 test('a scheduled tick skips a drifted project and still reaches later queues', t => {
   const f = fixture(t);
   for (const name of ['a', 'b']) f.enqueue(name);

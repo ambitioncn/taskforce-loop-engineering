@@ -917,6 +917,10 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   interactive terminal; from chat, reply `LOOP ITEM`. The review task is a
   read-only single task (L1, no gate of its own); the item's text stays in its
   request file under `runtime/loops/projects/<project>/item-reviews/`.
+- **Feishu** rich text escapes hyphens (`OPS\-2`). The identifiers in `LOOP ITEM`,
+  `LOOP CR` and `LOOP <gate-id>` replies are read either way; the reason or
+  answer after them is kept as sent. A decision is refused when the backlog
+  has items under both spellings.
 - **Chat decisions** come only from the account and conversation that
   submitted the item (an item submitted from the CLI, or from a conversation
   without an account, is decided at the CLI). The owner may decide before the
@@ -1289,7 +1293,9 @@ queues, repeated failures and human gates with nothing else queued back off
 toward `maxInterval`; long runs automatically push the next interval beyond
 the observed duration to avoid re-entry. Use `--plan-only` to compute and write
 the next schedule without running a queue tick, or `--force-due` to wake the
-queue immediately after a manual nudge.
+queue immediately after a manual nudge. Work added while the queue waits out
+an empty-queue backoff runs on the next tick; a backoff after a failure or a
+human gate, a pause and a usage limit still hold it.
 
 Scheduler ticks also write a human-readable progress report to
 `runtime/loops/<queue>/progress/latest.json`. Progress reporting is enabled by

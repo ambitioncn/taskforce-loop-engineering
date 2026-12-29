@@ -3,7 +3,7 @@ import {snapshot,reconcile} from './revision.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, closeSync, readdirSync } from 'node:fs';
 import {installation} from './installation.mjs';
-import {identify,key,shared,choose,routeControls,remember,config,scope,lock,conflict,queues} from './isolated.mjs';
+import {replyIds,identify,key,shared,choose,routeControls,remember,config,scope,lock,conflict,queues} from './isolated.mjs';
 import {registered} from './isolated.mjs';
 const {cli,core}=installation();
 const {classifyLoopMessage}=await import(core);
@@ -101,7 +101,8 @@ if (command === 'route') {
   }
   if(!message)throw Error('missing message');
   const source=requiredSource.map(optionValue);
-  if(!amendment&&!/^\s*LOOP\s+(?:ITEM\b|CHANGE\b|[\w.-]+:)/i.test(message)&&classifyLoopMessage(message).intent!=='execute'){
+  const target=replyIds(message,source[0]);
+  if(!amendment&&!/^\s*LOOP\s+(?:ITEM\b|CHANGE\b|[\w.-]+:)/i.test(target)&&classifyLoopMessage(message).intent!=='execute'){
     const dir=identify(message);
     if(dir&&queues().includes(key(dir)))queue=key(dir);
     process.exitCode=await run(['route-message','--queue',queue,'--route',...routedArgs]);
@@ -109,7 +110,7 @@ if (command === 'route') {
   }
   const routeLock=lock('route',30);
   if(routeLock===null)throw Error('route busy');
-  queue=choose(message,source,amendment,relayEnqueue);
+  queue=choose(target,source,amendment,relayEnqueue);
   console.error(JSON.stringify({queue,scope:scope(queue)}));
   const before = inboxTasks();
   const routeCode = await run(['route-message', '--queue', queue, '--route', '--confirm-execute', ...routeMode, ...routedArgs]);
