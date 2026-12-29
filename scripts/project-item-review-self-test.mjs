@@ -607,3 +607,20 @@ test('a replacement that fails after freezing leaves the previous submission, it
   assert.ok(await read(`runtime/loops/opsq/inbox/${first.reviewTaskId}.json`), 'the previous review is still queued');
   assert.deepEqual((await readdir(evidenceDir)).sort(), before.sort(), 'no copies of the failed submission remain');
 });
+
+test('Feishu rich text hyphens: preserve binding and refuse ambiguous ids', async () => {
+  const row = { id: 'OPS-2', title: 'Export', required: true, status: 'in_progress' };
+  const { root, write, read } = await project([row]);
+  const projectId = 'ops-test';
+  await write('configs/loops/projects/ops-test.json', { ...await read('configs/loops/projects/ops.json'), project: projectId });
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await projectItemSubmit(root, { project: projectId, item: row.id, evidence: 'evidence/metrics.txt', ...source });
+  const run = (extra = {}) => routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops\\-test:OPS\\-2 accept', ...source, ...extra });
+  assert.match((await run({ sourceTarget: 'chat:2' })).reason, /another conversation/);
+  assert.match((await run({ message: 'LOOP ITEM ops\\-test:OPS\\-2 reject' })).reason, /needs --reason/);
+  await write('state/backlog.json', { items: [row, { ...row, id: 'OPS\\-2' }] });
+  assert.match((await run()).reason, /Ambiguous/);
+  await write('state/backlog.json', { items: [row] });
+  assert.equal((await run()).state, 'accepted');
+  assert.equal((await run()).action, 'item_decision_refused');
+});

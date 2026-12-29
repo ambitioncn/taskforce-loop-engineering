@@ -196,7 +196,8 @@ test('a change request drafts a proposal without replacing the running item, the
   assert.match(refused.reason, /another conversation/);
 
   // Confirmed while the item task runs: it gets the change now; files wait.
-  const confirmed = await f.route('LOOP CR p:CR-001 确认');
+  // As Feishu rich text sends it, with the hyphen escaped.
+  const confirmed = await f.route('LOOP CR p:CR\\-001 确认');
   assert.equal(confirmed.action, 'change_confirmed', JSON.stringify(confirmed));
   assert.deepEqual(confirmed.amendedTasks.map((entry) => entry.taskId), ['relay-b']);
   const amendment = await readJson(path.join(f.root, 'runtime/loops/q/tasks/relay-b/amendments/latest.json'));
