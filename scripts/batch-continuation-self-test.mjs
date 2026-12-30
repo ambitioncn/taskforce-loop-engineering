@@ -3,9 +3,10 @@
 // progress), and queued work does not wait out another task's interval.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { queueConfigFiles } from '../lib/core/config.mjs';
 import { enqueueTask, queueSchedulerTick, queueStatus, runQueueOnce } from '../lib/core.mjs';
 
 async function workspace(prefix, workerBody) {
@@ -199,6 +200,16 @@ test('a run blocked after its quick recoveries retries after a cooldown, then wa
   assert.equal(again.runtimeBlockedRetries, 1);
   assert.equal(again.runtimeBlockedRetryAt, undefined, 'no more cooldown retries: a person is asked');
   assert.ok(again.runtimeBlockedRetriedAt);
+});
+
+test('a local overlay is not listed as a queue of its own, unless its queue is missing', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'overlay-'));
+  try {
+    const dir = path.join(root, 'configs/loops/queues');
+    await mkdir(dir, { recursive: true });
+    for (const file of ['q.json', 'q.local.json', 'gone.local.json']) await writeFile(path.join(dir, file), '{}');
+    assert.deepEqual((await queueConfigFiles(root)).map((file) => path.basename(file)), ['gone.local.json', 'q.json']);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('timeoutMs can be set in <queue>.local.json; the lease follows it', async () => {
