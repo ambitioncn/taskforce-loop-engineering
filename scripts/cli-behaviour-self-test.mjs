@@ -89,8 +89,7 @@ test('unknown flags are rejected instead of becoming ignored positionals', async
 });
 
 test('every flag shown in HELP is accepted by the parser', async () => {
-  const source = await readFile(cli, 'utf8');
-  const parser = source.slice(source.indexOf('function parseArgs('), source.indexOf('function printProgressEvent'));
+  const parser = await readFile(new URL('../lib/cli/args.mjs', import.meta.url), 'utf8');
   const known = new Set([...parser.matchAll(/a === '(--[a-z0-9-]+)'/g)].map((match) => match[1]));
   const help = run(['--help']).stdout;
   const shown = new Set([...help.matchAll(/(?<![\w-])(--[a-z][a-z0-9-]*)/g)].map((match) => match[1]));
