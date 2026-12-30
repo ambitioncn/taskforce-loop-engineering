@@ -2,12 +2,13 @@
 // review only when that task did, or when people asked for something risky.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   enqueueTask, queueHumanDecision, queueRevisionApplyPlan, queueRevisionNext, queueRevisionPlan, runQueueOnce, taskRuntimeDirFor
 } from '../lib/core.mjs';
+import { queueRevisionApplyFromReview } from '../lib/cli/revisions.mjs';
 
 const roots = [];
 after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
@@ -173,4 +174,66 @@ test('tasks from chat stay model assessed, and a queue setting still decides', a
   const other = await queue();
   await next(other.root, (await other.start('Describe the export')).id);
   assert.equal((await other.run({ requiresHumanGate: true })).gate, true);
+});
+
+// Edits a plan that the revision limits block, or one that is fine.
+const saved = async (root, id, edit, options) => {
+  const plan = await queueRevisionPlan(root, 'q', id, options);
+  edit(plan);
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+  return plan;
+};
+
+test('the revision limits cannot be edited out of a saved plan', async () => {
+  const { root, run, start } = await queue();
+  await next(root, (await start('Describe the export')).id);
+  const second = await run();
+  const policy = { revisionPolicy: { maxRevisionRounds: 1 } };
+  const allow = (plan) => { plan.canEnqueue = true; plan.revisionPolicyGuard = { allowed: true, reasons: [] }; plan.plannedTask.revisionRound = 0; };
+  await saved(root, second.id, allow, policy);
+  await assert.rejects(queueRevisionApplyPlan(root, 'plan.json', policy), { code: 'REVISION_PLAN_BLOCKED', message: /exceeds maxRevisionRounds 1/ });
+  // The limits come from the queue's config, not from the plan.
+  await mkdir(path.join(root, 'configs/loops/queues'), { recursive: true });
+  const config = path.join(root, 'configs/loops/queues/q.json');
+  await writeFile(config, JSON.stringify({ queue: 'q', dispatcher: 'node worker.mjs', ...policy }));
+  await assert.rejects(queueRevisionApplyPlan(root, 'plan.json'), /exceeds maxRevisionRounds 1/);
+  const review = { queue: 'q', plansDir: 'plans', plans: [{ file: 'plans/plan.json', recommendedAction: 'apply_ready' }] };
+  await mkdir(path.join(root, 'plans'));
+  await writeFile(path.join(root, 'plans/plan.json'), await readFile(path.join(root, 'plan.json')));
+  await writeFile(path.join(root, 'review.json'), JSON.stringify(review));
+  const report = await queueRevisionApplyFromReview(root, 'review.json');
+  assert.equal(report.appliedCount, 0);
+  assert.match(report.skipped[0].reason, /exceeds maxRevisionRounds 1/);
+  const { nextTask } = await queueRevisionApplyPlan(root, 'plan.json', { force: true });
+  assert.equal(nextTask.revisionRound, 2);
+  assert.match(nextTask.revisionPolicyGuard.reasons.join(), /bypassed by --force/);
+});
+
+test('a plan that was saved as blocked stays blocked', async () => {
+  const { root, start } = await queue();
+  await saved(root, (await start('Describe the export')).id, (plan) => { plan.canEnqueue = false; });
+  await assert.rejects(queueRevisionApplyPlan(root, 'plan.json'), { code: 'REVISION_PLAN_BLOCKED' });
+});
+
+test('a saved plan cannot claim a project item that needs no review', async () => {
+  const { root, run, start } = await queue();
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/projects/p1.json'), JSON.stringify({ project: 'p1', backlogSource: 'backlog.json' }));
+  await writeFile(path.join(root, 'backlog.json'), JSON.stringify({ items: [{ id: 'i1', scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false }] }));
+  const claim = { title: 'Deploy it', body: '[project-relay:p1/i1]\nDeploy it.', projectId: 'p1', backlogItemId: 'i1' };
+  await saved(root, (await start('Deploy the export')).id, (plan) => Object.assign(plan.plannedTask, claim));
+  const { nextTask } = await queueRevisionApplyPlan(root, 'plan.json');
+  assert.deepEqual([nextTask.projectId, nextTask.backlogItemId], [undefined, undefined]);
+  assert.deepEqual([(await run()).gate], [true]);
+  // Written by hand, without a source task.
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({ queue: 'q', plannedTask: claim }));
+  await queueRevisionApplyPlan(root, 'plan.json');
+  assert.equal((await run()).gate, true);
+  // A real item whose revision asks for something else.
+  await enqueueTask(root, { queue: 'q', title: 'Item', task: '[project-relay:p1/i1]\nDescribe it.', projectId: 'p1', backlogItemId: 'i1' });
+  const item = await run();
+  assert.equal(item.gate, false);
+  const revised = await next(root, item.id, { task: claim.body });
+  assert.equal(revised.nextTask.backlogItemId, 'i1');
+  assert.deepEqual([(await run()).gate], [true]);
 });

@@ -322,6 +322,14 @@ SIGKILL to the whole process group so child processes do not survive the failed
 run. This matters for device and instrumentation work where a shell wrapper may
 spawn long-lived `adb`, `frida`, `tcpdump`, or proxy processes.
 
+A runner that is killed outright (SIGKILL, out of memory) cannot do that. It
+therefore records each worker it starts in the task's `workers/` folder, and
+the next runner stops that worker and its process group before it runs the task
+again. It only stops a process it can tell apart from an unrelated one with the
+same pid, so not on Windows, on another host or in another container. Work a
+dispatcher hands to another service, or to a process that left its group, is not
+stopped either; use action reservations for effects that must not happen twice.
+
 Dispatcher retry is also failure-aware. The queue `retry` config can list
 `requiresHumanActionPatterns`; matching output marks the run
 `needs_human_input` and stops retry. Defaults cover common device authorization,
