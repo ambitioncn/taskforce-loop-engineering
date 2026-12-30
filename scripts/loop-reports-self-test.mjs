@@ -10,6 +10,8 @@ import {
   doctorReport, enqueueTask, loadQueueConfig, packageFileSizeSummary, queueLineageBundle, queueRevisionNext,
   runQueueOnce, summarizeLoopRuns, workflowMetrics, workflowTuningPlan
 } from '../lib/core.mjs';
+import { reviewFindings } from '../lib/acceptance-state.mjs';
+import { buildOperatorProjection } from '../lib/operator-dashboard.mjs';
 import { projectIntegrityIssuesAll, projectIntegritySnapshots } from '../lib/core/project.mjs';
 import { withGateLock } from '../lib/core/gate-store.mjs';
 
@@ -76,14 +78,26 @@ test('a lineage bundle tells the story of each round, in Markdown and JSON', asy
   assert.equal(JSON.parse(await readFile(path.join(root, bundle.jsonFile), 'utf8')).verdict, bundle.verdict);
 });
 
-// The reviews record their findings as failed[{check, evidence, suggested_fix}],
-// and the bundle reads failed_checks, so this section never lists them.
-test('a lineage bundle lists the failed checks of a review', { todo: 'the bundle reads fields the reviews do not have' }, async () => {
+test('a lineage bundle and the dashboard say why a review did not pass', async () => {
   const { root, run, add } = await queue(false);
   const id = await add('Export');
   await run();
   const bundle = await queueLineageBundle(root, 'q', id);
-  assert.match(bundle.markdown, /^ {2}- Failed checks: .*verification_evidence/m);
+  const [review] = bundle.attempts[0].details.reviews;
+  assert.match(review.failedChecks[0], /^verification_evidence: .*invalid entries/);
+  assert.equal(review.summary, `${review.failedChecks.length} check(s) not passed`);
+  assert.match(bundle.markdown, /^ {2}- Failed checks: verification_evidence: .*critic_correctness: /m);
+  assert.doesNotMatch(bundle.markdown, /no summary|\[object Object\]/);
+  const { task_workspaces: tasks } = await buildOperatorProjection(root);
+  const entry = tasks.find((task) => task.id === id).timeline.find((item) => item.type === 'acceptance_review');
+  assert.equal(entry.summary, review.failedChecks.join('; '));
+});
+
+test('review findings cover blocked checks and older, plainer records', () => {
+  assert.deepEqual(reviewFindings({ failed: [{ check: 'a', evidence: 'x' }], blocked: [{ check: 'b' }], passed: ['ok'] }), { failed: ['a: x', 'b'], passed: ['ok'] });
+  assert.deepEqual(reviewFindings({ failed: 'plain', passed: null }), { failed: ['plain'], passed: [] });
+  assert.deepEqual(reviewFindings({ failed: [{ other: 1 }] }).failed, ['{"other":1}']);
+  assert.deepEqual(reviewFindings(null), { failed: [], passed: [] });
 });
 
 test('a lineage bundle copes with a task that never ran, and stays inside the workspace', async () => {
