@@ -323,7 +323,7 @@ run. This matters for device and instrumentation work where a shell wrapper may
 spawn long-lived `adb`, `frida`, `tcpdump`, or proxy processes.
 
 A runner that is killed outright (SIGKILL, out of memory) cannot do that. It
-therefore records the worker it starts in the task's `worker_process.json`, and
+therefore records each worker it starts in the task's `workers/` folder, and
 the next runner stops that worker and its process group before it runs the task
 again. It only stops a process it can tell apart from an unrelated one with the
 same pid, so not on Windows, on another host or in another container. Work a

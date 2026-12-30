@@ -73,11 +73,26 @@ writeFileSync(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id +
     assert.equal(status, 'completed');
     assert.deepEqual(pids.map(alive), [false, false]);
     assert.equal((await readFile(path.join(root, 'finished'), 'utf8')).trim().split('\n').length, 1);
-    // A run that ends normally leaves no record.
-    assert.equal(existsSync(path.join(taskRuntimeDirFor(root, 'q', run.taskId), 'worker_process.json')), false);
+    // Neither the stopped worker nor one that ended normally leaves a record.
+    assert.deepEqual(readdirSync(path.join(taskRuntimeDirFor(root, 'q', run.taskId), 'workers')), []);
     assert.deepEqual(readdirSync(path.join(root, 'runtime/loops/q/active')), []);
   });
 }
+
+test('a run removes only the record of its own worker', posix, async () => {
+  const root = await temp();
+  // Stands in for a successor: it writes its record while this worker runs.
+  await writeFile(path.join(root, 'worker.mjs'), `
+import { readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+const records = path.join(path.dirname(process.env.LOOP_CHECKPOINTS_DIR), 'workers');
+writeFileSync('seen', String(readdirSync(records).length));
+writeFileSync(path.join(records, 'successor.json'), '{}');`);
+  const { task } = await enqueueTask(root, { queue: 'q', title: 'Describe it', task: 'Describe it.' });
+  await runQueueOnce(root, { queue: 'q', dispatcher: 'node worker.mjs', checkpointPollMs: 0 });
+  assert.equal(await readFile(path.join(root, 'seen'), 'utf8'), '1');
+  assert.deepEqual(readdirSync(path.join(taskRuntimeDirFor(root, 'q', task.id), 'workers')), ['successor.json']);
+});
 
 test('only the recorded process is stopped, never another one with its pid', posix, async () => {
   const file = path.join(await temp(), 'worker_process.json');
