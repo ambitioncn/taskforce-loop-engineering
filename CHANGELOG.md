@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.48 - 2026-12-30
 
 - Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
 - When a runner is killed outright, the next one stops the worker it left running before it runs the task again. Both workers used to finish the task. Canceling the task stops that worker too. See the limits in `docs/architecture.md`.

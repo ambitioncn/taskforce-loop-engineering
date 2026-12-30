@@ -1,4 +1,18 @@
-# Upgrading to Taskforce Loop Engineering 0.16.47
+# Upgrading to Taskforce Loop Engineering 0.16.48
+
+## From 0.16.47
+
+Install `taskforce-loop-engineering@0.16.48`. No state migration is required.
+
+- Verification rules changed, so a finished task is judged again when its
+  acceptance is refreshed. One that passed with an unnoticed `not ok` goes back
+  to revision. Approvals stay valid while their evidence is unchanged.
+- Run the OpenClaw, Hermes or WorkBuddy installer again to update the routing
+  instructions it wrote.
+- A revision plan saved with `--force` needs `--force` again when it is applied.
+- If using the optional
+  [OpenClaw scope example](examples/openclaw-scope/README.md), update its
+  `pins.json` from this release together with the CLI.
 
 ## From 0.16.46
 
