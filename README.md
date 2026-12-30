@@ -1536,7 +1536,8 @@ safeguard: it cannot recognize every phrasing, a request that merely mentions
 such an action is gated too, and the review happens after the worker has run.
 For a queue whose every result must be reviewed, set
 `"requiresHumanGate": true` in its config. Tasks routed from chat use
-`risk=model_assessed` and skip this inference.
+`risk=model_assessed` and skip this inference. A revision keeps the level of the
+task it revises; what people add to it can raise the level.
 
 Live instrumentation and process-control requests are gated even when they are
 local-only. Tasks mentioning tools or actions such as `frida`, `tcpdump`,
