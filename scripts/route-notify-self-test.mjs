@@ -31,6 +31,18 @@ assert.deepEqual(classifyLoopMessage('你用loop engineering把刚才那个前�
 assert.deepEqual(classifyLoopMessage('你看下loop engineering状态'), {
   intent: 'status', risk: 'model_assessed', enqueue: false, readOnly: true
 });
+// Naming the product as the object of maintenance is not an invocation.
+for (const message of [
+  '你来升级最新的loop engineering', '你把loop的改动提交到github',
+  'Upgrade Loop Engineering', 'Submit the Loop changes to GitHub', 'Repair task-runner'
+]) {
+  const result = classifyLoopMessage(message);
+  assert.equal(result.intent, 'direct', message);
+  assert.equal(result.enqueue, false, message);
+}
+for (const message of ['走 loop：升级 Loop Engineering', 'Use Loop Engineering: upgrade Loop Engineering']) {
+  assert.equal(classifyLoopMessage(message).intent, 'execute', message);
+}
 // Running a question as an order supersedes the active task, so anything that
 // reads as a question, a negation or past work must not execute.
 for (const message of [

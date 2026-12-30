@@ -201,6 +201,9 @@ already loop-managed to prevent recursive re-enqueue. Existing generated files
 are not overwritten unless `--force` is supplied after review. The installed
 conversation policy treats an explicit Loop Engineering request as enqueue plus
 immediate execution; explicit queue-only wording remains the override.
+"Upgrade Loop Engineering" is a request to maintain the tool, not to run a
+task through it. Do not retry a direct result with an execution prefix
+unless the user explicitly requested Loop execution.
 The confirmed installer also creates and enables a managed per-queue systemd
 user timer. It wakes the adaptive scheduler once per minute; the persisted
 scheduler cadence still decides whether work is due. Generated queue configs

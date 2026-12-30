@@ -34,6 +34,7 @@ const humanPlan = await run(process.execPath, [installer, ...base]); if (humanPl
 const install = await run(process.execPath, [installer, ...base, '--confirm-install', '--json']); if (install.code !== 0 || JSON.parse(install.stdout).status !== 'installed') throw new Error(`Hermes install failed: ${install.stderr}`);
 const queue = JSON.parse(await readFile(path.join(root, 'configs/loops/queues/hermes-tasks.json'), 'utf8')); if (queue.dispatcher !== 'node scripts/loops/hermes-loop-dispatch.mjs' || queue.scheduler?.required !== true) throw new Error('Hermes queue wiring missing');
 const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8'); if (!instructions.includes('Use Loop Engineering to fix this issue') || !instructions.includes('Queue this only; do not run it yet') || /走 loop|只入队|只排队/.test(instructions)) throw new Error('Hermes English conversation instructions are missing or contain Chinese routing examples');
+if (!instructions.includes('Upgrade Loop Engineering') || instructions.includes('Treat explicit references')) throw new Error('Missing maintenance routing boundary: Upgrade Loop Engineering');
 const wrapper = await readFile(path.join(root, 'scripts/loops/hermes-loop.mjs'), 'utf8'); if (!wrapper.includes("'--source-message-id'")) throw new Error('Hermes wrapper does not complete the source with a message id'); if (!wrapper.includes('queue') || !wrapper.includes('continue') || /只入队|只排队|继续当前/.test(wrapper)) throw new Error('Hermes English wrapper routing was not fully localized');
 if (!wrapper.includes('process.exitCode = tickCode;') || wrapper.includes('process.exitCode = tickCode || humanCode || terminalCode;')) throw new Error('Hermes scheduler health still depends on notification delivery');
 {
@@ -89,6 +90,7 @@ const calls = await readFile(systemctlCapture, 'utf8'); if (!calls.includes('["-
 const reinstall = await run(process.execPath, [installer, ...base, '--language', 'zh', '--confirm-install', '--force', '--json']);
 if (reinstall.code !== 0) throw new Error(`Hermes reinstall failed: ${reinstall.stderr}`);
 const hermesInstructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+if (!hermesInstructions.includes('升级 Loop Engineering') || hermesInstructions.includes('Treat explicit references')) throw new Error('Missing maintenance routing boundary: 升级 Loop Engineering');
 if (hermesInstructions.split('<!-- loop-engineering:hermes:start -->').length !== 2 || !hermesInstructions.includes('Loop Engineering 会话路由（Hermes）') || hermesInstructions.includes('conversation routing (Hermes)')) throw new Error('Hermes reinstall did not replace the managed AGENTS.md block');
 const hermesManifest = JSON.parse(await readFile(path.join(root, 'runtime/loop-engineering-hermes-install.json'), 'utf8'));
 if ((hermesManifest.status !== 'installed' || hermesManifest.managedInstructions?.content !== hermesInstructions.slice(hermesInstructions.indexOf('\n<!-- loop-engineering:hermes:start -->')))) throw new Error('Hermes manifest does not record the managed block');

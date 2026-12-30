@@ -123,6 +123,7 @@ for (const failure of ['ordinary', 'overflow', 'terminal-ordinary', 'terminal-ov
   assert.equal((await runQueueOnce(root, options)).processed, false);
 }
 const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+if (!instructions.includes('Upgrade Loop Engineering') || instructions.includes('Treat explicit references')) throw new Error('Missing maintenance routing boundary: Upgrade Loop Engineering');
 if (!instructions.includes('Use Loop Engineering to fix this issue') || !instructions.includes('Queue this only; do not run it yet') || /走 loop|只入队|只排队/.test(instructions)) throw new Error('English conversation instructions are missing or contain Chinese routing examples');
 const wrapper = await readFile(path.join(root, 'scripts/loops/openclaw-loop.mjs'), 'utf8');
 // A slow worker must outlive its routing caller, retaining observable output.
@@ -505,6 +506,7 @@ const zhInstall = await run([...installBase, '--worker-agent', 'builder', '--lan
 if (zhInstall.code !== 0 || JSON.parse(zhInstall.stdout).language !== 'zh') throw new Error(`Chinese installation failed: ${zhInstall.stderr}`);
 const zhQueue = JSON.parse(await readFile(path.join(root, 'configs/loops/queues/test-tasks.json'), 'utf8'));
 const zhInstructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+if (!zhInstructions.includes('升级 Loop Engineering') || zhInstructions.includes('Treat explicit references')) throw new Error('Missing maintenance routing boundary: 升级 Loop Engineering');
 const zhDispatcher = await readFile(path.join(root, 'scripts/loops/openclaw-loop-dispatch.mjs'), 'utf8');
 const zhNotifier = await readFile(path.join(root, 'scripts/loops/openclaw-loop-notify.mjs'), 'utf8');
 if (zhQueue.language !== 'zh' || !zhInstructions.includes('Loop Engineering 会话路由') || !zhDispatcher.includes('已经由 Loop Engineering 管理') || !zhNotifier.includes('通知器需要消息参数')) throw new Error('Chinese installation did not localize generated configuration and runtime files');
