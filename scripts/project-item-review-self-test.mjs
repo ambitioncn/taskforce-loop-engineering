@@ -640,3 +640,17 @@ test('Feishu mixed escapes: preserve binding and refuse ambiguous ids', async ()
   assert.equal((await run()).state, 'accepted');
   assert.equal((await run()).action, 'item_decision_refused');
 });
+
+test('only a review or a change draft is told to report no changed files', async () => {
+  const { root } = await project([{ id: 'OPS-3', title: 'Export', required: true, status: 'in_progress' }]);
+  const plan = async (options) => {
+    const { task } = await enqueueTask(root, { queue: 'opsq', title: 'Draft change log for the API', task: 'Implement it.', projectId: 'ops', ...options });
+    const contract = await writeTaskContract(root, 'opsq', task, {});
+    return { task, text: (await writeDevPlan(root, 'opsq', task, contract, await writeAcceptancePlan(root, 'opsq', task, contract))).plan.supplemental_instructions.join(' ') };
+  };
+  assert.doesNotMatch((await plan({})).text, /files_changed: \[\]/);
+  assert.match((await plan({ changeRequest: { project: 'ops', id: 'CR-001' } })).text, /files_changed: \[\]/);
+  // The submission command names the producer, whose environment may lack it.
+  const { task, text } = await plan({ backlogItemId: 'OPS-3' });
+  assert.match(text, new RegExp(`--item ["']?OPS-3["']? --queue ["']?opsq["']? --task-id ["']?${task.id}["']? --evidence`));
+});
