@@ -1,4 +1,14 @@
-# Upgrading to Taskforce Loop Engineering 0.16.46
+# Upgrading to Taskforce Loop Engineering 0.16.47
+
+## From 0.16.46
+
+Install `taskforce-loop-engineering@0.16.47`. No state migration is required.
+Saved revision plans get their risk level from the source task when they are
+applied, so a plan with changed text can now ask for review. If you patch or
+check `bin/loop-engineering.mjs` yourself, its commands are now in `lib/cli/`.
+If using the optional
+[OpenClaw scope example](examples/openclaw-scope/README.md), update its
+`pins.json` from this release together with the CLI.
 
 ## From 0.16.45
 
