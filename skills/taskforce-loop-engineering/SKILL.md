@@ -5,7 +5,9 @@ description: "Durable explicit task/project loops with verification, revisions, 
 
 # Taskforce Loop Engineering
 
-Use this skill only when the user explicitly invokes Loop Engineering, says `走 loop`, `loop engineering`, `丢进 Ironman loop`, `loop Ironman`, `task-runner`, names a loop queue, or asks to operate an existing loop.
+Route work only when the user explicitly asks Loop to execute it (for example, `走 loop` or `Use Loop Engineering: <task>`), or explicitly requests a queue or task operation. A mention of Loop Engineering, task-runner or a queue name alone is not an invocation.
+
+A product name is not an execution request. Handle "Upgrade Loop Engineering" and "Submit the Loop changes to GitHub" directly unless the user explicitly asks to run the work through Loop. Never add an execution prefix just because the message names Loop. For example, handle `升级 Loop Engineering` directly. After `handle_directly` or a status summary, retry with an execution prefix only for a missed explicit execution request, never for status questions or gate replies.
 
 Do not route ordinary chat, research, explanations, or simple direct tasks into a loop unless the user explicitly invokes it.
 

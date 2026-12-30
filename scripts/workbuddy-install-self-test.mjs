@@ -246,6 +246,9 @@ test('route reports what the router did instead of always saying queued', async 
   const plain = await box.wrapper(['route', '--message', 'fix the typo in README']);
   assert.equal(plain.code, 0, plain.stderr);
   assert.match(plain.stdout, /Not queued/);
+  const maintenance = await box.wrapper(['route', '--message', 'Upgrade Loop Engineering', '--json']);
+  assert.equal(JSON.parse(maintenance.stdout).action, 'handle_directly');
+  assert.match(JSON.parse(maintenance.stdout).message, /not merely named it/);
   assert.doesNotMatch(plain.stdout, /^Queued/m);
   assert.deepEqual(await readdir(inbox).catch(() => []), []);
   const explicit = await box.wrapper(['route', '--message', 'Use Loop Engineering: fix the typo in README']);

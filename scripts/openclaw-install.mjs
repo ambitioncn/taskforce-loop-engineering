@@ -410,8 +410,8 @@ function instructionsBlock({ queue, language }) {
 ## Loop Engineering 会话路由
 
 - 仅路由明确要求使用 Loop 的请求。\`走 loop\` 表示入队并立即执行一次；只有 \`只入队\` 或 \`只排队\` 才不立即执行。
+- 产品名不等于执行指令。比如“升级 Loop Engineering”“把 Loop 的改动提交到 GitHub”应直接处理，除非用户明确要求交给 Loop 执行。不要仅因提到 Loop 就补执行前缀。
 - 如果 route 说没有入队（handle_directly 或只返回状态摘要），但用户确实明确要求用 Loop 执行，请把消息开头改成 \`走 loop：\` 后重新运行一次 route。回复问题的消息（\`LOOP <gate> <回答>\`）和对项目条目的决定（\`LOOP ITEM <项目>:<条目> accept|reject <原因>\`）也要原样交给 route，由它直接记录，不要改写，也不要自己回答。
-- \`用 loop engineering\`、\`丢进 Ironman loop\`、\`loop Ironman\` 和 \`task-runner\` 也属于明确的 Loop 请求。
 - 从当前工作区运行 \`node scripts/loops/openclaw-loop.mjs route --message "<完整用户消息>" --source-channel <渠道> --source-target <会话> --source-account <账号> --source-message-id <消息 ID>\`，四个来源参数都必须提供。
 - 会话来源任务必须使用标准包装器。缺少来源元数据时必须失败关闭，不能退回手工入队或直接运行队列。
 - 人工门禁或终态只有在通知命令成功并写入通知记录后才算已送达。
@@ -427,9 +427,9 @@ function instructionsBlock({ queue, language }) {
 ## Loop Engineering conversation routing
 
 - Route only explicit Loop Engineering requests. For example, \`Use Loop Engineering to fix this issue\` and \`Run this through Loop Engineering\` enqueue the request and immediately execute one tick.
-- If route reports that the message was not queued (handle_directly, or only a status summary) although the user explicitly asked for Loop Engineering, run route once more with the message starting with \`Use Loop Engineering:\`. Replies to a question (\`LOOP <gate> <answer>\`) and decisions on a project item (\`LOOP ITEM <project>:<item> accept|reject <reason>\`) also go to route unchanged, which records them; never rewrite them or answer them yourself.
+- A product name is not an execution request. Handle "Upgrade Loop Engineering" and "Submit the Loop changes to GitHub" directly unless the user explicitly asks to run the work through Loop. Never add an execution prefix just because the message names Loop.
+- If route reports that the message was not queued (handle_directly, or only a status summary) but the user explicitly asked Loop to execute the work, run route once more with the message starting with \`Use Loop Engineering:\`. Replies to a question (\`LOOP <gate> <answer>\`) and decisions on a project item (\`LOOP ITEM <project>:<item> accept|reject <reason>\`) also go to route unchanged, which records them; never rewrite them or answer them yourself.
 - \`Queue this only; do not run it yet\` suppresses immediate execution. \`Continue the current loop with this amendment: ...\` amends the active task instead of replacing it.
-- Treat explicit references to \`Loop Engineering\`, \`the loop\`, \`task-runner\`, or a named loop queue as Loop requests.
 - Run \`node scripts/loops/openclaw-loop.mjs route --message "<full user message>" --source-channel <channel> --source-target <target> --source-account <account> --source-message-id <message id>\` from this workspace; all four source flags are required.
 - For conversation-originated work, the standard wrapper is mandatory. Missing source metadata must fail closed; never fall back to manual enqueue or direct run-queue.
 - A human-gated or terminal state is not delivered until its notification command succeeds and writes a notification record.
