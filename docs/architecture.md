@@ -325,7 +325,7 @@ spawn long-lived `adb`, `frida`, `tcpdump`, or proxy processes.
 A runner that is killed outright (SIGKILL, out of memory) cannot do that. It
 therefore records each worker it starts in the task's `workers/` folder, and
 the next runner stops that worker and its process group before it runs the task
-again. It only stops a process it can tell apart from an unrelated one with the
+again. Canceling the task stops it too. It only stops a process it can tell apart from an unrelated one with the
 same pid, so not on Windows, on another host or in another container. Work a
 dispatcher hands to another service, or to a process that left its group, is not
 stopped either; use action reservations for effects that must not happen twice.
