@@ -624,3 +624,19 @@ test('Feishu rich text hyphens: preserve binding and refuse ambiguous ids', asyn
   assert.equal((await run()).state, 'accepted');
   assert.equal((await run()).action, 'item_decision_refused');
 });
+test('Feishu mixed escapes: preserve binding and refuse ambiguous ids', async () => {
+  const row = { id: 'OPS-2_a', title: 'Export', required: true, status: 'in_progress' };
+  const { root, write, read } = await project([row]);
+  const projectId = 'ops-test_b';
+  await write('configs/loops/projects/ops-test_b.json', { ...await read('configs/loops/projects/ops.json'), project: projectId });
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await projectItemSubmit(root, { project: projectId, item: row.id, evidence: 'evidence/metrics.txt', ...source });
+  const run = (extra = {}) => routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops\\-test\\_b:OPS\\-2\\_a accept', ...source, ...extra });
+  assert.match((await run({ sourceTarget: 'chat:2' })).reason, /another conversation/);
+  assert.match((await run({ message: 'LOOP ITEM ops\\-test\\_b:OPS\\-2\\_a reject' })).reason, /needs --reason/);
+  await write('state/backlog.json', { items: [row, { ...row, id: 'OPS\\-2\\_a' }] });
+  assert.match((await run()).reason, /Ambiguous/);
+  await write('state/backlog.json', { items: [row] });
+  assert.equal((await run()).state, 'accepted');
+  assert.equal((await run()).action, 'item_decision_refused');
+});
