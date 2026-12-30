@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.46 - 2026-12-30
 
 - A revision keeps the risk level of the task it revises instead of being judged by its generated text, which says "fix" and "change" for every task. Revisions of low-risk tasks added with `enqueue` no longer all wait for a person. A new title or body, amendments and a reviewer's comments can still raise the level, and so can a high-risk action in a strategy. Revisions already queued are judged as before. Tasks from chat were not affected.
 - Lineage bundles list the checks a review did not pass, instead of "no summary". The dashboard timeline shows them as text instead of `[object Object]`.
