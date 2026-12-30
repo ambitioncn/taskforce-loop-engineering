@@ -1,4 +1,14 @@
-# Upgrading to Taskforce Loop Engineering 0.16.44
+# Upgrading to Taskforce Loop Engineering 0.16.45
+
+## From 0.16.44
+
+Install `taskforce-loop-engineering@0.16.45`. No state migration is required,
+and either version can work on the same workspace, so you can go back to 0.16.44.
+This release moves the core into several files without changing what it does.
+If you patch or check `lib/core.mjs` yourself, its code is now in `lib/core/`.
+If using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+update its scripts and `pins.json` from this release together with the CLI. The
+earlier scripts cannot adapt the new layout and stop.
 
 ## From 0.16.43
 

@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.16.45 - 2026-12-30
 
-- The OpenClaw scope example pins the CLI and every module under `lib/` for releases after 0.16.44, and stops if one is changed, missing or added. `node examples/openclaw-scope/pin.mjs` records a release's hashes. Earlier entries are unchanged.
-- The example finds the core code it adapts in `lib/core.mjs` or in parts under `lib/core/`, and is ready for the split below.
 - `lib/core.mjs` is now a short file that re-exports the parts in `lib/core/`. Code was moved without changes: commands, files, exports and behavior are the same. A new check keeps the parts in layers without import cycles.
+- The OpenClaw scope example pins the CLI and every module under `lib/` for releases after 0.16.44, and stops if one is changed, missing or added. `node examples/openclaw-scope/pin.mjs` records a release's hashes. Earlier entries are unchanged.
+- The example finds the core code it adapts in `lib/core.mjs` or in parts under `lib/core/`.
 
 ## 0.16.44 - 2026-12-29
 
