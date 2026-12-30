@@ -370,7 +370,7 @@ export function wrapperSource({ queue, loopBin, language, kick }) {
     projectAmbiguous: text(language, 'The message names more than one backlog item; name one.', '消息里提到了不止一个条目，请只说一个。'),
     projectWaiting: text(language, 'A project task is waiting for your answer; answer it to continue.', '项目有任务在等你回答问题，回答后会继续。'),
     amendmentRefused: text(language, 'Not amended: the newest task from this conversation is waiting for an answer, or was canceled or replaced. Answer its question, or send a new request.', '没有补充：这个会话最新的任务正在等待回答，或已被取消或替换。请先回答它的问题，或者发一个新的请求。'),
-    notQueued: text(language, 'Not queued: the router did not read this as an explicit Loop Engineering request. If the user did ask for Loop Engineering, run route again with the message starting with "Use Loop Engineering:"; otherwise handle it directly.', '未入队：路由没有把这条消息识别为明确的 Loop Engineering 请求。如果用户确实要求走 loop，请在消息开头加上"走 loop："后重新运行 route；否则直接处理。')
+    notQueued: text(language, 'Not queued: the router did not read this as an explicit Loop Engineering request. Only if the user explicitly asked Loop to execute the work (not merely named it), run route again with the message starting with "Use Loop Engineering:"; otherwise handle it directly.', '未入队：路由没有把这条消息识别为明确的 Loop Engineering 请求。仅当用户明确要求交给 Loop 执行（而非仅提及产品名）时，请在消息开头加上"走 loop："后重新运行 route；否则直接处理。')
   };
   Object.assign(messages, {
     nothingPending: text(language, 'Nothing is waiting for you.', '没有需要你处理的任务。'),
@@ -532,9 +532,10 @@ Loop Engineering 把任务放进当前工作区的队列；一个系统后台任
 - 存在 \`scripts/loops/workbuddy-loop.mjs\` 说明已安装，直接按"路由请求"处理。
 - 否则还没有安装。告诉用户需要先把 Loop Engineering 安装到本工作区，然后只运行安装计划（不写文件）：\`${install}\`（找不到命令时用 \`${npxInstall}\`）。把计划摘要给用户看（会写入工作区文件，并安装一个每分钟运行的系统后台任务），用户明确同意后再加 \`--confirm-install\` 运行。未经同意不要安装。
 - 如果安装因权限被拒绝（WorkBuddy 的沙箱可能不允许创建系统后台任务），请用户在"终端"里运行同一条带 \`--confirm-install\` 的命令。
-- 安装需要已登录的 CodeBuddy CLI（\`npm install -g @tencent-ai/codebuddy-code\`，在终端运行一次 \`codebuddy\` 并输入 /login）。安装完成后再路由用户原来的请求。
+- 安装需要已登录的 CodeBuddy CLI（\`npm install -g @tencent-ai/codebuddy-code\`，在终端运行一次 \`codebuddy\` 并输入 /login）。安装完成后仅路由用户明确要求交给 Loop 执行的任务。
 
 ## 路由请求
+- 产品名不等于执行指令。比如“升级 Loop Engineering”“把 Loop 的改动提交到 GitHub”应直接处理，除非用户明确要求交给 Loop 执行。不要仅因提到 Loop 就补执行前缀。
 - 仅路由明确的 Loop Engineering 请求；已由 loop 管理的任务不能再次路由。
 - 运行 \`node scripts/loops/workbuddy-loop.mjs route --message "<完整用户消息>"\`，并把输出如实告诉用户：已入队的请求会在一分钟内开始执行；输出说未入队时按提示处理。
 - 不要在 WorkBuddy 里运行 \`run-once\` 或 \`scheduler-tick\`：WorkBuddy 的沙箱会挡住 CodeBuddy CLI 的登录信息，任务会以"未登录"失败。
@@ -567,9 +568,10 @@ Loop Engineering queues tasks in the current workspace; a system background job 
 - If \`scripts/loops/workbuddy-loop.mjs\` exists, it is installed: go to "Routing a request".
 - Otherwise it is not. Tell the user Loop Engineering must be installed in this workspace first, and run only the install plan (it writes nothing): \`${install}\` (if the command is not found, \`${npxInstall}\`). Show the user the plan summary (it writes workspace files and installs a system background job that runs every minute) and rerun with \`--confirm-install\` only after they explicitly agree. Never install without that agreement.
 - If the install is refused for lack of permission (WorkBuddy's sandbox may not allow creating a background job), ask the user to run the same command with \`--confirm-install\` in Terminal.
-- The install needs a logged-in CodeBuddy CLI (\`npm install -g @tencent-ai/codebuddy-code\`, then run \`codebuddy\` once in Terminal and type /login). Once installed, route the user's original request.
+- The install needs a logged-in CodeBuddy CLI (\`npm install -g @tencent-ai/codebuddy-code\`, then run \`codebuddy\` once in Terminal and type /login). Once installed, route only an explicitly requested Loop task.
 
 ## Routing a request
+- A product name is not an execution request. Handle "Upgrade Loop Engineering" and "Submit the Loop changes to GitHub" directly unless the user explicitly asks to run the work through Loop. Never add an execution prefix just because the message names Loop.
 - Route only explicit Loop Engineering requests. Never route a task the loop already manages.
 - Run \`node scripts/loops/workbuddy-loop.mjs route --message "<full user message>"\` and tell the user what its output says: a queued request starts within a minute; if it says the request was not queued, follow its advice.
 - Do not run \`run-once\` or \`scheduler-tick\` from WorkBuddy: its sandbox hides the CodeBuddy login from them, so the task fails as logged out.

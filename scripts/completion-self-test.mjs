@@ -400,7 +400,10 @@ test('a "LOOP <gate> <answer>" reply answers the question instead of starting a 
   assert.equal((await route(`LOOP ${gate.gateId} postgres`, 'chat:2')).action, 'gate_reply_refused');
   // Feishu rich text escapes the hyphens every gate id contains. Only the id
   // is decoded, only for Feishu; the answer reaches the task as it was sent.
-  const escaped = gate.gateId.replaceAll('-', '\\-');
+  const escaped = gate.gateId.replace(/[._-]/g, '\\$&');
+  assert.match(escaped, /\\_/);
+  assert.equal((await route('LOOP fake\\-task\\_id\\.v:cp1 hello')).action, 'gate_not_found');
+  assert.equal((await route('LOOP fake\\!task:cp1 hello')).action, 'handle_directly');
   assert.equal((await routeLoopMessage(box.root, { queue: 'cq', route: true, message: `LOOP ${escaped} postgres`, sourceChannel: 'slack', sourceTarget: 'chat:1', sourceAccount: 'main' })).action, 'handle_directly');
   assert.equal((await route(`LOOP ${escaped} postgres`, 'chat:2')).action, 'gate_reply_refused');
   const answered = await route(`LOOP ${escaped} postgres\\-main`);
