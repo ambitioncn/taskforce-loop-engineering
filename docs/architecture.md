@@ -15,6 +15,11 @@ or earlier ones in its own:
 | Code tasks | `code-git`, `code-worktree`, `code-cleanup`, `code-task` |
 | Running | `diagnostics`, `runner`, `code-run`, `scheduler` |
 
+The commands live in `lib/cli/`, one file per area, and use the core through
+`lib/core.mjs`. `bin/loop-engineering.mjs` only parses the arguments and picks a
+command. To add one, write it in the file for its area, pick it in `bin/`, and
+add it to `lib/cli/help.mjs` and its flags to `lib/cli/args.mjs`.
+
 `scripts/core-layers-self-test.mjs` holds the exact order and the public names,
 and fails on an import cycle, an upward import or a lost export. Add new code to
 the part that owns the topic; use `git blame -C -C` to see past the move.

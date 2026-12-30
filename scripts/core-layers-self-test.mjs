@@ -1,5 +1,6 @@
-// lib/core.mjs only re-exports. The parts in lib/core/ form layers: each may
-// import only parts listed before it, so there are no import cycles.
+// lib/core.mjs only re-exports, and bin/loop-engineering.mjs only picks a
+// command. The parts in lib/core/ and lib/cli/ form layers: each may import
+// only parts listed before it, so there are no import cycles.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -15,6 +16,11 @@ const layers = [
   'project.mjs', 'project-change.mjs', 'relay.mjs', 'project-plan.mjs', 'routing.mjs', 'progress.mjs',
   'code-git.mjs', 'code-worktree.mjs', 'code-cleanup.mjs', 'code-task.mjs', 'diagnostics.mjs',
   'runner.mjs', 'code-run.mjs', 'scheduler.mjs'
+];
+const commandLayers = [
+  'output.mjs', 'args.mjs', 'help.mjs', 'loops.mjs', 'projects.mjs', 'queues.mjs', 'people.mjs',
+  'revisions.mjs', 'revision-audit.mjs', 'revision-ci-setup.mjs', 'revision-ci-repair.mjs',
+  'revision-ci-health.mjs', 'revision-ci-self-test.mjs', 'code.mjs', 'reports.mjs', 'control-plane.mjs'
 ];
 // The names other code relies on. Removing one breaks callers of lib/core.mjs.
 const names = `
@@ -86,6 +92,29 @@ test('modules the core uses do not import the core back', async () => {
   };
   for (const file of layers) for (const from of imports(await read(`core/${file}`))) if (from.startsWith('../')) await visit(from.slice(3));
   assert.ok(seen.size > 0);
+});
+
+test('command parts are listed, import only earlier ones, and reach the core through lib/core.mjs', async () => {
+  assert.deepEqual((await readdir(new URL('../lib/cli/', import.meta.url))).sort(), [...commandLayers].sort());
+  for (const [index, file] of commandLayers.entries()) {
+    const source = await read(`cli/${file}`);
+    const earlier = new Set(commandLayers.slice(0, index).map((name) => `./${name}`));
+    for (const from of imports(source)) {
+      if (from.startsWith('./')) assert.ok(earlier.has(from), `cli/${file} may not import ${from}`);
+      assert.doesNotMatch(from, /^\.\.\/core\/|\/bin\//, `cli/${file} imports ${from}`);
+    }
+    assert.doesNotMatch(source, /import\.meta/, `cli/${file}: use PACKAGE_ROOT`);
+  }
+});
+
+test('every command in the help is picked by the CLI, and the CLI file holds no command', async () => {
+  const bin = await read('../bin/loop-engineering.mjs');
+  const { HELP } = await import('../lib/cli/help.mjs');
+  const commands = new Set([...HELP.matchAll(/^ {2}loop-engineering ([a-z][a-z-]+)/gm)].map((match) => match[1]));
+  assert.ok(commands.size > 60);
+  const picked = [...commands].filter((name) => bin.includes(`'${name}'`) || /^(?:todo|agent|action|dashboard|peer|team)-/.test(name));
+  assert.deepEqual([...commands].filter((name) => !picked.includes(name)), []);
+  assert.deepEqual([...bin.matchAll(/^(?:async )?function (\w+)/gm)].map((match) => match[1]), ['main']);
 });
 
 test('lib/core.mjs only re-exports, and keeps its public names', async () => {
