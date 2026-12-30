@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
+
 ## 0.16.47 - 2026-12-30
 
 - `bin/loop-engineering.mjs` now only picks the command. The commands moved to `lib/cli/`, one file per area, without changes: flags, output and exit codes are the same.

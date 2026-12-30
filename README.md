@@ -917,8 +917,9 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   interactive terminal; from chat, reply `LOOP ITEM`. The review task is a
   read-only single task (L1, no gate of its own); the item's text stays in its
   request file under `runtime/loops/projects/<project>/item-reviews/`.
-- **Feishu** rich text escapes hyphens (`OPS\-2`). The identifiers in `LOOP ITEM`,
-  `LOOP CR` and `LOOP <gate-id>` replies are read either way; the reason or
+- **Feishu** rich text escapes hyphens, underscores and periods (`OPS\-2`). The
+  identifiers in `LOOP ITEM`, `LOOP CR` and `LOOP <gate-id>` replies, and the
+  project name of a new change request, are read either way; the reason or
   answer after them is kept as sent. A decision is refused when the backlog
   has items under both spellings.
 - **Chat decisions** come only from the account and conversation that
