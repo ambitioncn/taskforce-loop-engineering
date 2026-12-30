@@ -51,6 +51,29 @@ test('redelivery of a change request creates one draft per conversation and mess
   assert.equal((await f.route(message, { ...conv, sourceMessageId: 'new' })).id, 'CR-003');
 });
 
+test('Feishu escapes in a project name: a new change request and the replies to it', async t => {
+  const f = await workspace(t);
+  const spec = await readJson(path.join(f.root, 'configs/loops/projects/p.json'));
+  // Two projects on the queue, so the name must decide.
+  await f.put('configs/loops/projects/ops-t_b.v2.json', { ...spec, project: 'ops-t_b.v2' });
+  const text = 'file\\_name 保持原样';
+  const created = await f.route(`走 loop：需求变更 ops\\-t\\_b\\.v2：${text}`);
+  assert.deepEqual([created.action, created.project], ['change_requested', 'ops-t_b.v2']);
+  const record = await readJson(path.join(f.root, 'runtime/loops/projects/ops-t_b.v2/changes', `${created.id}.json`));
+  assert.equal(record.request, text);
+  const reply = (verb, source) => f.route(`LOOP CR ops\\-t\\_b\\.v2：${created.id.replace('-', '\\-')} ${verb}`, source);
+  assert.equal((await reply('show')).action, 'change_shown');
+  assert.equal((await reply('cancel', other)).action, 'change_refused');
+  assert.equal((await reply('cancel')).action, 'change_canceled');
+  // Only Feishu escapes names, and an unknown name stays part of the request.
+  const message = '走 loop：需求变更 ops\\-t\\_b\\.v2：加导出';
+  const slack = await f.route(message, { ...conv, sourceChannel: 'slack', sourceMessageId: 's1' }).catch(() => null);
+  assert.notEqual(slack?.action, 'change_requested');
+  await rm(path.join(f.root, 'configs/loops/projects/p.json'));
+  const named = await f.route('走 loop：需求变更 login\\_page：加导出');
+  assert.equal((await readJson(path.join(f.root, 'runtime/loops/projects/ops-t_b.v2/changes', `${named.id}.json`))).request, 'login\\_page：加导出');
+});
+
 test('redelivery resumes an incomplete change after a draft rules write failed', async t => {
   const f = await workspace(t);
   const message = '走 loop：需求变更 p：增加支付页面';
