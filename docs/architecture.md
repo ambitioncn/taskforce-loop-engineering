@@ -1,5 +1,24 @@
 # Taskforce Loop Engineering Architecture
 
+## Core layout
+
+`lib/core.mjs` is the public surface of the core and only re-exports. The code
+lives in `lib/core/`, in layers. A part imports only parts from earlier layers,
+or earlier ones in its own:
+
+| Layer | Parts |
+| --- | --- |
+| Files and settings | `base`, `queue-files`, `queue-lock`, `config`, `project-store`, `evidence` |
+| Records and judging | `contract`, `gate-store`, `queue-status`, `queue-store`, `judging`, `refresh` |
+| Queue and conversation | `revision`, `queue-ops`, `amendments`, `human-input`, `notifications` |
+| Projects and routing | `project`, `project-change`, `relay`, `project-plan`, `routing`, `progress` |
+| Code tasks | `code-git`, `code-worktree`, `code-cleanup`, `code-task` |
+| Running | `diagnostics`, `runner`, `code-run`, `scheduler` |
+
+`scripts/core-layers-self-test.mjs` holds the exact order and the public names,
+and fails on an import cycle, an upward import or a lost export. Add new code to
+the part that owns the topic; use `git blame -C -C` to see past the move.
+
 ## P3 derived operator plane
 
 `lib/operator-dashboard.mjs` is a one-way projection boundary above durable Loop artifacts. It reads P0 gate, P1 reservation, P2 control-plane, queue and project files and emits projection schema v1. It never calls their mutation functions and never serves raw artifacts. Live HTTP and static export share the same projection function, so the UI cannot become a source of truth.
