@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `bin/loop-engineering.mjs` now only picks the command. The commands moved to `lib/cli/`, one file per area, without changes: flags, output and exit codes are the same.
+- `queue-revision-ci-bootstrap` without `--json` prints its report. It wrote its files and then failed with `reviewOutput is not defined`.
 
 ## 0.16.46 - 2026-12-30
 

@@ -198,3 +198,19 @@ test('queue-human-input-resolve reads a secret from stdin or an owner-only file'
   json(run(['queue-human-input-resolve', '--root', root, '--queue', 'q', '--gate-id', 't3:cp1', '--input', '999', '--json']));
   assert.match(run(['--help']).stdout, /--input-stdin/);
 });
+
+test('queue-revision-ci-bootstrap reports the files it wrote, and its CI command runs', async () => {
+  const root = await tempRoot('bootstrap');
+  const result = run(['queue-revision-ci-bootstrap', '--root', root, '--queue', 'q', '--output-dir', 'ci']);
+  assert.equal(result.code, 0, result.stderr);
+  for (const [label, file] of Object.entries({
+    review: 'action-list.json', 'apply report': 'apply-report.json', 'audit chain': 'audit-chain.json',
+    'drift report': 'drift-report.md', baseline: 'previous-audit.json', manifest: 'bootstrap.json'
+  })) {
+    assert.ok(result.stdout.includes(`  ${label}: ${path.join('ci', file)}\n`), `${label}\n${result.stdout}`);
+    await readFile(path.join(root, 'ci', file));
+  }
+  const command = result.stdout.match(/ci command: loop-engineering (.*)/)[1].split(' ');
+  // The report files exist already, so checking again needs --force.
+  assert.equal(run([...command, '--root', root, '--force']).code, 0);
+});
