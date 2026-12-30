@@ -1,7 +1,7 @@
 # OpenClaw scoped Loop extension
 
 Standalone Linux example for Node 24 and the published taskforce-loop-engineering
-0.16.38 through 0.16.44 packages. It does not change the default runtime. Content
+0.16.38 through 0.16.45 packages. It does not change the default runtime. Content
 monitoring is not a sandbox.
 
 Run the five CI checks from the repository root. Each numbered check installs
