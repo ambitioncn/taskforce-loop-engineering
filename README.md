@@ -1591,7 +1591,8 @@ saved JSON plan. Before enqueueing a plan tied to a local run, the queue
 checks the saved source, refreshes acceptance under the queue lock and
 checks that the same revision is still needed. If evidence changed or
 cannot be verified, no revision is enqueued, even with `--force`. Refresh
-acceptance and regenerate the plan if a revision is still needed. The same
+acceptance and regenerate the plan if a revision is still needed. The risk level
+is worked out again from the source task; risk fields in the plan are ignored. The same
 checks apply to each saved plan selected by `--from-review`. Preview and
 review remain read-only.
 Blocked plans still require `--force`, and `--queue` can be supplied as an

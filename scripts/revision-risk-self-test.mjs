@@ -121,6 +121,48 @@ test('a saved plan carries the risk, and an edited one is assessed again', async
   }
 });
 
+test('risk fields edited into a saved plan have no effect', async () => {
+  const edits = {
+    'a lowered level': (planned) => { planned.revisionRisk.level = 'L1'; },
+    'a removed level': (planned) => { delete planned.revisionRisk; },
+    'a claimed assessment': (planned) => { planned.riskAssessment = 'model_assessed'; },
+    'a false request path': (planned) => { planned.revisionRisk.level = 'L1'; planned.revisionRequestPath = 'notes.json'; },
+    'a harmless text': (planned) => { planned.title = 'Notes'; planned.body = 'Describe it.'; }
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    const { root, run, start } = await queue();
+    const plan = await queueRevisionPlan(root, 'q', (await start('Deploy the export')).id);
+    edit(plan.plannedTask);
+    await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+    await queueRevisionApplyPlan(root, 'plan.json');
+    const second = await run();
+    assert.deepEqual([second.level, second.gate], ['L3', true], name);
+  }
+  // A hand-written plan has no source task to vouch for it.
+  const { root, run } = await queue();
+  await writeFile(path.join(root, 'plan.json'), JSON.stringify({ queue: 'q', plannedTask: { title: 'Deploy it', body: 'Deploy it.', riskAssessment: 'model_assessed' } }));
+  await queueRevisionApplyPlan(root, 'plan.json');
+  const task = await run();
+  assert.deepEqual([task.level, task.gate], ['L3', true]);
+});
+
+test('a saved plan for a chat task or with a strategy keeps the level it was planned with', async () => {
+  for (const [title, extra, options, level] of [
+    ['Fix the export', { riskAssessment: 'model_assessed' }, {}, 'model_assessed'],
+    ['Describe the export', {}, { strategy: '  Strategy change: fix the implementation another way.  ' }, 'L1'],
+    ['Describe the export', {}, { strategy: 'Strategy change: wipe the database.' }, 'L3']
+  ]) {
+    const { root, run, start } = await queue();
+    const plan = await queueRevisionPlan(root, 'q', (await start(title, extra)).id, options);
+    await writeFile(path.join(root, 'plan.json'), JSON.stringify(plan));
+    // Applying refreshes the request, so the second time its file has moved.
+    await queueRevisionApplyPlan(root, 'plan.json');
+    const again = await queueRevisionApplyPlan(root, 'plan.json', { force: true });
+    assert.equal((await run()).level, level, title);
+    assert.equal(again.nextTask.revisionRisk?.level ?? again.nextTask.riskAssessment, level, title);
+  }
+});
+
 test('tasks from chat stay model assessed, and a queue setting still decides', async () => {
   const { root, run, start } = await queue();
   const first = await start('Fix the export', { riskAssessment: 'model_assessed' });

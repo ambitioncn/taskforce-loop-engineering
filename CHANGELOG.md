@@ -4,6 +4,7 @@
 
 - `bin/loop-engineering.mjs` now only picks the command. The commands moved to `lib/cli/`, one file per area, without changes: flags, output and exit codes are the same.
 - `queue-revision-ci-bootstrap` without `--json` prints its report. It wrote its files and then failed with `reviewOutput is not defined`.
+- `queue-revision-apply-plan` works out the risk level again from the source task. Editing the risk fields of a saved plan could skip the review by a person. A plan whose text was changed is judged by its whole text and never below its source task; a plan without a source task is judged by its text alone.
 
 ## 0.16.46 - 2026-12-30
 
