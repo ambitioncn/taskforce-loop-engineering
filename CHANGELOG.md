@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
-- When a runner is killed outright, the next one stops the worker it left running before it runs the task again. Both workers used to finish the task. See the limits in `docs/architecture.md`.
+- When a runner is killed outright, the next one stops the worker it left running before it runs the task again. Both workers used to finish the task. Canceling the task stops that worker too. See the limits in `docs/architecture.md`.
 - `queue-revision-apply-plan` takes only the title and body from the plan file. Edited fields could skip the revision limits without `--force`, or claim a project item that needs no review. A plan that `--from-review` finds blocked is skipped with the reason.
 - A request to maintain the tool ("Upgrade Loop Engineering") is handled directly. Installed instructions no longer tell assistants to add an execution prefix just because a message names Loop. Run the installer again to update them.
 - Verification that reports `not ok` within a line fails, except with `# TODO` or `# SKIP`. "fail closed" in a summary where everything passed is no longer read as a failure. Finished tasks are judged again by these rules when their acceptance is refreshed.

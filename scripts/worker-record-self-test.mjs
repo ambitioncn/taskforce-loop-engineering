@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { enqueueTask, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
+import { enqueueTask, queueCancel, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
 import { recordWorker, stopRecordedWorker } from '../lib/worker-record.mjs';
 
 const posix = { skip: process.platform === 'win32' ? 'a worker cannot be told apart on Windows' : false };
@@ -76,6 +76,27 @@ writeFileSync(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id +
     // Neither the stopped worker nor one that ended normally leaves a record.
     assert.deepEqual(readdirSync(path.join(taskRuntimeDirFor(root, 'q', run.taskId), 'workers')), []);
     assert.deepEqual(readdirSync(path.join(root, 'runtime/loops/q/active')), []);
+  });
+}
+
+for (const killed of [true, false]) {
+  test(`canceling a task stops its worker, runner ${killed ? 'killed' : 'alive'}`, posix, async () => {
+    const root = await temp();
+    const { task } = await enqueueTask(root, { queue: 'q', title: 'Describe it', task: 'Describe it.' });
+    const runner = spawn(process.execPath, [cli, 'run-queue', '--root', root, '--queue', 'q', '--dispatcher', 'echo $$ > pid; sleep 60; true'], { cwd: root, stdio: 'ignore' });
+    const file = path.join(root, 'pid');
+    await until(() => existsSync(file) && readFileSync(file, 'utf8').endsWith('\n'), 'the worker');
+    const pid = Number(readFileSync(file, 'utf8'));
+    const exited = new Promise((resolve) => runner.once('exit', resolve));
+    if (killed) { runner.kill('SIGKILL'); await exited; }
+    assert.equal(alive(pid), true);
+    const result = await queueCancel(root, 'q', task.id, { includeActive: true });
+    // A live runner is asked to stop its worker and does so itself.
+    assert.equal(result.leftoverWorker, killed ? 'stopped' : undefined);
+    await until(() => !alive(pid), 'the worker to stop');
+    await exited;
+    assert.deepEqual(readdirSync(path.join(taskRuntimeDirFor(root, 'q', task.id), 'workers')), []);
+    assert.deepEqual(readdirSync(path.join(root, 'runtime/loops/q/canceled')), [`${task.id}.json`]);
   });
 }
 
