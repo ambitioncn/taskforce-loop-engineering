@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 Review the [security guide](skills/taskforce-loop-engineering/references/security.md) for npm provenance, permissions and removal before installing from npm.
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.48
+npm install -g taskforce-loop-engineering@0.16.49
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.48 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.49 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.48
+npm install -g taskforce-loop-engineering@0.16.49
 loop-engineering queue-resume --queue <name>
 ```
 
