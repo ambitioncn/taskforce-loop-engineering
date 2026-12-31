@@ -955,18 +955,55 @@ test('project milestone credits only observed directives and rechecks all at clo
 });
 
 for (const [label, setup, claims, expected] of [
- ['missing', 'await unlink(process.env.LOOP_WORK_SNAPSHOT_FILE)', [], /snapshot missing/],
- ['changed', "await writeFile(process.env.LOOP_WORK_SNAPSHOT_FILE,'{}')", [], /snapshot changed/],
- ['unobserved', "await writeFile('report.txt','proof')", ['report.txt'], /no observed change/],
- ['real edit', "await writeFile('src/a','next')", ['src/a'], null],
- ['evidence only', "await writeFile('report.txt','proof')", [], null]
-]) test('mandatory preflight without worker CLI: '+label,async t=>{
- const {root,options}=await fixture(t,setup+";const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:"+JSON.stringify(claims)+"};");
- await mkdir(path.join(root,'src'));
- await writeFile(path.join(root,'src/a'),'before');
- const r=await runQueueOnce(root,{...options,progress:{paths:['src']}});
- if(expected){
-  assert.equal(r.status,'needs_revision');
-  assert.match(JSON.stringify(r.run.acceptanceReviews),expected);
- } else assert.equal(r.status,'project_in_progress',JSON.stringify(r.run.finalJudgement));
+  ['snapshot removed', 'await unlink(process.env.LOOP_WORK_SNAPSHOT_FILE)', [], /snapshot missing/],
+  ['snapshot changed', "await writeFile(process.env.LOOP_WORK_SNAPSHOT_FILE, '{}')", [], /snapshot changed/],
+  ['a claim outside the observed paths', "await writeFile('report.txt', 'proof')", ['report.txt'], /no observed change/],
+  ['a real edit', "await writeFile('src/a', 'next')", ['src/a'], null],
+  ['evidence only', "await writeFile('report.txt', 'proof')", [], null]
+]) test('acceptance checks a submission whose worker skipped the preflight: ' + label, async (t) => {
+  const { root, options } = await fixture(t, setup + ";const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:" + JSON.stringify(claims) + '};');
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src/a'), 'before');
+  const r = await runQueueOnce(root, { ...options, progress: { paths: ['src'] } });
+  if (expected) {
+    assert.equal(r.status, 'needs_revision');
+    assert.match(JSON.stringify(r.run.acceptanceReviews), expected);
+  } else assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement));
+});
+
+test('a folder too large to observe still accepts a submission that claims no files', async (t) => {
+  const { root, options } = await fixture(t, "const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:[]};");
+  await writeFile(path.join(root, 'data.bin'), Buffer.alloc(33 * 1024 * 1024));
+  const r = await runQueueOnce(root, options);
+  assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement));
+});
+
+// The worker runs the command from its instructions, without the runner's
+// environment, after each edit of its checkpoint.
+test("the worker's preflight finds what acceptance would reject", async (t) => {
+  const { root, options } = await fixture(t, `
+const { contextWorkerInstructions } = await import(${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)});
+const { spawnSync } = await import('node:child_process');
+const command = contextWorkerInstructions(process.env).match(/protocol preflight[^:]*: (.*?)\\. This validates/s)[1];
+const cp = process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json';
+const check = async (files_changed, verification = ['npm test passed']) => {
+  await writeFile(cp, JSON.stringify({ ...s, loop_run_id: process.env.LOOP_RUN_ID, sequence: 1, created_at: new Date().toISOString(), status: 'ready_for_acceptance', files_changed, verification }));
+  const out = spawnSync('/bin/sh', ['-c', command], { cwd: '/', env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  return [out.status, out.stdout + out.stderr];
+};
+await writeFile('report.txt', 'proof');
+const seen = { artifact: await check(['report.txt']), unchanged: await check(['src/a']), none: await check([]), failed: await check([], ['npm test failed']) };
+await writeFile('src/a', 'next');
+seen.edited = await check(['src/a']);
+await writeFile('seen.json', JSON.stringify(seen));
+const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['src/a']};`);
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src/a'), 'before');
+  const r = await runQueueOnce(root, { ...options, progress: { paths: ['src'] } });
+  assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement ?? r.run.dispatch));
+  const seen = JSON.parse(await readFile(path.join(root, 'seen.json'), 'utf8'));
+  assert.deepEqual(Object.fromEntries(Object.entries(seen).map(([name, [status]]) => [name, status])),
+    { artifact: 1, unchanged: 1, none: 0, failed: 1, edited: 0 }, JSON.stringify(seen));
+  assert.match(seen.artifact[1], /no observed change/);
+  assert.match(seen.failed[1], /verification: not a record/);
 });

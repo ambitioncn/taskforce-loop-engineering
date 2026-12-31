@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The worker's checkpoint preflight also reports a claimed file that did not change and verification that is not a record of successful checks, which acceptance rejects. Workers can fix these before they return instead of in another round.
+- Acceptance rejects a submission when the workspace snapshot its worker checked against was changed or removed during the run.
+
 ## 0.16.48 - 2026-12-30
 
 - Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
