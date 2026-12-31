@@ -460,6 +460,7 @@ test("actual queue dispatch independently re-executes worker self-check before a
     `import{readFile,writeFile}from'node:fs/promises';import path from'node:path';import{verifyOutcomes}from ${JSON.stringify(moduleURL)};
  const plan=JSON.parse(await readFile(process.env.LOOP_DEV_PLAN_FILE,'utf8')),schema=plan.checkpoint_schema,batch=JSON.parse(process.env.LOOP_BUSINESS_BATCH_JSON);
  if(batch.id!=='flow'||!process.env.LOOP_BUSINESS_OUTCOME_INSTRUCTIONS)throw Error('missing actual dispatch selection');
+ if(process.env.LOOP_WORK_PROGRESS_JSON)throw Error('the flow proves the work, not files_changed');
  const self=await verifyOutcomes(process.cwd(),process.env.LOOP_TASK_ID,'flow');if(!self.ok)throw Error('self check failed');
  await writeFile(path.join(process.env.LOOP_CHECKPOINTS_DIR,schema.checkpoint_id+'.json'),JSON.stringify({task_id:process.env.LOOP_TASK_ID,loop_run_id:process.env.LOOP_RUN_ID,checkpoint_id:schema.checkpoint_id,milestone_id:schema.milestone_id,sequence:1,created_at:new Date().toISOString(),status:'ready_for_acceptance',project_completion:{status:'in_progress'},summary:'Label download fixed',files_changed:['src/app.js'],verification:['Independent label check executed'],blockers:[],risks:[],delivery:{batch_id:'flow',kind:'business'}}));`,
   );
