@@ -162,4 +162,34 @@ with tempfile.TemporaryDirectory() as tmp:
     assert module.trace_verdict(trace, {}, root, {}) == (True, []), module.trace_verdict(trace, {}, root, {})
     trace.write_text('1 chdir("/work") = 0\n5 openat(AT_FDCWD</work>, "hidden.txt", O_RDONLY <unfinished ...>\n5 +++ killed by SIGKILL +++\n')
     assert not module.trace_verdict(trace, {}, root, {})[0]
+    # A background process killed inside a call: harmless when the call never
+    # started or its path is allowed, and only when the process really died.
+    died = '5 +++ killed by SIGKILL +++\n'
+    allowed_file = 'openat(AT_FDCWD</work>, "input.txt", O_RDONLY'
+    for lines, allowed in [
+        ('5 ???( <unfinished ...>\n' + died, True),
+        ('5 ???( <unfinished ...>\n5 <... ??? resumed>)                = ?\n' + died, True),
+        ('5 ???( <unfinished ...>\n', False),
+        ('5 syscall_0xfffffffffffffff6(0x1, 0xe7, 0 <unfinished ...>\n' + died, True),
+        ('5 syscall_0x1c3(0x1, 0xe7, 0 <unfinished ...>\n' + died, False),
+        ('5 ???( <unfinished ...>\n5 access("/usr/x", R_OK) = 0\n' + died, False),
+        ('5 openat(AT_FDCWD</work>, "/usr/lib/x", O_RDONLY <unfinished ...>\n' + died, True),
+        ('5 ' + allowed_file + ' <unfinished ...>\n' + died, True),
+        ('5 ' + allowed_file + ' <unfinished ...>\n5 <... ??? resumed>) = ?\n' + died, True),
+        ('5 ' + allowed_file + ' <unfinished ...>\n', False),
+        ('5 ' + allowed_file + ') = ?\n' + died, True),
+        ('5 vfork( <unfinished ...>\n' + died, True),
+        ('5 newfstatat(AT_FDCWD</work>, "missing", 0x7ff, 0 <unfinished ...>\n5 <... newfstatat resumed> <unfinished ...>) = ?\n' + died, True),
+        ('5 newfstatat(AT_FDCWD</work>, "hidden.txt", 0x7ff, 0 <unfinished ...>\n5 <... newfstatat resumed> <unfinished ...>) = ?\n' + died, False),
+        ('5 openat(AT_FDCWD</work>, "hidden.txt", O_RDONLY) = ?\n' + died, False),
+        ('5 openat(AT_FDCWD</work>, "/home/me/.key", O_RDONLY <unfinished ...>\n' + died, False),
+        ('5 openat(AT_FDCWD</work>, "/work/hidd"..., O_RDONLY <unfinished ...>\n' + died, False),
+        ('5 openat(AT_FDCWD</work>,  <unfinished ...>\n' + died, False),
+        ('5 execve("./hidden.txt", ["x"], 0x1 <unfinished ...>\n' + died, False),
+        ('5 symlink("/work", "/tmp/w" <unfinished ...>\n' + died, False),
+        ('5 rename("/tmp/a", "/tmp/b" <unfinished ...>\n' + died, False),
+    ]:
+        trace.write_text('1 chdir("/work") = 0\n1 clone(flags=SIGCHLD) = 5\n' + lines)
+        ok, errors = module.trace_verdict(trace, {'input.txt': {}}, root, {})
+        assert ok == allowed, (lines, errors)
 print('created symlinks, task aliases and namespace teardown regressions passed')

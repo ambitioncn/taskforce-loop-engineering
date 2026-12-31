@@ -208,6 +208,17 @@ def resolve_recorded_symlinks(raw_name, symlinks):
 # Calls that may legitimately never complete when their process is killed
 # (its own exit, or waiting on children during PID-namespace teardown).
 NON_FILE_TERMINAL_CALLS = ('exit', 'exit_group', 'wait4', 'waitid')
+# Calls that a killed process may leave unfinished without hiding anything. It
+# never runs again, so it cannot use the result; the path it named is audited
+# like a failed attempt, which is the stricter rule. Calls that change where a
+# path leads (symlink, rename, mount...) are not here: they may have worked.
+NO_CALL = re.compile(r'\?\?\?|syscall_0x[89a-f][0-9a-f]{15}')
+HOME_PREFIXES = ('/home/', '/opt/', '/root/')
+FORK_CALLS = ('clone', 'clone3', 'fork', 'vfork')
+OPEN_CALLS = ('open', 'openat', 'openat2', 'execve', 'execveat')
+AUDITED_WHEN_KILLED = OPEN_CALLS + FORK_CALLS + (
+    'access', 'faccessat', 'faccessat2', 'stat', 'lstat', 'stat64', 'lstat64', 'newfstatat', 'fstatat64', 'statx',
+    'statfs', 'readlink', 'readlinkat', 'getcwd', 'chdir', 'fchdir')
 
 
 def trace_verdict(trace, declared, root, runtime_files):
@@ -222,8 +233,15 @@ def trace_verdict(trace, declared, root, runtime_files):
         # logged as "<... wait4 resumed> <unfinished ...>) = ?"; that closes
         # the pending call rather than starting an overlapping one.
         killed_resume = re.search(r'<\.\.\. (\w+) resumed> <unfinished \.\.\.>', line)
-        if killed_resume and killed_resume.group(1) in NON_FILE_TERMINAL_CALLS and pid in pending:
-            pending.pop(pid)
+        if killed_resume and pid in pending:
+            if killed_resume.group(1) in NON_FILE_TERMINAL_CALLS:
+                pending.pop(pid)
+                continue
+            # Any other call stays pending until the process is seen to die.
+            if re.match(r'^\S+\s+' + killed_resume.group(1) + r'\(', pending[pid][1]):
+                continue
+        # strace could not read the call's end because the process was dying.
+        if re.search(r'<\.\.\. \?\?\? resumed>', line) and pid in pending:
             continue
         if '<unfinished ...>' in line:
             if pid in pending:
@@ -233,12 +251,17 @@ def trace_verdict(trace, declared, root, runtime_files):
             continue
         # A process killed while blocked in a call that never returns (its own
         # exit, or waiting for a child when the PID namespace is torn down)
-        # leaves that call unfinished. Those calls touch no file; an unfinished
-        # file syscall still fails below.
+        # leaves that call unfinished. Those calls touch no file. "???(" or a
+        # negative call number is a process killed as it entered a call, which
+        # the kernel then skips. Any other unfinished call is audited, or still
+        # fails below.
         if re.match(r'^\S+\s+\+\+\+ (exited|killed)', line) and pid in pending:
-            name = re.match(r'^\S+\s+(\w+)\(', pending[pid][1])
-            if name and name.group(1) in NON_FILE_TERMINAL_CALLS:
+            name = re.match(r'^\S+\s+(\w+|\?\?\?)\(', pending[pid][1])
+            if name and (name.group(1) in NON_FILE_TERMINAL_CALLS or NO_CALL.fullmatch(name.group(1))):
                 pending.pop(pid)
+            elif name and name.group(1) in AUDITED_WHEN_KILLED:
+                index, prefix = pending.pop(pid)
+                events[index] = (pid, prefix + ') = ?')
         resumed = re.search(r'<\.\.\. \w+ resumed>', line)
         if resumed:
             prior = pending.pop(pid, None)
@@ -249,6 +272,9 @@ def trace_verdict(trace, declared, root, runtime_files):
             events[index] = (pid, prefix + line[resumed.end():])
         else:
             events.append((pid, line))
+            # It went on, so it did not die in that call: nothing excuses it.
+            if pid in pending and not re.match(r'^\S+\s+(%s)\(' % '|'.join(NON_FILE_TERMINAL_CALLS), pending[pid][1]):
+                pending[pid] = (pending[pid][0], '')
     if pending:
         violations.append('unfinished file syscall')
     for event in events:
@@ -256,9 +282,13 @@ def trace_verdict(trace, declared, root, runtime_files):
             continue
         pid, line = event
         call = re.search(r'\b(\w+)\((.*)\)\s+=\s+(-?\d+)', line)
+        # "= ?": the process was killed before the result was known.
+        killed = None if call else re.search(r'\b(\w+)\((.*)\)\s+=\s+\?', line)
+        if killed and killed[1] in AUDITED_WHEN_KILLED:
+            call = killed
         if not call:
             continue
-        syscall, args, result = call[1], call[2], int(call[3])
+        syscall, args, result = call[1], call[2], -1 if killed else int(call[3])
         if not cwds:
             cwds[pid] = [str(root)]
         state = cwds.setdefault(pid, [None])
@@ -284,12 +314,15 @@ def trace_verdict(trace, declared, root, runtime_files):
             except (ValueError, UnicodeError, IndexError):
                 violations.append('unresolved symlink bookkeeping')
             continue
-        if syscall in ('clone', 'clone3', 'fork', 'vfork') and result > 0:
+        if syscall in FORK_CALLS and result > 0:
             host_pid = re.search(r"=\s+\d+ /\* (\d+) in strace's PID NS \*/", line)
             child_pid = host_pid[1] if host_pid else str(result)
             cwds[child_pid] = state if 'CLONE_FS' in args else state.copy()
             continue
         attempted = re.search(r'"((?:[^"\\]|\\.)*)"(\.\.\.)?', args)
+        if killed and not attempted and syscall not in FORK_CALLS + ('getcwd', 'fchdir'):
+            violations.append('unfinished file syscall')
+            continue
         name = None
         raw_name = None
         if attempted:
@@ -323,6 +356,8 @@ def trace_verdict(trace, declared, root, runtime_files):
                 state[0] = None
             if state[0] is None:
                 violations.append('unresolved fchdir')
+        if killed and syscall in ('chdir', 'fchdir'):
+            state[0] = None  # processes that share it may have moved
         if result < 0:
             if raw_name:
                 try:
@@ -341,6 +376,8 @@ def trace_verdict(trace, declared, root, runtime_files):
                         violations.append('undeclared available project input: ' + relative)
                 except ValueError as exc:
                     violations.append(str(exc))
+            if killed and syscall in OPEN_CALLS and name and name.startswith(HOME_PREFIXES) and name not in runtime_files:
+                violations.append('undeclared home read: ' + name)
             continue
         if syscall not in ('open', 'openat', 'openat2'):
             continue
@@ -363,7 +400,7 @@ def trace_verdict(trace, declared, root, runtime_files):
                 written.add(relative)
             else:
                 violations.append('undeclared project read: ' + relative)
-        elif name.startswith(('/home/', '/opt/', '/root/')) and name not in runtime_files:
+        elif name.startswith(HOME_PREFIXES) and name not in runtime_files:
             violations.append('undeclared home read: ' + name)
     return not violations, violations[:30]
 

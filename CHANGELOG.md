@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Isolated verification no longer fails now and then when a background process is killed at the end of the command. A file call it was in is audited by the path it named; an undeclared input is still rejected.
+
 ## 0.16.48 - 2026-12-30
 
 - Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
