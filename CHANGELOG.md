@@ -4,6 +4,7 @@
 
 - The worker's checkpoint preflight also reports a claimed file that did not change and verification that is not a record of successful checks, which acceptance rejects. Workers can fix these before they return instead of in another round.
 - Acceptance rejects a submission when the workspace snapshot its worker checked against was changed or removed during the run.
+- In a work folder too large to observe (over 5,000 files or 32 MiB; in git, that many changed files or 128 MiB), acceptance checks each claimed file. It used to reject every submission that claimed one, which no revision could fix.
 
 ## 0.16.48 - 2026-12-30
 

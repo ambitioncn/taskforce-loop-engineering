@@ -971,11 +971,49 @@ for (const [label, setup, claims, expected] of [
   } else assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement));
 });
 
-test('a folder too large to observe still accepts a submission that claims no files', async (t) => {
-  const { root, options } = await fixture(t, "const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:[]};");
-  await writeFile(path.join(root, 'data.bin'), Buffer.alloc(33 * 1024 * 1024));
-  const r = await runQueueOnce(root, options);
-  assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement));
+// Over the 5,000 files a snapshot reads, in both kinds of folder.
+for (const git of [false, true]) test(`a folder too large to observe: each claimed file is still checked, git=${git}`, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-large-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const run = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root }).status, 0);
+  await mkdir(path.join(root, 'src')); await mkdir(path.join(root, 'data')); await mkdir(path.join(root, 'out'));
+  for (const name of ['kept', 'edited', 'reverted', 'removed']) await writeFile(path.join(root, 'src', name), '');
+  await writeFile(path.join(root, '.gitignore'), 'out/\n');
+  if (git) { run('init', '-q'); run('add', '.'); run('commit', '-qm', 'i'); }
+  await writeFile(path.join(root, 'loose'), '');
+  await Promise.all(Array.from({ length: 5200 }, (_, i) => writeFile(path.join(root, 'data', String(i)), 'data ' + i)));
+  await writeFile(path.join(root, 'large'), Buffer.alloc(1024 * 1024));
+  const { observeWork, unchangedClaims } = await import('../lib/continuation-progress.mjs');
+  // The worker's preflight reads it from a file.
+  const before = JSON.parse(JSON.stringify(await observeWork(root)));
+  assert.equal(before.complete, false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await writeFile(path.join(root, 'src/edited'), 'next');
+  await writeFile(path.join(root, 'src/reverted'), 'x'); await writeFile(path.join(root, 'src/reverted'), '');
+  await writeFile(path.join(root, 'loose'), 'next');
+  await writeFile(path.join(root, 'large'), Buffer.alloc(1024 * 1024, 1));
+  await writeFile(path.join(root, 'new'), 'new');
+  await writeFile(path.join(root, 'out/new'), 'new');
+  await rm(path.join(root, 'src/removed')); await rm(path.join(root, 'data/7'));
+  if (git) { run('add', 'src'); run('commit', '-qm', 'work'); }
+  const after = await observeWork(root, null, before);
+  const changed = ['src/edited', 'loose', 'large', 'new', 'out/new', 'src/removed', 'data/7'];
+  const unchanged = ['src/kept', 'src/reverted', 'data/1', 'data/5199', 'missing', '../outside', 'runtime/x'];
+  assert.deepEqual(await unchangedClaims(root, changed, before, after), []);
+  assert.equal((await unchangedClaims(root, unchanged, before, after)).length, unchanged.length);
+  assert.deepEqual(await filesChangedErrors({ files_changed: changed }, { root, before }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['missing'] }, { root, before })).length, 1);
+});
+
+test('a run that makes its folder too large is judged by its claims', async (t) => {
+  const { root, options } = await fixture(t, "await writeFile('kept','same');await writeFile('data.bin',Buffer.alloc(33*1024*1024));const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['data.bin']};");
+  await writeFile(path.join(root, 'kept'), 'same');
+  const grown = await runQueueOnce(root, options);
+  assert.equal(grown.status, 'project_in_progress', JSON.stringify(grown.run.acceptanceReviews));
+  // Now it is too large from the start.
+  await writeFile(path.join(root, 'worker.mjs'), (await readFile(path.join(root, 'worker.mjs'), 'utf8')).replace("files_changed:['data.bin']", "files_changed:['kept']"));
+  const unchanged = await runQueueOnce(root, options);
+  assert.equal(unchanged.status, 'needs_revision');
+  assert.match(JSON.stringify(unchanged.run.acceptanceReviews), /no observed change for .*kept/);
 });
 
 // The worker runs the command from its instructions, without the runner's
