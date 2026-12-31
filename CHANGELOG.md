@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.48 - 2026-12-30
+
+- Feishu messages with escaped underscores and periods in an identifier (`ops\_test`) are recognized, not only escaped hyphens: answers to questions, project item decisions, replies to change proposals, and the project name of a new change request. The text after the identifier is kept as sent.
+- When a runner is killed outright, the next one stops the worker it left running before it runs the task again. Both workers used to finish the task. Canceling the task stops that worker too. See the limits in `docs/architecture.md`.
+- `queue-revision-apply-plan` takes only the title and body from the plan file. Edited fields could skip the revision limits without `--force`, or claim a project item that needs no review. A plan that `--from-review` finds blocked is skipped with the reason.
+- A request to maintain the tool ("Upgrade Loop Engineering") is handled directly. Installed instructions no longer tell assistants to add an execution prefix just because a message names Loop. Run the installer again to update them.
+- Verification that reports `not ok` within a line fails, except with `# TODO` or `# SKIP`. "fail closed" in a summary where everything passed is no longer read as a failure. Finished tasks are judged again by these rules when their acceptance is refreshed.
+- Workers get the exact `project-item-submit` command for their item, with queue and task id. Reviews and change drafts are told to report no changed files and to put unapproved release scope in risks.
+- `<queue>.local.json` is not listed as a queue of its own next to `<queue>.json`.
+
 ## 0.16.47 - 2026-12-30
 
 - `bin/loop-engineering.mjs` now only picks the command. The commands moved to `lib/cli/`, one file per area, without changes: flags, output and exit codes are the same.

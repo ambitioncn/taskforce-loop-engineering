@@ -624,3 +624,33 @@ test('Feishu rich text hyphens: preserve binding and refuse ambiguous ids', asyn
   assert.equal((await run()).state, 'accepted');
   assert.equal((await run()).action, 'item_decision_refused');
 });
+test('Feishu mixed escapes: preserve binding and refuse ambiguous ids', async () => {
+  const row = { id: 'OPS-2_a', title: 'Export', required: true, status: 'in_progress' };
+  const { root, write, read } = await project([row]);
+  const projectId = 'ops-test_b';
+  await write('configs/loops/projects/ops-test_b.json', { ...await read('configs/loops/projects/ops.json'), project: projectId });
+  const source = { sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main' };
+  await projectItemSubmit(root, { project: projectId, item: row.id, evidence: 'evidence/metrics.txt', ...source });
+  const run = (extra = {}) => routeLoopMessage(root, { route: true, message: 'LOOP ITEM ops\\-test\\_b:OPS\\-2\\_a accept', ...source, ...extra });
+  assert.match((await run({ sourceTarget: 'chat:2' })).reason, /another conversation/);
+  assert.match((await run({ message: 'LOOP ITEM ops\\-test\\_b:OPS\\-2\\_a reject' })).reason, /needs --reason/);
+  await write('state/backlog.json', { items: [row, { ...row, id: 'OPS\\-2\\_a' }] });
+  assert.match((await run()).reason, /Ambiguous/);
+  await write('state/backlog.json', { items: [row] });
+  assert.equal((await run()).state, 'accepted');
+  assert.equal((await run()).action, 'item_decision_refused');
+});
+
+test('only a review or a change draft is told to report no changed files', async () => {
+  const { root } = await project([{ id: 'OPS-3', title: 'Export', required: true, status: 'in_progress' }]);
+  const plan = async (options) => {
+    const { task } = await enqueueTask(root, { queue: 'opsq', title: 'Draft change log for the API', task: 'Implement it.', projectId: 'ops', ...options });
+    const contract = await writeTaskContract(root, 'opsq', task, {});
+    return { task, text: (await writeDevPlan(root, 'opsq', task, contract, await writeAcceptancePlan(root, 'opsq', task, contract))).plan.supplemental_instructions.join(' ') };
+  };
+  assert.doesNotMatch((await plan({})).text, /files_changed: \[\]/);
+  assert.match((await plan({ changeRequest: { project: 'ops', id: 'CR-001' } })).text, /files_changed: \[\]/);
+  // The submission command names the producer, whose environment may lack it.
+  const { task, text } = await plan({ backlogItemId: 'OPS-3' });
+  assert.match(text, new RegExp(`--item ["']?OPS-3["']? --queue ["']?opsq["']? --task-id ["']?${task.id}["']? --evidence`));
+});

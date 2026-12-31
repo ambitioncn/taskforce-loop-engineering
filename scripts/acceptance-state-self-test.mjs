@@ -917,6 +917,17 @@ for (const [report, ok] of [
   ['TAP version 13\n    not ok 2 - nested test', false],
   ['ok 1 - can load dashboard', true],
   ['not ok 3 - pending # TODO implement', true],
+  ['suite finished; not ok 1 - dashboard', false],
+  ['suite finished, not ok 12 - dashboard', false],
+  ['3/3 passed; not ok 3 - pending # TODO implement', true],
+  ['3/3 passed; not ok 3 - slow # SKIP; not ok 4 - dashboard', false],
+  ['ok 5; not ok 0', true],
+  ['12/12 passed; auth checks fail closed.', true],
+  ['12/12 passed; 2 checks fail closed.', false],
+  ['11/12 passed; auth checks fail closed.', false],
+  ['4/4 passed, gateway fail closed; login failed', false],
+  ['4/4 passed; auth checks fail closed\nnot ok 5 - login', false],
+  ['开发及生产验收均未通过，未授权发布。', false],
   ['npm test: exit code 01', false],
   ['exit status -002', false],
   ['退出码：001', false],
@@ -925,6 +936,16 @@ for (const [report, ok] of [
   const { run } = await fixture(t, 'Check a local file.');
   const result = await run('cp.verification=' + JSON.stringify([report]) + ';');
   assert.equal(result.status, ok ? 'completed' : 'needs_revision');
+});
+
+test('a judgement made by older verification rules is made again', async (t) => {
+  const { root, task, run } = await fixture(t, 'Check a local file.');
+  const x = access(root, task.id);
+  assert.equal((await run('')).status, 'completed');
+  const prior = await x.read();
+  await writeFile(x.judge, JSON.stringify({ ...prior, acceptance_policy_version: 5 }));
+  assert.equal((await x.refresh()).status, 'completed');
+  assert.ok((await x.read()).acceptance_policy_version > 5);
 });
 
 test('recovering an external condition before notification preserves the authorization stop', async (t) => {

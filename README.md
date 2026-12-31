@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 Review the [security guide](skills/taskforce-loop-engineering/references/security.md) for npm provenance, permissions and removal before installing from npm.
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.47
+npm install -g taskforce-loop-engineering@0.16.48
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.47 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.48 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.47
+npm install -g taskforce-loop-engineering@0.16.48
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -201,6 +201,9 @@ already loop-managed to prevent recursive re-enqueue. Existing generated files
 are not overwritten unless `--force` is supplied after review. The installed
 conversation policy treats an explicit Loop Engineering request as enqueue plus
 immediate execution; explicit queue-only wording remains the override.
+"Upgrade Loop Engineering" is a request to maintain the tool, not to run a
+task through it. Do not retry a direct result with an execution prefix
+unless the user explicitly requested Loop execution.
 The confirmed installer also creates and enables a managed per-queue systemd
 user timer. It wakes the adaptive scheduler once per minute; the persisted
 scheduler cadence still decides whether work is due. Generated queue configs
@@ -917,8 +920,9 @@ loop-engineering project-item-decide --project launch-site --item OPS-2 --decisi
   interactive terminal; from chat, reply `LOOP ITEM`. The review task is a
   read-only single task (L1, no gate of its own); the item's text stays in its
   request file under `runtime/loops/projects/<project>/item-reviews/`.
-- **Feishu** rich text escapes hyphens (`OPS\-2`). The identifiers in `LOOP ITEM`,
-  `LOOP CR` and `LOOP <gate-id>` replies are read either way; the reason or
+- **Feishu** rich text escapes hyphens, underscores and periods (`OPS\-2`). The
+  identifiers in `LOOP ITEM`, `LOOP CR` and `LOOP <gate-id>` replies, and the
+  project name of a new change request, are read either way; the reason or
   answer after them is kept as sent. A decision is refused when the backlog
   has items under both spellings.
 - **Chat decisions** come only from the account and conversation that
@@ -1591,8 +1595,10 @@ saved JSON plan. Before enqueueing a plan tied to a local run, the queue
 checks the saved source, refreshes acceptance under the queue lock and
 checks that the same revision is still needed. If evidence changed or
 cannot be verified, no revision is enqueued, even with `--force`. Refresh
-acceptance and regenerate the plan if a revision is still needed. The risk level
-is worked out again from the source task; risk fields in the plan are ignored. The same
+acceptance and regenerate the plan if a revision is still needed. Only
+the title and body are taken from the plan: the guard, round, project and risk
+level are worked out again from the source task and the queue's current config,
+so a plan made with `--force` needs `--force` again. The same
 checks apply to each saved plan selected by `--from-review`. Preview and
 review remain read-only.
 Blocked plans still require `--force`, and `--queue` can be supplied as an
