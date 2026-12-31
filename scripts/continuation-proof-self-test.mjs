@@ -4,7 +4,7 @@ import { inputDigest } from '../lib/business-outcomes.mjs';
 import { checkCheckpointClocks } from '../lib/checkpoint-clocks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, readdir, utimes, rm, chmod } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, readdir, truncate, utimes, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
@@ -952,4 +952,113 @@ test('project milestone credits only observed directives and rechecks all at clo
     assert.equal((await runQueueOnce(root, options)).status, 'project_in_progress', mode);
     assert.equal((await runQueueOnce(root, options)).status, ['early','late'].includes(mode) ? 'completed' : 'needs_revision', mode);
   }
+});
+
+for (const [label, setup, claims, expected] of [
+  ['snapshot removed', 'await unlink(process.env.LOOP_WORK_SNAPSHOT_FILE)', [], /snapshot missing/],
+  ['snapshot changed', "await writeFile(process.env.LOOP_WORK_SNAPSHOT_FILE, '{}')", [], /snapshot changed/],
+  ['a claim outside the observed paths', "await writeFile('report.txt', 'proof')", ['report.txt'], /no observed change/],
+  ['a real edit', "await writeFile('src/a', 'next')", ['src/a'], null],
+  ['evidence only', "await writeFile('report.txt', 'proof')", [], null]
+]) test('acceptance checks a submission whose worker skipped the preflight: ' + label, async (t) => {
+  const { root, options } = await fixture(t, setup + ";const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:" + JSON.stringify(claims) + '};');
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src/a'), 'before');
+  const r = await runQueueOnce(root, { ...options, progress: { paths: ['src'] } });
+  if (expected) {
+    assert.equal(r.status, 'needs_revision');
+    assert.match(JSON.stringify(r.run.acceptanceReviews), expected);
+  } else assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement));
+});
+
+// Over the 5,000 files a snapshot reads, in both kinds of folder.
+for (const git of [false, true]) test(`a folder too large to observe: each claimed file is still checked, git=${git}`, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-large-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const run = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root }).status, 0);
+  await mkdir(path.join(root, 'src')); await mkdir(path.join(root, 'data')); await mkdir(path.join(root, 'out'));
+  for (const name of ['kept', 'edited', 'reverted', 'removed']) await writeFile(path.join(root, 'src', name), '');
+  await writeFile(path.join(root, '.gitignore'), 'out/\n');
+  if (git) { run('init', '-q'); run('add', '.'); run('commit', '-qm', 'i'); }
+  await writeFile(path.join(root, 'loose'), '');
+  await Promise.all(Array.from({ length: 5200 }, (_, i) => writeFile(path.join(root, 'data', String(i)), 'data ' + i)));
+  await writeFile(path.join(root, 'large'), Buffer.alloc(1024 * 1024));
+  const { observeWork, unchangedClaims } = await import('../lib/continuation-progress.mjs');
+  // The worker's preflight reads it from a file.
+  const before = JSON.parse(JSON.stringify(await observeWork(root)));
+  assert.equal(before.complete, false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await writeFile(path.join(root, 'src/edited'), 'next');
+  await writeFile(path.join(root, 'src/reverted'), 'x'); await writeFile(path.join(root, 'src/reverted'), '');
+  await writeFile(path.join(root, 'loose'), 'next');
+  await writeFile(path.join(root, 'large'), Buffer.alloc(1024 * 1024, 1));
+  await writeFile(path.join(root, 'new'), 'new');
+  await writeFile(path.join(root, 'out/new'), 'new');
+  await rm(path.join(root, 'src/removed')); await rm(path.join(root, 'data/7'));
+  if (git) { run('add', 'src'); run('commit', '-qm', 'work'); }
+  const after = await observeWork(root, null, before);
+  const changed = ['src/edited', 'loose', 'large', 'new', 'out/new', 'src/removed', 'data/7'];
+  const unchanged = ['src/kept', 'src/reverted', 'data/1', 'data/5199', 'missing', '../outside', 'runtime/x'];
+  assert.deepEqual(await unchangedClaims(root, changed, before, after), []);
+  assert.equal((await unchangedClaims(root, unchanged, before, after)).length, unchanged.length);
+  assert.deepEqual(await filesChangedErrors({ files_changed: changed }, { root, before }), []);
+  assert.equal((await filesChangedErrors({ files_changed: ['missing'] }, { root, before })).length, 1);
+});
+
+test('git: a changed file over the limits counts, and runtime/ never does', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-large-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const run = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root }).status, 0);
+  await mkdir(path.join(root, 'runtime'));
+  for (const name of ['runtime/tracked', 'big', 'kept']) await writeFile(path.join(root, name), '1');
+  run('init', '-q'); run('add', '.'); run('commit', '-qm', 'i');
+  const { observeWork, unchangedClaims } = await import('../lib/continuation-progress.mjs');
+  const before = await observeWork(root);
+  assert.equal(before.complete, true);
+  await writeFile(path.join(root, 'big'), ''); await truncate(path.join(root, 'big'), 129 * 1024 * 1024);
+  await writeFile(path.join(root, 'runtime/tracked'), '2');
+  const after = await observeWork(root, null, before);
+  assert.equal(after.complete, false);
+  assert.deepEqual(await unchangedClaims(root, ['big'], before, after), []);
+  assert.equal((await unchangedClaims(root, ['kept', 'runtime/tracked'], before, after)).length, 2);
+});
+
+test('a run that makes its folder too large is judged by its claims', async (t) => {
+  const { root, options } = await fixture(t, "await writeFile('kept','same');await writeFile('data.bin',Buffer.alloc(33*1024*1024));const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['data.bin']};");
+  await writeFile(path.join(root, 'kept'), 'same');
+  const grown = await runQueueOnce(root, options);
+  assert.equal(grown.status, 'project_in_progress', JSON.stringify(grown.run.acceptanceReviews));
+  // Now it is too large from the start.
+  await writeFile(path.join(root, 'worker.mjs'), (await readFile(path.join(root, 'worker.mjs'), 'utf8')).replace("files_changed:['data.bin']", "files_changed:['kept']"));
+  const unchanged = await runQueueOnce(root, options);
+  assert.equal(unchanged.status, 'needs_revision');
+  assert.match(JSON.stringify(unchanged.run.acceptanceReviews), /no observed change for .*kept/);
+});
+
+// The worker runs the command from its instructions, without the runner's
+// environment, after each edit of its checkpoint.
+test("the worker's preflight finds what acceptance would reject", async (t) => {
+  const { root, options } = await fixture(t, `
+const { contextWorkerInstructions } = await import(${JSON.stringify(new URL('../lib/context-budget.mjs', import.meta.url).href)});
+const { spawnSync } = await import('node:child_process');
+const command = contextWorkerInstructions(process.env).match(/protocol preflight[^:]*: (.*?)\\. This validates/s)[1];
+const cp = process.env.LOOP_CHECKPOINTS_DIR + '/' + s.checkpoint_id + '.json';
+const check = async (files_changed, verification = ['npm test passed']) => {
+  await writeFile(cp, JSON.stringify({ ...s, loop_run_id: process.env.LOOP_RUN_ID, sequence: 1, created_at: new Date().toISOString(), status: 'ready_for_acceptance', files_changed, verification }));
+  const out = spawnSync('/bin/sh', ['-c', command], { cwd: '/', env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  return [out.status, out.stdout + out.stderr];
+};
+await writeFile('report.txt', 'proof');
+const seen = { artifact: await check(['report.txt']), unchanged: await check(['src/a']), none: await check([]), failed: await check([], ['npm test failed']) };
+await writeFile('src/a', 'next');
+seen.edited = await check(['src/a']);
+await writeFile('seen.json', JSON.stringify(seen));
+const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:['src/a']};`);
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src/a'), 'before');
+  const r = await runQueueOnce(root, { ...options, progress: { paths: ['src'] } });
+  assert.equal(r.status, 'project_in_progress', JSON.stringify(r.run.finalJudgement ?? r.run.dispatch));
+  const seen = JSON.parse(await readFile(path.join(root, 'seen.json'), 'utf8'));
+  assert.deepEqual(Object.fromEntries(Object.entries(seen).map(([name, [status]]) => [name, status])),
+    { artifact: 1, unchanged: 1, none: 0, failed: 1, edited: 0 }, JSON.stringify(seen));
+  assert.match(seen.artifact[1], /no observed change/);
+  assert.match(seen.failed[1], /verification: not a record/);
 });

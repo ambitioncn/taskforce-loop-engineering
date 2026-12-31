@@ -2445,7 +2445,9 @@ hashes HEAD plus the content of each changed or untracked file (up to 5,000
 files / 128 MiB; ignored folders such as a virtualenv are not read). Elsewhere it
 takes a small bounded snapshot (5,000 files / 32 MiB) used only for the files a
 checkpoint claims. An observation that cannot complete is unknown: the run goes
-ahead and claimed files are judged as before. A claimed file the observation
+ahead, and only the claimed files are checked. For that the runner notes up to
+50,000 files before the run, the smallest by content and the rest by size and
+modification time, so touching one of the rest counts as changing it. A claimed file the observation
 cannot see (output git ignores, another repository, a nested repository, a
 skipped folder) also counts as before, when it was modified during the run; a
 claimed file the observation covers counts only when its content changed. In
