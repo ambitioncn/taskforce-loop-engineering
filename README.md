@@ -2592,3 +2592,6 @@ checklist](MIGRATING.md#verification-history-and-acceptance). An explicit
 native start can recover a matching interrupted index publication. Acceptance
 rechecks the business outcome, task verification and required source scopes
 as a group before writing a checkpoint proof.
+
+### Opt-in local continuation after queue approval
+Set project field `relayAfterQueueApproval: true` only where ordinary queue approval is the authority, not for identity-bound reviews. Off by default. Applies to new non-forced approvals of independently accepted local-only items without delivery files or amendments. The scheduler rechecks the done record, evidence and review before the next eligible local item. No retroactive receipt migration. A queue receipt is not proof of an individual operator.
