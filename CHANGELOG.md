@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.49 - 2026-12-31
 
 - The worker's checkpoint preflight also reports a claimed file that did not change and verification that is not a record of successful checks, which acceptance rejects. Workers can fix these before they return instead of in another round.
 - Acceptance rejects a submission when the workspace snapshot its worker checked against was changed or removed during the run.

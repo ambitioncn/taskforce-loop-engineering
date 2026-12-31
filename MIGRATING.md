@@ -1,4 +1,12 @@
-# Upgrading to Taskforce Loop Engineering 0.16.48
+# Upgrading to Taskforce Loop Engineering 0.16.49
+
+## From 0.16.48
+
+Install `taskforce-loop-engineering@0.16.49`. No state migration is required.
+Tasks that failed because their work folder was too large to observe, or because
+isolated verification reported an "unfinished file syscall", can be requeued. If
+using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+update its `pins.json` from this release together with the CLI.
 
 ## From 0.16.47
 
