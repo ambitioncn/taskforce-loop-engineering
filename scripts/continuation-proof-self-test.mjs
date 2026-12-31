@@ -4,7 +4,7 @@ import { inputDigest } from '../lib/business-outcomes.mjs';
 import { checkCheckpointClocks } from '../lib/checkpoint-clocks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, readdir, utimes, rm, chmod } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, readdir, truncate, utimes, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { enqueueTask, runQueueOnce, queuePause, queueResume, queueStatus } from '../lib/core.mjs';
@@ -1002,6 +1002,23 @@ for (const git of [false, true]) test(`a folder too large to observe: each claim
   assert.equal((await unchangedClaims(root, unchanged, before, after)).length, unchanged.length);
   assert.deepEqual(await filesChangedErrors({ files_changed: changed }, { root, before }), []);
   assert.equal((await filesChangedErrors({ files_changed: ['missing'] }, { root, before })).length, 1);
+});
+
+test('git: a changed file over the limits counts, and runtime/ never does', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'loop-large-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const run = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root }).status, 0);
+  await mkdir(path.join(root, 'runtime'));
+  for (const name of ['runtime/tracked', 'big', 'kept']) await writeFile(path.join(root, name), '1');
+  run('init', '-q'); run('add', '.'); run('commit', '-qm', 'i');
+  const { observeWork, unchangedClaims } = await import('../lib/continuation-progress.mjs');
+  const before = await observeWork(root);
+  assert.equal(before.complete, true);
+  await writeFile(path.join(root, 'big'), ''); await truncate(path.join(root, 'big'), 129 * 1024 * 1024);
+  await writeFile(path.join(root, 'runtime/tracked'), '2');
+  const after = await observeWork(root, null, before);
+  assert.equal(after.complete, false);
+  assert.deepEqual(await unchangedClaims(root, ['big'], before, after), []);
+  assert.equal((await unchangedClaims(root, ['kept', 'runtime/tracked'], before, after)).length, 2);
 });
 
 test('a run that makes its folder too large is judged by its claims', async (t) => {
