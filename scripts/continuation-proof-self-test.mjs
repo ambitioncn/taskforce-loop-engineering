@@ -953,3 +953,20 @@ test('project milestone credits only observed directives and rechecks all at clo
     assert.equal((await runQueueOnce(root, options)).status, ['early','late'].includes(mode) ? 'completed' : 'needs_revision', mode);
   }
 });
+
+for (const [label, setup, claims, expected] of [
+ ['missing', 'await unlink(process.env.LOOP_WORK_SNAPSHOT_FILE)', [], /snapshot missing/],
+ ['changed', "await writeFile(process.env.LOOP_WORK_SNAPSHOT_FILE,'{}')", [], /snapshot changed/],
+ ['unobserved', "await writeFile('report.txt','proof')", ['report.txt'], /no observed change/],
+ ['real edit', "await writeFile('src/a','next')", ['src/a'], null],
+ ['evidence only', "await writeFile('report.txt','proof')", [], null]
+]) test('mandatory preflight without worker CLI: '+label,async t=>{
+ const {root,options}=await fixture(t,setup+";const fields={status:'ready_for_acceptance',project_completion:'in_progress',files_changed:"+JSON.stringify(claims)+"};");
+ await mkdir(path.join(root,'src'));
+ await writeFile(path.join(root,'src/a'),'before');
+ const r=await runQueueOnce(root,{...options,progress:{paths:['src']}});
+ if(expected){
+  assert.equal(r.status,'needs_revision');
+  assert.match(JSON.stringify(r.run.acceptanceReviews),expected);
+ } else assert.equal(r.status,'project_in_progress',JSON.stringify(r.run.finalJudgement));
+});
