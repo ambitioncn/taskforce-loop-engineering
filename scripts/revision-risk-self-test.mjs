@@ -238,19 +238,59 @@ test('a saved plan cannot claim a project item that needs no review', async () =
   assert.deepEqual([(await run()).gate], [true]);
 });
 
-for (const [name,options,gate] of [['unchanged',{},false],['deploy',{task:'Deploy to production'},true],['strategy',{strategy:'Change implementation'},true]]) {
- test('local L2 revision: '+name,async()=>{
-  const {root,run,pass}=await queue();
-  await mkdir(path.join(root,'configs/loops/projects'),{recursive:true});
-  await writeFile(path.join(root,'configs/loops/projects/p1.json'),JSON.stringify({project:'p1',backlogSource:'backlog.json'}));
-  const item={id:'a',scope:'local_only',externalActionsAllowed:false,humanGateRequired:false,title:'本地实现',task:'本地测试'};
-  await writeFile(path.join(root,'backlog.json'),JSON.stringify({items:[item]}));
-  await enqueueTask(root,{queue:'q',title:item.title,task:'[project-relay:p1/a]\n本地测试\nLocal-only project continuation',projectId:'p1',backlogItemId:'a'});
-  const first=await run();
-  assert.equal(first.gate,false);
-  await next(root,first.id,options);
-  await pass();
-  const second=await run();
-  assert.equal(second.gate,gate);
- });
+// A local-only project item that needs no review, whose first round failed.
+async function localItem(task = '修复导出') {
+  const box = await queue();
+  const item = { id: 'a', scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false, title: '本地实现', task };
+  const setItem = (change = {}) => writeFile(path.join(box.root, 'backlog.json'), JSON.stringify({ items: [{ ...item, ...change }] }));
+  await mkdir(path.join(box.root, 'configs/loops/projects'), { recursive: true });
+  await writeFile(path.join(box.root, 'configs/loops/projects/p1.json'), JSON.stringify({ project: 'p1', backlogSource: 'backlog.json' }));
+  await setItem();
+  await enqueueTask(box.root, { queue: 'q', title: item.title, task: `[project-relay:p1/a]\n${task}\nLocal-only project continuation`, projectId: 'p1', backlogItemId: 'a' });
+  return { ...box, setItem, first: await box.run() };
 }
+
+test('a revision that only repeats a local item needs no review, planned directly or saved first', async () => {
+  for (const saved of [false, true]) {
+    const { root, run, pass, first } = await localItem();
+    assert.deepEqual([first.status, first.level, first.gate], ['needs_revision', 'L2', false]);
+    if (saved) {
+      await writeFile(path.join(root, 'plan.json'), JSON.stringify(await queueRevisionPlan(root, 'q', first.id)));
+      await queueRevisionApplyPlan(root, 'plan.json');
+    } else await next(root, first.id);
+    await pass();
+    const second = await run();
+    assert.deepEqual([second.status, second.level, second.gate], ['completed', 'L2', false], `saved=${saved}`);
+  }
+});
+
+test('a revision of a local item that asks for more needs a review', async () => {
+  const cases = {
+    'another text': { options: { task: '部署到生产环境' } },
+    'another title': { options: { title: '上线' } },
+    'a strategy': { options: { strategy: '换一种做法' } },
+    'a changed item': { change: { task: '部署到生产环境' } },
+    'an item that needs a person': { change: { humanGateRequired: true } },
+    'an item with external actions': { change: { externalActionsAllowed: true } },
+    'a high-risk item': { task: '部署到生产环境' }
+  };
+  for (const [name, { options, change, task }] of Object.entries(cases)) {
+    const { root, run, setItem, first } = await localItem(task);
+    if (change) await setItem(change);
+    await next(root, first.id, options);
+    assert.equal((await run()).gate, true, name);
+  }
+  const { root, run, first } = await localItem();
+  const { file, nextTask } = await next(root, first.id);
+  await writeFile(path.join(root, file), JSON.stringify({ ...nextTask, body: `${nextTask.body}\n再部署` }));
+  assert.equal((await run()).gate, true, 'a queued task edited by hand');
+});
+
+test('a local item needs no review whatever riskLevel the queue sets', async () => {
+  const { root, run } = await queue();
+  await mkdir(path.join(root, 'configs/loops/projects'), { recursive: true });
+  await writeFile(path.join(root, 'configs/loops/projects/p1.json'), JSON.stringify({ project: 'p1', backlogSource: 'backlog.json' }));
+  await writeFile(path.join(root, 'backlog.json'), JSON.stringify({ items: [{ id: 'a', scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false }] }));
+  await enqueueTask(root, { queue: 'q', title: 'Item', task: '[project-relay:p1/a]\nFix it.', projectId: 'p1', backlogItemId: 'a' });
+  assert.equal((await run({ riskLevel: 'L2' })).gate, false);
+});

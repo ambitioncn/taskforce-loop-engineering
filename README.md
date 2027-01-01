@@ -999,6 +999,19 @@ the backlog changes after reconciliation reads it, the write is abandoned
 (`conflict: true`) instead of overwriting the newer version. It does not change the project acceptance ledger or requirement matrix. Do
 not enable it on an immutable or generated authoritative backlog source.
 
+An item whose task needed a person's approval stops the relay. A project can set
+`relayAfterQueueApproval: true` to go on with the next item after
+`queue-human-decision --decision approve`, without `--force`. It applies to an
+independently accepted, local-only item whose task has no required files and no
+amendments; the evidence, the review and the project config are checked again
+first. Off by default, and never used with `reviewIdentity` or a named owner's
+review: the queue's receipt shows that someone approved, not who. Approvals made
+before 0.16.50 do not count.
+
+The first revision of a local-only item that only repeats the item's request
+needs no approval, like the item itself. A strategy, a new title or text, an
+amendment, a changed item or a high-risk action still asks for one.
+
 An auto-relay project task (relay can carry the project on: autostart, a
 backlog file and an in-progress acceptance ledger) from a full conversation
 source (channel, target, account and message id) with `projectId` but no
@@ -2592,6 +2605,3 @@ checklist](MIGRATING.md#verification-history-and-acceptance). An explicit
 native start can recover a matching interrupted index publication. Acceptance
 rechecks the business outcome, task verification and required source scopes
 as a group before writing a checkpoint proof.
-
-### Opt-in local continuation after queue approval
-Set project field `relayAfterQueueApproval: true` only where ordinary queue approval is the authority, not for identity-bound reviews. Off by default. Applies to new non-forced approvals of independently accepted local-only items without delivery files or amendments. The scheduler rechecks the done record, evidence and review before the next eligible local item. No retroactive receipt migration. A queue receipt is not proof of an individual operator.

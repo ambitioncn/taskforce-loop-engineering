@@ -369,3 +369,17 @@ test('an embedded backlog that diverged from its file is the person\'s call; --n
   assert.match(stdout, /problem: The config's embedded backlog/);
   assert.doesNotMatch(stdout, /Run again with --apply/, 'nothing to apply while a problem stands');
 });
+
+test('planning a project again keeps relayAfterQueueApproval', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'relay-approval-'));
+  try {
+    await projectIntake(root, { name: 'site', brief: 'Build a web app', type: 'web_app' });
+    await projectPlan(root, { project: 'site' });
+    const file = path.join(root, 'configs/loops/projects/site.json');
+    const spec = async () => JSON.parse(await readFile(file, 'utf8'));
+    assert.equal('relayAfterQueueApproval' in await spec(), false);
+    await writeFile(file, JSON.stringify({ ...await spec(), relayAfterQueueApproval: true }));
+    await projectPlan(root, { project: 'site', force: true });
+    assert.equal((await spec()).relayAfterQueueApproval, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
