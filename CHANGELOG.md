@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.50 - 2027-01-01
+
+- A project can set `relayAfterQueueApproval: true` to start its next local item after a person approved the task of an independently accepted one. Off by default.
+- The first revision of a local-only project item that asks for nothing new no longer waits for a person. The item itself did not either.
+
 ## 0.16.49 - 2026-12-31
 
 - The worker's checkpoint preflight also reports a claimed file that did not change and verification that is not a record of successful checks, which acceptance rejects. Workers can fix these before they return instead of in another round.

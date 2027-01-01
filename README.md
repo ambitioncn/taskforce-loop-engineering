@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 Review the [security guide](skills/taskforce-loop-engineering/references/security.md) for npm provenance, permissions and removal before installing from npm.
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.49
+npm install -g taskforce-loop-engineering@0.16.50
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.49 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.50 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.49
+npm install -g taskforce-loop-engineering@0.16.50
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -998,6 +998,19 @@ lock with no active task, so an interrupted completion write can recover. If
 the backlog changes after reconciliation reads it, the write is abandoned
 (`conflict: true`) instead of overwriting the newer version. It does not change the project acceptance ledger or requirement matrix. Do
 not enable it on an immutable or generated authoritative backlog source.
+
+An item whose task needed a person's approval stops the relay. A project can set
+`relayAfterQueueApproval: true` to go on with the next item after
+`queue-human-decision --decision approve`, without `--force`. It applies to an
+independently accepted, local-only item whose task has no required files and no
+amendments; the evidence, the review and the project config are checked again
+first. Off by default, and never used with `reviewIdentity` or a named owner's
+review: the queue's receipt shows that someone approved, not who. Approvals made
+before 0.16.50 do not count.
+
+The first revision of a local-only item that only repeats the item's request
+needs no approval, like the item itself. A strategy, a new title or text, an
+amendment, a changed item or a high-risk action still asks for one.
 
 An auto-relay project task (relay can carry the project on: autostart, a
 backlog file and an in-progress acceptance ledger) from a full conversation
