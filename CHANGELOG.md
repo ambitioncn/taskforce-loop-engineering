@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- OpenClaw scope example: a broad task can wait for the independent reviews of the items it submitted (`review_wait`), and worktree paths match the runner's for task ids that end in a hyphen.
+
 ## 0.16.50 - 2027-01-01
 
 - A project can set `relayAfterQueueApproval: true` to start its next local item after a person approved the task of an independently accepted one. Off by default.

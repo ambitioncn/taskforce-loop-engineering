@@ -107,7 +107,7 @@ try {
   symlinkSync(path.join(cwd, 'scripts/loop-scope/bin/loop-engineering'), path.join(shim, 'loop-engineering'));
   env.PATH = shim + path.delimiter + env.PATH;
   run(cwd, 'scripts/loop-scope/doctor-test.mjs');
-  for (const suite of ['adapter', 'isolated', 'offline', 'revision']) {
+  for (const suite of ['adapter', 'isolated', 'offline', 'revision', 'review-stage']) {
     // A replayed older release predates these suites. Decide from its checkout,
     // so a new release that fails to pack one still stops here.
     if (release && !existsSync(new URL(scope + suite + '-test.mjs', checkout))) continue;
