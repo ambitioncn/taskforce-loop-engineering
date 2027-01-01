@@ -696,6 +696,7 @@ Any other reviewed file can be passed with `--backlog <file>` instead.
 
 - `relay_off`: relay is not set up;
 - `relay_stalled`: relay is on, but no item can start and nothing of the project is queued or running;
+- `relay_waits_for_approval`: the next item could start, but the last one waits for a person's approval, or its approval does not carry relay on; the warning says why;
 - `unbound_project_task`: tasks bound to no item are working on the project.
 
 Each warning gives the command or message that fixes it. Projects planned with `--no-relay` get no warnings.

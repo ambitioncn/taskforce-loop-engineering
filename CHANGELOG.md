@@ -3,6 +3,7 @@
 ## Unreleased
 
 - OpenClaw scope example: a broad task can wait for the independent reviews of the items it submitted (`review_wait`), and worktree paths match the runner's for task ids that end in a hyphen.
+- `doctor` and `queue-status` say why a project does not go on with its next item after an approval (`relay_waits_for_approval`): the setting is off, the approval was forced, the task has required files, and so on. They said nothing before.
 
 ## 0.16.50 - 2027-01-01
 
