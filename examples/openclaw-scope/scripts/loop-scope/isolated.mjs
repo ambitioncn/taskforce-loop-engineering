@@ -170,12 +170,14 @@ export function config(q) {
 }
 const git = (cwd, ...args) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 30000 }).trim();
+// Validated scope IDs: match native sanitizeBranchSegment before truncation.
+const worktreeSegment = (id) => id.toLowerCase().replace(/-+$/, '').slice(0, 80);
 export function location(q, id) {
   return path.resolve(
     native.base,
     q,
     'worktrees',
-    id.toLowerCase().slice(0, 80),
+    worktreeSegment(id),
   );
 }
 // project-plan writes `tasks`; hand-written backlogs may use `items`.
@@ -234,7 +236,7 @@ export function binding(q, id, create = false) {
   );
   const repo = path.resolve(p.dir),
     base = path.join(folder, 'worktrees'),
-    short = id.toLowerCase().slice(0, 80),
+    short = worktreeSegment(id),
     work = path.join(base, short),
     branch = 'loop/' + q + '/' + short;
   check(
