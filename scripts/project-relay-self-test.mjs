@@ -293,6 +293,43 @@ for (const stop of ['canceled', 'failed', 'tied']) {
   await writeFile(path.join(recoveryRoot, 'proof.txt'), evidence);
   await writeJson(path.join(taskDir, 'reviews/real-failure.json'), { checkpoint_id: 'cp2', status: 'revise' });
   assert.equal(await projectRelayResume(recoveryRoot, { queue, project }), null, 'a substantive failed checkpoint stops recovery');
+  // Queue approval is opt-in, never a substitute for a named owner's proof.
+  await unlink(path.join(queueDir, 'failed', failed.id + '.json'));
+  await unlink(path.join(taskDir, 'reviews/real-failure.json'));
+  const { acceptanceEvidenceDigest } = await import('../lib/core/judging.mjs');
+  const hashes = new Map();
+  for (const name of await readdir(path.join(taskDir, 'checkpoints'))) {
+    hashes.set(name, createHash('sha256').update(await readFile(path.join(taskDir, 'checkpoints', name))).digest('hex'));
+  }
+  for (const name of ['task_contract', 'acceptance_plan', 'dev_plan']) await writeJson(path.join(taskDir, name + '.json'), {});
+  const receipt = path.join(taskDir, 'human_review_decision.json');
+  const completed = { ...failed, status: 'completed', humanApprovedAt: new Date().toISOString(),
+    runPath: 'run.json', humanReviewDecision: path.relative(recoveryRoot, receipt) };
+  await writeJson(path.join(queueDir, 'done', failed.id + '.json'), completed);
+  const j = {outcome:'ready_for_human_review', requires_human_gate:true, dispatch_status:'completed',
+    task_id:failed.id, evidence_digest:acceptanceEvidenceDigest({}, {}, {}, hashes)};
+  await writeJson(path.join(taskDir,'final_judgement.json'),j);
+  const approval = {generated_by:'human_gate_decision_v1', normal_approval:{project,item:accepted.id},
+    task_id:failed.id, queue, decision:'approve', created_at:completed.humanApprovedAt, run_path:completed.runPath,
+    evidence_digest:j.evidence_digest, effects:{approved:true, queueTransition:{from:'failed',to:'done',status:'completed'}},
+    lineage:{requestedTaskId:failed.id}};
+  const cfg = path.join(recoveryRoot, 'configs/loops/projects', project+'.json');
+  const resume = () => projectRelayResume(recoveryRoot, {queue,project});
+  await writeJson(receipt,approval);
+  assert.equal(await resume(),null);
+  await writeJson(cfg,{...spec,relayAfterQueueApproval:true,localDevelopment:{humanReview:{}}});
+  assert.equal(await resume(),null);
+  await writeJson(cfg,{...spec,relayAfterQueueApproval:true});
+  for(const change of [{normal_approval:null},{decision:'reject'},{run_path:'stale'},{created_at:'old'},{evidence_digest:'wrong'}]){
+    await writeJson(receipt,{...approval,...change});
+    assert.equal(await resume(),null);
+  }
+  await writeJson(receipt,approval);
+  await writeFile(path.join(recoveryRoot,'proof.txt'),'changed');
+  assert.equal(await resume(),null);
+  await writeFile(path.join(recoveryRoot,'proof.txt'),evidence);
+  assert.equal((await resume())?.itemId,item.id);
+  assert.equal(await resume(),null);
   await rm(recoveryRoot, { recursive: true, force: true });
 }
 console.log('project relay self-test passed');

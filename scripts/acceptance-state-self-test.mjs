@@ -1267,3 +1267,13 @@ for (const [version, approvals] of [
     }
   }
 }
+
+for (const force of [false, true]) test('local relay approval provenance force=' + force, async t => {
+  const {root, task, run} = await fixture(t, 'Check the local result.');
+  assert.equal((await run('', {requiresHumanGate:true})).status, 'ready_for_human_review');
+  const file = path.join(root,'runtime/loops/q/failed',task.id+'.json');
+  await update(file,{projectId:'local-test',backlogItemId:'proof'});
+  await queueHumanDecision(root,queue,task.id,{decision:'approve',force});
+  const d = await json(path.join(access(root,task.id).dir,'human_review_decision.json'));
+  assert.deepEqual(d.normal_approval,force ? undefined : {project:'local-test',item:'proof'});
+});
