@@ -1,4 +1,12 @@
-# Upgrading to Taskforce Loop Engineering 0.16.50
+# Upgrading to Taskforce Loop Engineering 0.16.51
+
+## From 0.16.50
+
+Install `taskforce-loop-engineering@0.16.51`. No state migration is required.
+`doctor` and `queue-status` can now warn with `relay_waits_for_approval` about
+projects that stopped after an approval. If using the optional
+[OpenClaw scope example](examples/openclaw-scope/README.md), copy its scripts
+again and update its `pins.json` from this release together with the CLI.
 
 ## From 0.16.49
 
