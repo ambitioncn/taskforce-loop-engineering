@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.50 - 2027-01-01
 
 - A project can set `relayAfterQueueApproval: true` to start its next local item after a person approved the task of an independently accepted one. Off by default.
 - The first revision of a local-only project item that asks for nothing new no longer waits for a person. The item itself did not either.
