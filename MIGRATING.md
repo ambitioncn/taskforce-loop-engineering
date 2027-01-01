@@ -1,4 +1,14 @@
-# Upgrading to Taskforce Loop Engineering 0.16.49
+# Upgrading to Taskforce Loop Engineering 0.16.50
+
+## From 0.16.49
+
+Install `taskforce-loop-engineering@0.16.50`. No state migration is required.
+The first revision of a local-only project item that asks for nothing new can
+now complete without a person, like the item itself. To review every result of a
+queue, set `"requiresHumanGate": true` in its config. Going on with the next
+item after an approval is off until a project sets `relayAfterQueueApproval`. If
+using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+update its `pins.json` from this release together with the CLI.
 
 ## From 0.16.48
 
