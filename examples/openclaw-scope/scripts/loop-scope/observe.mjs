@@ -127,6 +127,9 @@ export function annotate(plan,queue){
  const dir=scope(queue);
  const instruction='Write only the assigned checkpoint file with its exact task_id and checkpoint_id. Set loop_run_id to the current LOOP_RUN_ID. Before returning, in addition to official clock preflight run Node 24 scripts/loop-scope/evidence-preflight.mjs <absolute assigned checkpoint.json> <current run id> using the same run ID as clock preflight. Compare files_changed exactly with computed workspace-relative source delta. Never silently discard a discrepancy. List every changed product separately via artifact_evidence: [{path,sha256}] (raw file SHA256; root runtime limited to this task evidence/). For deleted products use {path,deleted:true,before_fingerprint} from the products baseline. Use nonblank strings for successful checks. Report real regressions separately in risks or blockers; do not relabel unsuccessful checks as successes.';
  plan={...plan,supplemental_instructions:[...new Set([...(plan.supplemental_instructions??[]),instruction])]};
+ if(queue==='agent-tasks'){
+  plan.supplemental_instructions.push('When independent item reviews are the only outstanding dependency, use the checked progress handoff with review_wait on the current in_progress checkpoint: a unique list of pending item IDs, optionally including newly accepted IDs since last wait. Never use pendingActions for local reviews. Do not repeat submissions, fabricate progress, or wait holding a writer. Recheck receipts on wake.');
+ }
  if(!dir)return plan;
  const registered=project(queue);
  if(registered?.fixtureHash)plan.supplemental_instructions.push(`From the assigned worktree use ${verification(registered)} for npm test with digest-pinned temporary offline fixtures. Independently verify current evidence and address unresolved reviews via official revision rules. Do not alter history or self-accept.`);
