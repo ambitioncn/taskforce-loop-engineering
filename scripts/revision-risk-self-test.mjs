@@ -237,3 +237,20 @@ test('a saved plan cannot claim a project item that needs no review', async () =
   assert.equal(revised.nextTask.backlogItemId, 'i1');
   assert.deepEqual([(await run()).gate], [true]);
 });
+
+for (const [name,options,gate] of [['unchanged',{},false],['deploy',{task:'Deploy to production'},true],['strategy',{strategy:'Change implementation'},true]]) {
+ test('local L2 revision: '+name,async()=>{
+  const {root,run,pass}=await queue();
+  await mkdir(path.join(root,'configs/loops/projects'),{recursive:true});
+  await writeFile(path.join(root,'configs/loops/projects/p1.json'),JSON.stringify({project:'p1',backlogSource:'backlog.json'}));
+  const item={id:'a',scope:'local_only',externalActionsAllowed:false,humanGateRequired:false,title:'本地实现',task:'本地测试'};
+  await writeFile(path.join(root,'backlog.json'),JSON.stringify({items:[item]}));
+  await enqueueTask(root,{queue:'q',title:item.title,task:'[project-relay:p1/a]\n本地测试\nLocal-only project continuation',projectId:'p1',backlogItemId:'a'});
+  const first=await run();
+  assert.equal(first.gate,false);
+  await next(root,first.id,options);
+  await pass();
+  const second=await run();
+  assert.equal(second.gate,gate);
+ });
+}
