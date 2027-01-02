@@ -11,6 +11,18 @@ A product name is not an execution request. Handle "Upgrade Loop Engineering" an
 
 Do not route ordinary chat, research, explanations, or simple direct tasks into a loop unless the user explicitly invokes it.
 
+## Bounded offline test sessions
+
+For trusted Linux projects needing repeated offline tests under one operator authentication, prefer a bounded test session when available. This is an explicit CLI helper, not automatic scheduling. Never route a question or requeue an already managed task.
+
+Check that loop-engineering --help lists test-session. Use "loop-engineering test-session ACTION PLAN.json" if supported; otherwise use the verified standalone "~/.local/bin/loop-test-session ACTION PLAN.json" after checking its --help. Never assume installation. Use the same absolute plan path and local account throughout.
+
+Prepare a private plan directory. Example: {"project":"demo","entry":"check.py","files":["candidate.py"],"rounds":12,"seconds":300,"window":7200}. Use smaller limits where appropriate. The fixed Python entry runs with -ISB. Only explicitly named flat candidate files are mutable between rounds. Optional assets map aliases to dedicated, reviewed non-secret relative dependency directories. See docs/test-session.md for restrictions. Never use untrusted code, credentials or production access.
+
+1. Run plan and check hashes and scope. Explain host, privileges, files, time and round limits, isolation, cleanup and stop conditions together. Only the operator runs open interactively and keeps the terminal open. Never request a password in chat or grant persistent sudo.
+2. After open, query status; verify project, idle state, remaining time and attempts. Only within authorization, run one round with run. On ordinary failure inspect the sanitized stage, fix listed files and repeat. Do not queue duplicate attempts. On uncertain outcome check status and private audit; never replay blindly. Stop on unsafe conditions, timeout, exhausted budget or scope changes. Use stop to drain early.
+3. Verify audit digest and passed result against the tested files, and confirm session closure. Record evidence through the normal Loop process. Session success is not project acceptance, permission to deploy or a substitute for mandatory gates.
+
 ## Distribution and CLI Installation
 
 A skill installation may provide only this `SKILL.md`; it does **not** prove that the Loop Engineering CLI or an OpenClaw/Hermes integration is installed. Before running loop commands, check the deployment explicitly:
