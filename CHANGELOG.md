@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.53 - 2027-01-02
+
+- New experimental `test-session` command for trusted local projects on Linux: after one sudo authentication in your terminal, an agent can run a fixed Python test repeatedly within limits on rounds and time, offline, in an isolated systemd unit. Only the files you list can change between rounds; dependencies, including a pinned Chrome, are mounted read-only. A private audit records the SHA256 of every file each round ran. Passing a session does not accept or approve a task. See `docs/test-session.md`.
+
 ## 0.16.52 - 2027-01-02
 
 - Refreshing a finished task no longer sends it back when its item was first rejected and then accepted through another task's submission. Refreshing a task that was sent back this way completes it again.

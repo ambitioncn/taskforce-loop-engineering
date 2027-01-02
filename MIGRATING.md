@@ -1,4 +1,13 @@
-# Upgrading to Taskforce Loop Engineering 0.16.52
+# Upgrading to Taskforce Loop Engineering 0.16.53
+
+## From 0.16.52
+
+Install `taskforce-loop-engineering@0.16.53`. No state migration is required
+and existing commands are unchanged. The new experimental `test-session`
+command is used only when you call it; read
+[bounded test sessions](docs/test-session.md) before opening one. If using the
+optional [OpenClaw scope example](examples/openclaw-scope/README.md), update
+its `pins.json` from this release together with the CLI.
 
 ## From 0.16.51
 
