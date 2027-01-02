@@ -51,6 +51,13 @@ import { diagnosticSnapshotCommand, workflowMetricsCommand, workflowTunePlanComm
 import { actionReservationCommand, dashboardCommand, todoControlPlaneCommand } from '../lib/cli/control-plane.mjs';
 
 async function main() {
+  if (process.argv[2] === 'test-session') {
+    const { spawnSync } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const child = spawnSync('/usr/bin/python3', ['-I', '-B', fileURLToPath(new URL('../scripts/test-session.py', import.meta.url)), ...process.argv.slice(3)], { stdio: 'inherit' });
+    if (child.error) throw child.error;
+    return child.status ?? 1;
+  }
   // Stopping this CLI (an unloaded scheduled job, Ctrl+C) stops the workers
   // it started instead of leaving them running without a timeout.
   stopChildrenOnSignals();
