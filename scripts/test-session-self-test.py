@@ -95,4 +95,39 @@ class Tests(unittest.TestCase):
     self.assertEqual(ns['report'](str(self.root),1),'2 sandbox unsafe')
     path.unlink();path.symlink_to(self.root/'candidate.py')
     self.assertEqual(ns['report'](str(self.root),1),'1 setup exception')
+ def test_busy_status_and_stop(self):
+    import os
+    from types import SimpleNamespace
+    audit=io.StringIO()
+    r,w=os.pipe()
+    addr=str(self.root/'live')
+    with os.fdopen(r) as reader,os.fdopen(w,'w') as writer,socket.socket(socket.AF_UNIX) as server:
+        server.bind(addr);server.listen(10)
+        proc=SimpleNamespace(stdin=io.StringIO(),stdout=reader)
+        writer.write('ready\n');writer.flush()
+        def request(op):
+            with socket.socket(socket.AF_UNIX) as c:
+                c.settimeout(2);c.connect(addr);c.sendall(op)
+                return c.recv(512).decode().strip()
+        t=threading.Thread(target=s['serve'],args=(self.plan,self.root,{},server,proc,audit))
+        t.start()
+        try:
+            self.assertEqual(json.loads(request(b'Q'))['used'],0)
+            with socket.socket(socket.AF_UNIX) as first:
+                first.connect(addr);first.sendall(b'R')
+            for _ in range(6):self.assertEqual(request(b'R'),'busy')
+            state=json.loads(request(b'Q'))
+            self.assertEqual((state['state'],state['used'],state['left']),('running',1,1))
+            self.assertEqual(request(b'S'),'stopping')
+            self.assertEqual(json.loads(request(b'Q'))['state'],'stopping')
+            self.assertEqual(request(b'R'),'busy')
+        finally:
+            writer.write('1 guard exception\n');writer.flush()
+            t.join(2)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(len(proc.stdin.getvalue().splitlines()),1)
+        self.assertEqual(audit.getvalue().count('started'),1)
+        self.assertIn('guard:exception',audit.getvalue())
+ def test_bad_request_no_charge(self):
+    self.assertEqual(self.exercise('0\n',[b'X',b'Q',b'R']).count('started'),1)
 unittest.main()

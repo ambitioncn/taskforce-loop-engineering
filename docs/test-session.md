@@ -29,7 +29,7 @@ Any process with this local UID may request a round. One fixed plan per open
 session. Keep plan path unchanged. Each run transfers a fresh snapshot through
 stdin. No command from the requesting client is executed. Entry exit 0 ends
 successfully, 1 permits another round within budget, other exits abort.
-Stop works between rounds; for emergency interruption use the operator terminal.
+Stop during a round drains it and refuses further work; for emergency interruption use the operator terminal.
 The overall systemd timer includes idle time. The foreground process reports
 session cleanup, not a test verdict; use run results and audit. A private
 .loop-audit-* records plan, digests and statuses; no test stdout is returned.
@@ -60,3 +60,10 @@ Use only the STAGES and ERRORS enumerations in scripts/test-session.py.
 No free-form exception or log text is accepted. The worker and controller
 check the labels separately. Timeout and unsafe classifications abort the
 session. All labels are self-reported hints, not trusted acceptance evidence.
+
+Use `loop-engineering test-session status plan.json` to query the open
+controller. JSON fields: project, state (idle/running/stopping), used, left,
+seconds remaining and last completed result. Run requests received while
+busy are rejected, never queued. A disconnected requester does not cancel
+or refund the attempt. Stop drains the current round and prevents another.
+Status is live only; consult the private audit after shutdown.

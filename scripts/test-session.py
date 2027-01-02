@@ -134,36 +134,83 @@ def command(window, mounts=()):
             '--working-directory=/tmp',*['--property='+v for v in props],'/usr/bin/python3','-ISBu','-c',WORKER]
 
 def serve(p,root,entry,server,proc,audit):
+    import select
+    from concurrent.futures import ThreadPoolExecutor
     end=time.monotonic()+p['window']
     require(proc.stdout.readline()=='ready\n')
     print('open',flush=True)
-    for i in range(1,p['rounds']+1):
-        remaining=int(end-time.monotonic())
-        if remaining<1: break
-        server.settimeout(remaining)
-        try: conn,_=server.accept()
-        except TimeoutError: break
-        with conn:
-            conn.settimeout(2)
-            op=conn.recv(2)
-            if op==b'S':
-                conn.sendall(b'stopping\n')
-                break
-            require(op==b'R')
-            data={**entry,**snapshot(root,p['files'])}
-            limit=min(p['seconds'],int(end-time.monotonic()))
-            require(limit>0)
-            payload=json.dumps([p['entry'],data,limit])
-            digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
-            print(i,digest,'started',file=audit,flush=True)
+    used=0
+    stopping=False
+    pending=None
+    last='none'
+
+    def reply(client,text):
+        try:
+            client.sendall((text+'\n').encode())
+        except OSError:
+            pass  # A lost client must never cause a replay.
+        finally:
+            client.close()
+
+    def execute(payload):
+        try:
             proc.stdin.write(payload+'\n')
             proc.stdin.flush()
-            status,detail=decode_result(proc.stdout.readline(96))
-            if detail: print(i,digest,detail,file=audit,flush=True)
-            label=(detail+' ') if detail else ''
-            print(i,digest,status,file=audit,flush=True)
-            conn.sendall(f'{i} {label}{status}\n'.encode())
-            if status!='failed': break
+            return decode_result(proc.stdout.readline(96))
+        except OSError:
+            return 'aborted','worker-lost'
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        while True:
+            remaining=max(0,int(end-time.monotonic()))
+            if pending and pending.done():
+                last,detail=pending.result()
+                if detail: print(used,digest,detail,file=audit,flush=True)
+                print(used,digest,last,file=audit,flush=True)
+                label=(detail+' ') if detail else ''
+                reply(request,f'{used} {label}{last}')
+                pending=None
+                if stopping or last!='failed' or used>=p['rounds']:
+                    break
+            if not remaining and not pending:
+                break
+            if not select.select([server],[],[],0.05 if pending else 0.5)[0]:
+                continue
+            conn,_=server.accept()
+            conn.settimeout(0.3)
+            try:
+                op=conn.recv(2)
+            except OSError:
+                conn.close()
+                continue
+            if op==b'Q':
+                state='stopping' if stopping else 'running' if pending else 'idle'
+                reply(conn,json.dumps(dict(project=p['project'],state=state,used=used,
+                    left=p['rounds']-used,seconds=remaining,last=last)))
+            elif op==b'S':
+                stopping=True
+                reply(conn,'stopping')
+                if not pending: break
+            elif op!=b'R':
+                reply(conn,'invalid')
+            elif pending or stopping:
+                reply(conn,'busy')
+            else:
+                try:
+                    data={**entry,**snapshot(root,p['files'])}
+                except (OSError,ValueError):
+                    reply(conn,'invalid-input')
+                    continue
+                limit=min(p['seconds'],int(end-time.monotonic()))
+                if limit<=0:
+                    reply(conn,'expired')
+                    break
+                payload=json.dumps([p['entry'],data,limit])
+                digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+                used+=1
+                print(used,digest,'started',file=audit,flush=True)
+                request=conn
+                pending=pool.submit(execute,payload)
 
 def main():
     with tempfile.TemporaryDirectory(prefix='loop-assets-',dir='/tmp') as tmp:
@@ -171,7 +218,7 @@ def main():
 
 def controller(tmp):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['plan','open','run','stop'])
+    parser.add_argument('action',choices=['plan','open','run','stop','status'])
     parser.add_argument('file',type=Path)
     args=parser.parse_args()
     os.umask(0o077)
@@ -183,13 +230,14 @@ def controller(tmp):
     directory=Path('/run/user')/str(os.getuid())
     addr=str(directory/('loop-'+key+'.sock'))
     with socket.socket(socket.AF_UNIX) as sock:
-        if args.action in ('run','stop'):
+        if args.action in ('run','stop','status'):
             sock.connect(addr)
-            sock.sendall(b'R' if args.action=='run' else b'S')
-            reply=sock.recv(128)
+            sock.sendall({'run':b'R','status':b'Q','stop':b'S'}[args.action])
+            with sock.makefile('rb') as stream:
+                reply=stream.readline(512)
             require(reply)
             print(reply.decode().strip())
-            return 0 if reply.endswith((b' passed\n',b'stopping\n')) else 1
+            return 0 if args.action=="status" or reply.endswith((b' passed\n',b'stopping\n')) else 1
         entry=snapshot(root,[p['entry']])
         snapshot(root,p['files'])
         print(json.dumps(p), 'fixed entry SHA256:',hashlib.sha256(base64.b64decode(entry[p['entry']])).hexdigest())
@@ -203,7 +251,7 @@ def controller(tmp):
         require(os.isatty(0) and input('Allow mutable local test inputs only. Type project name: ')==p['project'])
         sock.bind(addr)
         try:
-            sock.listen(1)
+            sock.listen(16)
             with tempfile.NamedTemporaryFile(mode='w',dir=root,prefix='.loop-audit-',delete=False) as audit:
                 print('audit:',audit.name,flush=True)
                 print(json.dumps(p),digest,hashlib.sha256(json.dumps(entry).encode()).hexdigest(),file=audit,flush=True)
