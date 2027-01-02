@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.52 - 2027-01-02
 
 - Refreshing a finished task no longer sends it back when its item was first rejected and then accepted through another task's submission. Refreshing a task that was sent back this way completes it again.
 
