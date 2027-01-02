@@ -1,4 +1,12 @@
-# Upgrading to Taskforce Loop Engineering 0.16.51
+# Upgrading to Taskforce Loop Engineering 0.16.52
+
+## From 0.16.51
+
+Install `taskforce-loop-engineering@0.16.52`. No state migration is required.
+If a finished task went back to revision although another task got its item
+accepted, run `queue-acceptance-refresh` on it once to complete it again. If
+using the optional [OpenClaw scope example](examples/openclaw-scope/README.md),
+update its `pins.json` from this release together with the CLI.
 
 ## From 0.16.50
 
