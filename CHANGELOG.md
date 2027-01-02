@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Refreshing a finished task no longer sends it back when its item was first rejected and then accepted through another task's submission. Refreshing a task that was sent back this way completes it again.
+
 ## 0.16.50 - 2027-01-01
 
 - A project can set `relayAfterQueueApproval: true` to start its next local item after a person approved the task of an independently accepted one. Off by default.
