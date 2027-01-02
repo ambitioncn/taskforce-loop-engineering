@@ -28,13 +28,20 @@ node /path/to/taskforce-loop-engineering/scripts/checkpoint-preflight.mjs "$LOOP
 
 This read-only submission check rejects future/missing clocks, repeated sequences
 and contradictory ordering in the current run (including unfinished handoffs).
+It also checks the structure of `revision_coverage` and `verification_wait`, that
+`files_changed` holds exact file paths and, when the runner's plan is available,
+the assigned checkpoint and milestone IDs. For a `ready_for_acceptance`
+checkpoint it reports verification that is not a record of successful checks
+and, when the runner supplies its snapshot, claimed files that did not change.
+Use the exact command in the worker prompt: it passes the plan and snapshot paths;
+without them those checks are skipped.
 It never rewrites old checkpoints or changes review status. A new truthful
 same-milestone revision can close older conflicting snapshots after verification;
 never invent or normalize historical timestamps. Passing this preflight is not
 business acceptance; `checked=0` is not evidence of progress. Custom adapters can
 call `checkCheckpointClocks` from `lib/checkpoint-clocks.mjs`.
 
-Exit codes: `0` clocks are consistent (a missing checkpoints directory reports
+Exit codes: `0` no problem found (a missing checkpoints directory reports
 `checked: 0`), `1` fix the current run's own new records, `2` usage or read
 error, `3` `needsHuman`: an earlier run's record is dated in the future, for
 example from clock skew on another host. No truthful new clock can come after

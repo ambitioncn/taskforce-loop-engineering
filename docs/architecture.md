@@ -290,9 +290,11 @@ loop-engineering run-queue \
 
 `run-queue-drain` is available for explicit batch and daemon workflows. It
 repeatedly invokes the single-task runner until the inbox is empty or the
-bounded `--max-tasks` limit is reached. Conversation-facing integrations use a
-different rule: a new explicit loop request supersedes the active task. The
-router writes `supersede_request.json`, links the replacement with
+bounded `--max-tasks` limit is reached. Conversation-facing integrations run one
+task per tick, and a new explicit loop request queues behind the active task.
+Only an explicit replacement (`走 loop：替换当前任务：…` or `Use Loop
+Engineering: Replace current loop: …`) supersedes the active task of the same
+conversation. The router then writes `supersede_request.json`, links the replacement with
 `supersedesTaskId`, and the runner stops the old dispatcher process group or
 stops at the next planning/preflight checkpoint. The old task reaches the
 auditable `superseded` state before the replacement acquires the queue lock.

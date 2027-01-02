@@ -347,7 +347,7 @@ Use `--confirm-install` only after resolving path conflicts. Existing queue runt
 ## Behavior changes
 
 - Installation planning now calls `openclaw agents list --json`. The selected worker must already exist; omitting `--worker-agent` chooses `main` or a sole available agent, otherwise the installer asks for an explicit choice.
-- In the generated OpenClaw integration, “走 loop” starts immediately when idle. If another task is active, the new request supersedes it as a correction, preserves the old evidence and replacement lineage, and starts after the old dispatcher stops safely. Use explicit queue-only wording for ordinary deferred work; `run-queue-drain` remains an opt-in batch command.
+- In the generated OpenClaw integration, “走 loop” starts immediately when idle. If another task is active, the new request queues behind it (before 0.16.34 it superseded that task). To replace the active task of the same conversation, send `走 loop：替换当前任务：<任务>` or `Use Loop Engineering: Replace current loop: <task>`; the old evidence and replacement lineage are kept, and the new task starts after the old dispatcher stops safely. Use explicit queue-only wording to queue work without starting it; `run-queue-drain` remains an opt-in batch command.
 - “继续当前 loop，补充要求：…” amends the active task in place. Upgrade the generated integration so the worker receives the live amendment path and rereads it before checkpoints and completion.
 - Generated wrappers now pass a progress notifier into `run-queue`. The originating conversation receives phase milestones, long-run heartbeats, and new checkpoint summaries; delivery remains scoped to recorded source metadata.
 - “只入队”, “只排队”, “暂不执行”, and “不立即执行” keep the task queued without starting a worker.
