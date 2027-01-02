@@ -15,9 +15,9 @@ Do not route ordinary chat, research, explanations, or simple direct tasks into 
 
 For trusted Linux projects needing repeated offline tests under one operator authentication, prefer a bounded test session when available. This is an explicit CLI helper, not automatic scheduling. Never route a question or requeue an already managed task.
 
-Check that loop-engineering --help lists test-session. Use "loop-engineering test-session ACTION PLAN.json" if supported; otherwise use the verified standalone "~/.local/bin/loop-test-session ACTION PLAN.json" after checking its --help. Never assume installation. Use the same absolute plan path and local account throughout.
+Check that loop-engineering --help lists test-session. Use "loop-engineering test-session ACTION PLAN.json". If it is not listed, the installed CLI is older than 0.16.53: say so and do not substitute another script. Use the same absolute plan path and local account throughout.
 
-Prepare a private plan directory. Example: {"project":"demo","entry":"check.py","files":["candidate.py"],"rounds":12,"seconds":300,"window":7200}. Use smaller limits where appropriate. The fixed Python entry runs with -ISB. Only explicitly named flat candidate files are mutable between rounds. Optional assets map aliases to dedicated, reviewed non-secret relative dependency directories. See docs/test-session.md for restrictions. Never use untrusted code, credentials or production access.
+Prepare a private plan directory. Example: {"project":"demo","entry":"check.py","files":["candidate.py"],"rounds":12,"seconds":300,"window":7200}. Use smaller limits where appropriate. The fixed Python entry runs with -ISB. Only explicitly named flat candidate files are mutable between rounds. Optional assets map aliases to dedicated, reviewed non-secret relative dependency directories. See the [test session guide](https://github.com/ambitioncn/taskforce-loop-engineering/blob/v0.16.53/docs/test-session.md) for restrictions. Never use untrusted code, credentials or production access.
 
 1. Run plan and check hashes and scope. Explain host, privileges, files, time and round limits, isolation, cleanup and stop conditions together. Only the operator runs open interactively and keeps the terminal open. Never request a password in chat or grant persistent sudo.
 2. After open, query status; verify project, idle state, remaining time and attempts. Only within authorization, run one round with run. On ordinary failure inspect the sanitized stage, fix listed files and repeat. Do not queue duplicate attempts. On uncertain outcome check status and private audit; never replay blindly. Stop on unsafe conditions, timeout, exhausted budget or scope changes. Use stop to drain early.
@@ -220,7 +220,8 @@ Interpret explicit loop language as follows:
 - `走 loop 并立刻执行`: synonym for the default above.
 - `走 loop，只入队`, `只排队`, `暂不执行`, or `不立即执行`: enqueue without starting a tick.
 - `继续当前 loop，补充要求：…`: amend the active task from the same conversation and account in place (with nothing running or queued, the task that conversation finished in the last 24 hours runs again with it). Preserve the task id and worker session, write a versioned amendment, update the task contract/dev plan/acceptance plan, and require the worker to reread the latest amendment before checkpoints and completion.
-- A new explicit `走 loop` request while another task from the same conversation and account is active is a correction/replacement, not ordinary backlog (tasks of other conversations, tasks queued from the CLI and item review tasks are left alone; the request queues behind them). Supersede the active task at a safe boundary, retain its evidence and lineage, then start the replacement after the lock is released.
+- A new explicit `走 loop` request while another task is running is queued behind it; it does not stop or change that task. To correct the running task, amend it (above).
+- `走 loop：替换当前任务：<task>` (or `Use Loop Engineering: Replace current loop: <task>`) replaces this conversation's going task: it is asked to stop at a safe boundary, its evidence and lineage are kept, and the replacement starts after the lock is released. Use this prefix only when the user asks to replace the task. It needs the channel, target, account and message id; without them routing is refused. Only a task that is running or between its runs is eligible: tasks still waiting for their first run, tasks waiting for an answer, item review tasks, tasks of other conversations and tasks queued from the CLI are left alone. (`走 loop：替换当前任务：继续项目 <project>` also replaces this conversation's queued task for that project when no item is bound to it.) `ambiguous_replacement` (several tasks match) and `replacement_pending` stop nothing new: settle the target with the user, then send a new message.
 - Status, progress, evidence, or failure questions are read-only and must not start another tick unless the user explicitly asks to continue/run.
 - For status questions, read the latest checkpoint, verification result and worker liveness, then reply before doing further work. A failed check is a result to report, not authorization to edit files, rebuild images or rerun tests in the chat session. Send authorized follow-up execution to the task's independent worker session; never adopt its implementation into the conversation session.
 - Conversation routing starts a background worker and returns a launch receipt; it must not await the full worker tick. A receipt proves process launch only, not lock acquisition, task execution, or acceptance. The background entry waits for a confirmed queue-lock conflict for up to five minutes by default; only exit code 2 with JSON status=locked and processed=false is retried. Read the launch log and queue state after timeout; do not start a duplicate worker from the chat. Keep scheduler/manual `run-once` execution synchronous and inspect its final artifacts separately.
@@ -238,7 +239,7 @@ If the managed wrapper or queue configuration is absent, stop and run the platfo
 
 Replies that start with `LOOP ` (`LOOP <task:checkpoint> <answer>` to a question, `LOOP ITEM <project>:<item> accept|reject <reason>` to decide a project item, `LOOP CR <project>:<CR-id> confirm|revise <text>|cancel|show` to answer a change request) go to `route-message` unchanged; never answer or rewrite them yourself.
 
-When the client changes a project's requirements (new or changed features, dropped scope), do not edit the PRD, backlog or acceptance record yourself, and do not send a new loop request for it in the project's conversation (it would replace the running item). Route `走 loop：需求变更 <project>：<the client's words>` unchanged: the loop drafts a proposal, the user confirms it with `LOOP CR <project>:<CR-id> confirm` and the runner applies it. Show the user the proposal (`project-change --project <p> --id <CR-id> --show`) before they confirm; never confirm on their behalf.
+When the client changes a project's requirements (new or changed features, dropped scope), do not edit the PRD, backlog or acceptance record yourself, and do not send a new loop request for it in the project's conversation (it would be queued as a separate task outside the project's requirements). Route `走 loop：需求变更 <project>：<the client's words>` unchanged: the loop drafts a proposal, the user confirms it with `LOOP CR <project>:<CR-id> confirm` and the runner applies it. Show the user the proposal (`project-change --project <p> --id <CR-id> --show`) before they confirm; never confirm on their behalf.
 
 Pass the original request faithfully. Preserve source channel, target, account, message id, and reply-to metadata so progress, human gates, and terminal results return to the originating conversation. Missing delivery routing must fail closed.
 
@@ -246,7 +247,7 @@ Pass the original request faithfully. Preserve source channel, target, account, 
 
 For OpenClaw workers, follow `references/context-budget.md` before long-running work or recovery. Finish as much of the current milestone per turn as fits, read bounded file ranges, and update the run's checkpoint after verified sub-steps instead of replaying transcripts; splitting work into many tiny turns is slow, because each turn repeats planning, acceptance and scheduling.
 
-Checkpoints are written per deliverable batch, not per action. Before each dispatch the runner writes `current_state.json` in the task runtime directory (`LOOP_CURRENT_STATE_FILE`): the current plan and milestone, the open items of the latest (effective) acceptance reviews only, pending amendments, the newest checkpoint of each milestone and `max_sequence`, bounded in size however long the history is. Workers read it first and open older checkpoints or reviews only for a specific detail; findings it does not list are resolved and are not re-investigated. Within one run the worker keeps rewriting the one checkpoint assigned to it (`checkpoint_schema.checkpoint_id`; the checkpoint fence keeps in-run rewrites of that id) instead of writing a new checkpoint for each small fix or correction, and sets `ready_for_acceptance` only when the batch is complete, verified and acceptable (`in_progress` until then). The checkpoint schema and acceptance rules are unchanged. A dispatcher generated before this does not point the worker at `LOOP_CURRENT_STATE_FILE` (the runner still sets it); the platform doctor reports it as outdated. An `in_progress` checkpoint still records the verification done so far; then the task continues by itself, up to `retry.maxBatchContinuations` runs. Notification and continuation settings belong in `configs/loops/queues/<queue>.local.json`, which installers never rewrite. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
+Checkpoints are written per deliverable batch, not per action. Before each dispatch the runner writes `current_state.json` in the task runtime directory (`LOOP_CURRENT_STATE_FILE`): the current plan and milestone, the open items of the latest (effective) acceptance reviews only, pending amendments, the newest checkpoint of each milestone and `max_sequence`, bounded in size however long the history is. Workers read it first and open older checkpoints or reviews only for a specific detail; findings it does not list are resolved and are not re-investigated. Within one run the worker keeps rewriting the one checkpoint assigned to it (`checkpoint_schema.checkpoint_id`; the checkpoint fence keeps in-run rewrites of that id) instead of writing a new checkpoint for each small fix or correction, and sets `ready_for_acceptance` only when the batch is complete, verified and acceptable (`in_progress` until then). The checkpoint schema and acceptance rules are unchanged. A dispatcher generated before this does not point the worker at `LOOP_CURRENT_STATE_FILE` (the runner still sets it); the platform doctor reports it as outdated. An `in_progress` checkpoint still records the verification done so far; then the task continues by itself, up to `retry.maxBatchContinuations` runs. Notification and continuation settings belong in `configs/loops/queues/<queue>.local.json`, which installers never rewrite. Only these keys are read from it: `progressSummaryIntervalMs`, `progressDetail`, `progressHeartbeatMs`, `timeoutMs`, `progress`, and under `retry`: `maxBatchContinuations`, `runtimeBlockedRetryDelaysMs`, `runtimeRecoveryMaxAttempts` and `maxUnboundProjectHandoffs`. Others, such as `retry.maxContextHandoffs`, are ignored there without a warning; set them in `<queue>.json` and check them after an installer rewrites it. Resolve paths against the resume manifest's workspace root; preserve authority, amendments, and action receipts across session rotation. A handoff is incomplete work, not acceptance. Verify the installed dispatcher and queue policy before claiming these protections are active.
 
 The task's `checkpoints/` directory is reserved for reviewable checkpoint JSON. Put doctor output, project-item submission receipts, source pins, logs and other auxiliary evidence under a separate `evidence/` directory or as non-JSON evidence files; reference their exact paths and hashes from the checkpoint. Do not write `loop-doctor.json` or `project-item-submission.json` into `checkpoints/`: the reviewer will treat them as incomplete checkpoints. A narrow relay recovery may continue after those two historical mistakes only when an independent local project-item acceptance receipt and substantive accepted checkpoint are intact, every accepted evidence hash still matches, and no other review failed. It does not turn the development task into a pass, waive full-row review, or bypass human/external gates.
 
@@ -310,7 +311,7 @@ Use precise language:
 - `项目完成` or `Loop 跑完`: only when the project completion contract is fully accepted and no required work remains.
 - `blocked`: only for a concrete blocker requiring human authority/input or an external state change, with evidence and a specific unblock request.
 - `needs_revision`: acceptance found actionable gaps; create a changed-strategy revision rather than claiming completion.
-- `superseded`: a newer explicit loop request replaced the task; preserve lineage and evidence.
+- `superseded`: an explicit replacement request replaced the task; preserve lineage and evidence.
 
 Final reporting for project work must always state both task/milestone status and total-project status.
 
@@ -336,7 +337,7 @@ Timeouts must terminate the spawned process group. After instrumentation timeout
 
 1. Read existing project docs, loop configs, queue state, and relevant dirty worktree state.
 2. Classify task vs project and define the correct contract before execution.
-3. Use `route-message` or the installed conversation wrapper to preserve source metadata and apply immediate/queue-only/amend/supersede semantics.
+3. Use `route-message` or the installed conversation wrapper to preserve source metadata and apply immediate/queue-only/amend/replace semantics.
 4. Run preflight before mutable work.
 5. Execute one tick for the task or the project’s next actionable backlog item, completing that item within the tick where possible.
 6. Emit ordered progress: planning, preflight, worker start, checkpoints, verification, acceptance, final judgement.
@@ -356,7 +357,7 @@ Prefer the installed CLI:
 loop-engineering verify --root <workspace>
 loop-engineering doctor --root <workspace> [--json]
 loop-engineering summarize --root <workspace> --limit 20
-loop-engineering route-message --root <workspace> --message "<message>" --queue <queue> --route --confirm-execute [--supersede-active | --amend-active] [source options]
+loop-engineering route-message --root <workspace> --message "<message>" --queue <queue> --route --confirm-execute [--amend-active] [source options]   # with source options, only the replacement prefix in the message replaces a task; --supersede-active is ignored
 loop-engineering queue-status --root <workspace> --queue <queue>
 loop-engineering queue-peek --root <workspace> --queue <queue>
 loop-engineering queue-pause --root <workspace> --queue <queue> [--reason upgrade] [--wait]   # before upgrading; requests still queue
@@ -382,7 +383,28 @@ If the package is available only in the workspace:
 node packages/loop-engineering/bin/loop-engineering.mjs <command>
 ```
 
-Use `run-queue-drain` only when batch draining is explicitly intended. Conversation routing normally runs one task/tick and uses supersede/amend behavior.
+Use `run-queue-drain` only when batch draining is explicitly intended. Conversation routing normally runs one task/tick; new requests are queued unless they amend or explicitly replace a task.
+
+## Waiting and Re-judging
+
+Park a task that waits for something outside the queue instead of failing or retrying it:
+
+```bash
+loop-engineering queue-park --root <workspace> --queue <queue> --task-id <id> --wait-kind external_condition --reason "<what it waits for>"
+loop-engineering queue-wait-tick --root <workspace> --queue <queue> (--notify-command "<command>" | --dry-run)   # due reminders and escalations
+loop-engineering queue-wait-resume --root <workspace> --queue <queue> --task-id <id> --verified --recovery-signal "<what was checked>"
+```
+
+- Parking a running task stops its worker. A timeout only escalates; it never fails the task or repeats an action.
+- Resume only after actually checking that the condition is met. `--verified` records your claim; the command does not check it. It is not an answer to a person's question: a task that also waits for an answer or an authorization keeps waiting for it (`verified_waiting_for_human`).
+- `--wait-kind human_input` parks for a person. Resuming such a wait closes its question, so do it only when the person has answered; questions the loop raised itself are answered with `LOOP <gate> <answer>` or `queue-human-input-resolve`.
+
+`loop-engineering queue-acceptance-refresh --root <workspace> --queue <queue> --task-id <id>` judges a finished task again from its current evidence without running a worker, for example after a late verification result was recorded in a successor checkpoint. `already_current` means nothing changed. It does not resume a parked task or stand in for a person's approval.
+
+Two settings decide when a person is involved. Change them only when the user asks:
+
+- `"requiresHumanGate": true` in `configs/loops/queues/<queue>.json`: every result of the queue waits for human review. Without it, tasks added with `enqueue` are gated by a word-based risk hint, and tasks from chat are assessed by the agent.
+- `"relayAfterQueueApproval": true` in `configs/loops/projects/<project>.json` (off by default): after a person approves the task of an independently accepted, local-only item with `queue-human-decision --decision approve` (without `--force`), relay goes on with the next item. It does not apply to tasks with required files or amendments, or to projects with `reviewIdentity` or a named owner's review. `doctor` reports why relay stays (`relay_waits_for_approval`).
 
 ## Revision Discipline
 
@@ -395,6 +417,16 @@ When acceptance needs changes:
 - use `queue-revision-next`;
 - require a changed diagnosis, implementation tactic, evidence source, or verification step;
 - inspect lineage before forcing repeated attempts.
+
+To let a person see a revision before it is queued, save a plan, review it, then apply it:
+
+```bash
+loop-engineering queue-revision-plan --root <workspace> --queue <queue> --task-id <id> --strategy "<what changes>" --output-dir   # queues nothing
+loop-engineering queue-revision-review --root <workspace> --queue <queue> --needs-action
+loop-engineering queue-revision-apply-plan --root <workspace> --config configs/loops/queues/<queue>.json --plan runtime/loops/<queue>/revision-plans/<id>.json
+```
+
+Applying takes only the title and body from the plan and checks the source task again. If the evidence changed, nothing is queued, even with `--force`: run `queue-acceptance-refresh`, then make a new plan if a revision is still needed.
 
 Default revision policy may stop after three rounds, two repeated goal signatures, or repeated unchanged strategy. `--force` requires an explicit human override after lineage review.
 

@@ -690,7 +690,7 @@ The first command shows which drafted items could start. The second copies the d
 
 Any other reviewed file can be passed with `--backlog <file>` instead.
 
-`--apply` backs up the project config first. Then say `走 loop：继续项目 <name>` in the project's conversation; that also replaces any of that conversation's tasks that no item is bound to.
+`--apply` backs up the project config first. Then say `走 loop：继续项目 <name>` in the project's conversation; if that conversation still has a task for the project that no item is bound to, say `走 loop：替换当前任务：继续项目 <name>` to have the item replace it.
 
 `doctor` and `queue-status` warn about a project that does not advance item by item:
 
@@ -748,8 +748,8 @@ the registry and the backlog file disagree on an item's presence, `status` or
 
 When the client asks for something new or different, do not edit the PRD, the
 backlog and the acceptance record by hand. Do not send a new loop request for
-it in the project's conversation either: that would replace the item that is
-running. Say instead:
+it in the project's conversation either: that would queue a separate task and
+leave the requirements as they are. Say instead:
 
 ```text
 走 loop：需求变更 launch-site：下单页增加发票抬头选择，另外取消积分兑换功能
@@ -1834,14 +1834,14 @@ loop-engineering queue-human-decision --config configs/loops/queues/agent-tasks.
 `run-queue` processes one task. `run-queue-drain` is an explicit batch/daemon
 command that keeps claiming queued tasks serially until the inbox is empty or
 `--max-tasks` is reached. The generated OpenClaw conversation wrapper does not
-use drain mode: a new explicit Loop Engineering request while a task from the
-same conversation and account is active supersedes that task, records the
-replacement lineage, stops the old dispatcher process group, and starts the
-corrected task after the lock is released. A task from another conversation
-(running, or waiting for its own answer) is left alone, as is a task queued
-from the CLI; the new request queues behind it, and the route result says so
-(`queuedBehind`). Explicit
-queue-only wording still creates ordinary queued work. `Continue the current
+use drain mode: a new explicit Loop Engineering request queues behind the
+running task. When that task belongs to another conversation or was queued from
+the CLI, the route result says so (`queuedBehind`). Only an explicit replacement
+(`Use Loop Engineering: Replace current loop: <task>` or
+`走 loop：替换当前任务：<任务>`) supersedes the going task of the same
+conversation and account: it records the replacement lineage, stops the old
+dispatcher process group, and starts the new task after the lock is released.
+Explicit queue-only wording queues the request without starting a worker. `Continue the current
 loop with this amendment: ...` uses the amendment path instead: it keeps the same task and worker session,
 writes `amendments/NNNN.json`, increments `amendment_version` in the task
 contract, acceptance plan, and dev plan, and requires the worker to reread the

@@ -55,6 +55,13 @@ loop-engineering queue-scheduler-tick --root /path/to/workspace --config configs
 loop-engineering queue-peek --root /path/to/workspace --queue <queue>
 loop-engineering queue-cancel --root /path/to/workspace --queue <queue> --task-id <id>
 loop-engineering queue-requeue --root /path/to/workspace --queue <queue> --task-id <id>
+loop-engineering queue-park --root /path/to/workspace --queue <queue> --task-id <id> --wait-kind external_condition --reason "<reason>"
+loop-engineering queue-wait-tick --root /path/to/workspace --queue <queue> --dry-run
+loop-engineering queue-wait-resume --root /path/to/workspace --queue <queue> --task-id <id> --verified --recovery-signal "<what was checked>"
+loop-engineering queue-acceptance-refresh --root /path/to/workspace --queue <queue> --task-id <id>
+loop-engineering queue-revision-plan --root /path/to/workspace --queue <queue> --task-id <id> --output-dir
+loop-engineering queue-revision-review --root /path/to/workspace --queue <queue> --needs-action
+loop-engineering queue-revision-apply-plan --root /path/to/workspace --queue <queue> --plan runtime/loops/<queue>/revision-plans/<id>.json
 loop-engineering queue-revision-next --root /path/to/workspace --queue <queue> --task-id <id>
 loop-engineering queue-lineage --root /path/to/workspace --queue <queue> --task-id <id>
 loop-engineering queue-lineage-bundle --root /path/to/workspace --queue <queue> --task-id <id>
@@ -76,6 +83,7 @@ loop-engineering code-task-dashboard --root /path/to/workspace --queue <queue>
 loop-engineering code-task-status --root /path/to/workspace --queue <queue>
 loop-engineering code-worktree-cleanup-plan --root /path/to/workspace --queue <queue>
 loop-engineering code-worktree-cleanup --root /path/to/workspace --queue <queue> --confirm-cleanup
+loop-engineering test-session plan|open|run|status|stop /path/to/plan.json
 agent-loop status --root /path/to/workspace
 LOOP_WORKDIR=/path/to/workspace run-loop-cron.sh configs/loops/<id>.json
 ```
@@ -145,5 +153,6 @@ Actual worktree cleanup requires `--confirm-cleanup`; dirty worktrees require a
 default exported patch, passing patch verification, and an existing review
 bundle.
 
-The package contains `bin/`, `lib/`, `scripts/`, `templates/`, and
-`skills/taskforce-loop-engineering/`.
+The package contains `bin/`, `lib/`, `scripts/`, `templates/`, `docs/`,
+`examples/`, `skills/taskforce-loop-engineering/`, and the top-level
+`README.md`, `CHANGELOG.md`, `MIGRATING.md` and `REVIEW-HOST.md`.
