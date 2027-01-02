@@ -1,4 +1,4 @@
-import runpy, tempfile, socket, threading, io, json, unittest
+import os, runpy, signal, subprocess, sys, time, tempfile, socket, threading, io, json, unittest
 from pathlib import Path
 s=runpy.run_path(str(Path(__file__).with_name('test-session.py')))
 class Tests(unittest.TestCase):
@@ -140,4 +140,59 @@ class Tests(unittest.TestCase):
     path=Path('/tmp/loop-assets-abc/chrome')
     self.assertIn('--property=BindReadOnlyPaths='+str(path)+':/opt/google/chrome',s['command'](10,[path],True))
     self.assertIn('--property=BindReadOnlyPaths='+str(path)+':/opt/loop-assets/chrome',s['command'](10,[path]))
+ def worker_functions(self):
+    import ast
+    tree=ast.parse(s['WORKER'])
+    tree.body=[x for x in tree.body if isinstance(x,(ast.Import,ast.FunctionDef))]
+    ns={}
+    exec(compile(tree,'worker','exec'),ns)
+    return ns
+ def round(self,code,limit,close):
+    r,w=os.pipe()
+    child=subprocess.Popen([sys.executable,'-c',code],start_new_session=True)
+    timer=threading.Timer(0.3,os.close,[w])
+    if close:timer.start()
+    began=time.monotonic()
+    try:out=self.worker_functions()['wait_round'](child,limit,r)
+    finally:
+        if close:timer.join()
+        else:os.close(w)
+        os.close(r)
+    self.assertIsNotNone(child.returncode)
+    return out,time.monotonic()-began
+ def test_round_ends_with_controller(self):
+    out,took=self.round('import time;time.sleep(30)',20,True)
+    self.assertEqual(out,(None,'closed'));self.assertLess(took,5)
+ def test_round_timeout_and_exit(self):
+    self.assertEqual(self.round('import time;time.sleep(30)',0.3,False)[0],(None,'timeout'))
+    self.assertEqual(self.round('raise SystemExit(1)',20,False)[0],(1,None))
+ def test_interrupt_closes_running_round(self):
+    # A stand-in worker that answers only once its control pipe closes.
+    code="import sys;print('ready',flush=True);sys.stdin.readline();sys.stdin.read();print('2 setup closed',flush=True)"
+    audit=io.StringIO();addr=str(self.root/'int');replies=[]
+    old=signal.signal(signal.SIGALRM,lambda *a:(_ for _ in ()).throw(s['Interrupted'](signal.SIGINT)))
+    self.addCleanup(signal.signal,signal.SIGALRM,old)
+    with socket.socket(socket.AF_UNIX) as server,subprocess.Popen([sys.executable,'-c',code],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+        server.bind(addr);server.listen()
+        def request():
+            with socket.socket(socket.AF_UNIX) as c:
+                c.settimeout(5);c.connect(addr);c.sendall(b'R')
+                signal.setitimer(signal.ITIMER_REAL,0.5)
+                replies.append(c.recv(100))
+        t=threading.Thread(target=request);t.start()
+        with self.assertRaises(s['Interrupted']):s['serve']({**self.plan,'seconds':8},self.root,{},server,proc,audit)
+        t.join(5)
+    self.assertEqual(replies,[b'1 interrupted aborted\n'])
+    self.assertTrue(audit.getvalue().endswith('interrupted\n'))
+ def test_leftover_socket_and_live_session(self):
+    addr=str(self.root/'claimed')
+    with socket.socket(socket.AF_UNIX) as dead:dead.bind(addr)
+    self.assertTrue(Path(addr).exists())
+    lock=s['claim'](addr)
+    self.assertFalse(Path(addr).exists())
+    Path(addr).touch()
+    with self.assertRaises(SystemExit):s['claim'](addr)
+    self.assertTrue(Path(addr).exists())
+    lock.close()
+    s['claim'](addr).close()
 unittest.main()

@@ -29,7 +29,12 @@ Any process with this local UID may request a round. One fixed plan per open
 session. Keep plan path unchanged. Each run transfers a fresh snapshot through
 stdin. No command from the requesting client is executed. Entry exit 0 ends
 successfully, 1 permits another round within budget, other exits abort.
-Stop during a round drains it and refuses further work; for emergency interruption use the operator terminal.
+Stop during a round drains it and refuses further work. For emergency
+interruption press Ctrl+C in the operator terminal or close it: the running
+test is killed, the round is audited as interrupted and the session closes.
+If the controller itself is killed with SIGKILL, the worker still ends the
+round, and the same plan can be opened again, but its dependency snapshot
+stays in /tmp/loop-assets-* until you remove it.
 The overall systemd timer includes idle time. The foreground process reports
 session cleanup, not a test verdict; use run results and audit. A private
 .loop-audit-* records plan, digests and statuses; no test stdout is returned.
