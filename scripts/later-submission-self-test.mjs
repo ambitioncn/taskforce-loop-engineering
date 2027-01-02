@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { args, connectHost, running, setup } from './review-host-fixture.mjs';
 import { projectRelayResume, queueHumanDecision, refreshTaskAcceptance, routeLoopMessage, runQueueOnce, taskRuntimeDirFor } from '../lib/core.mjs';
 
 const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
@@ -125,4 +126,52 @@ test("the first task's own checks still count", async () => {
   const checkpoint = await json(path.join(dir, name));
   await writeFile(path.join(dir, name), JSON.stringify({ ...checkpoint, verification: ['npm test failed'] }));
   assert.equal((await refresh()).status, 'needs_revision');
+});
+
+test('a task sent back while it waited for a person can be approved once the item is accepted', async () => {
+  const { root, put, first } = await resubmitted();
+  // As if it had needed an approval from the start.
+  const file = path.join(taskRuntimeDirFor(root, 'q', first), 'task_contract.json');
+  await writeFile(file, JSON.stringify({ ...await json(file), requires_human_gate: true }));
+  const done = path.join(root, 'runtime/loops/q/done', `${first}.json`);
+  await put(`runtime/loops/q/failed/${first}.json`, { ...await json(done), status: 'needs_revision' });
+  await rm(done);
+  await queueHumanDecision(root, 'q', first, { decision: 'approve' });
+  assert.ok(existsSync(done));
+});
+
+test('with reviewIdentity the later acceptance needs its host proof', async (t) => {
+  for (const owner of [false, true]) {
+    const { root, read, write } = await setup(t, owner);
+    const host = await connectHost(root);
+    const { api, grant } = host;
+    const { laterAcceptedSubmitter } = await import(path.join(root, 'lib/core/project-store.mjs'));
+    const submit = async (taskId, verdict) => {
+      host.response = grant('D');
+      const sent = await api.projectItemSubmit(root, { ...args, taskId });
+      host.response = grant('runner');
+      const reviewToken = await running(api, root, sent.reviewTaskId);
+      host.response = grant('R', verdict === 'reject' ? { result: 'REJECT' } : {});
+      const result = await api.projectItemReview(root, { ...args, reviewToken, actor: 'R', verdict, reason: 'metrics' });
+      return { ...sent, state: result.state };
+    };
+    assert.equal((await submit('dev', 'reject')).state, 'rejected');
+    const later = await submit('dev2', 'accept');
+    const task = { id: 'dev', projectId: 'ops', backlogItemId: 'A' };
+    const found = () => laterAcceptedSubmitter(root, task, ['dev']);
+    if (owner) {
+      assert.equal(await found(), null, 'the owner has not decided');
+      host.response = grant('owner');
+      await api.projectItemDecide(root, { ...args, decision: 'accept', ownerAttested: true });
+    }
+    assert.equal(await found(), 'dev2', `owner=${owner}`);
+    assert.equal(await laterAcceptedSubmitter(root, { ...task, id: 'stranger' }, ['stranger']), null, 'a task that never submitted the item');
+    const record = await read(later.file);
+    const forged = structuredClone(record);
+    delete forged.submissions.at(-1).reviews.at(-1).hostProof;
+    await write(later.file, forged);
+    assert.equal(await found(), null, 'no host proof');
+    await write(later.file, record);
+    assert.equal(await found(), 'dev2');
+  }
 });
