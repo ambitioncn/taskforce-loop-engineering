@@ -42,6 +42,7 @@ class Tests(unittest.TestCase):
                 c.settimeout(2);c.connect(addr);c.sendall(op);self.assertTrue(c.recv(100))
         thread.join(1)
         self.assertFalse(thread.is_alive());self.assertEqual(errors,[])
+    Path(addr).unlink()
     return audit.getvalue()
  def test_retry_success(self):
     lines=self.exercise('1\n0\n',[b'R',b'R']).splitlines()
@@ -73,4 +74,25 @@ class Tests(unittest.TestCase):
     with self.assertRaises(ValueError):s['command'](5,[Path('/home/test')])
     args=s['command'](5,[Path('/tmp/loop-assets-abc/app')])
     self.assertIn('--property=BindReadOnlyPaths=/tmp/loop-assets-abc/app:/opt/loop-assets/app',args)
+ def test_redact(self):
+    for v in ['1 capture /private/key','0 token','1 foo exception','1 login denied secret']:
+        self.assertEqual(s['decode_result'](v),('aborted','invalid-response'))
+ def test_diagnostic(self):
+    self.assertIn('arm:exception',self.exercise('1 arm exception\n0\n',[b'R',b'R']))
+ def test_unsafe(self):
+    for err in ['timeout','unsafe']:
+        self.assertIn('aborted',self.exercise('1 isolation '+err+'\n',[b'R']))
+ def test_worker_report(self):
+    import ast
+    tree=ast.parse(s['WORKER'])
+    tree.body=[x for x in tree.body if isinstance(x,(ast.Import,ast.FunctionDef)) or isinstance(x,ast.Assign) and x.targets[0].id in ('STAGES','ERRORS')]
+    ns={}
+    exec(compile(tree,'report','exec'),ns)
+    path=self.root/'.loop-stage'
+    path.write_text('login /private/secret')
+    self.assertEqual(ns['report'](str(self.root),1),'1 setup exception')
+    path.write_text('sandbox unsafe')
+    self.assertEqual(ns['report'](str(self.root),1),'2 sandbox unsafe')
+    path.unlink();path.symlink_to(self.root/'candidate.py')
+    self.assertEqual(ns['report'](str(self.root),1),'1 setup exception')
 unittest.main()

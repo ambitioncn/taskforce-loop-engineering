@@ -51,3 +51,12 @@ Only the snapshots bind read-only at /opt/loop-assets/ALIAS, with /opt
 covered by a temporary filesystem. The dynamic user rehashes the files
 before readiness. Changing dependencies requires opening a new session.
 A successful plan validates staging only, not live mounts or sandbox support.
+
+## Optional failure diagnostics
+
+The test may overwrite .loop-stage in its working directory with two ASCII
+words, for example "capture exception". Keep the file below 65 bytes.
+Use only the STAGES and ERRORS enumerations in scripts/test-session.py.
+No free-form exception or log text is accepted. The worker and controller
+check the labels separately. Timeout and unsafe classifications abort the
+session. All labels are self-reported hints, not trusted acceptance evidence.

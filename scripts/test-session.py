@@ -37,7 +37,21 @@ def snapshot(root, names):
     return out
 
 # Launched as a dynamic user, never as root. No host input directory mounted.
-WORKER = """
+STAGES = 'setup isolation dependencies launch context page sandbox session arm content guard focus ready login capture input clipboard revoke disconnect cleanup'.split()
+ERRORS = 'exception denied timeout missing mismatch closed assertion protocol unavailable unsafe'.split()
+
+def decode_result(raw):
+    fields=raw.split()
+    if fields==['0']:
+        return 'passed',''
+    if len(fields)==1 and fields[0]=='1':
+        return 'failed',''
+    if len(fields)==3 and fields[1] in STAGES and fields[2] in ERRORS:
+        status='failed' if fields[0]=='1' and fields[2] not in ('timeout','unsafe') else 'aborted'
+        return status,fields[1]+':'+fields[2]
+    return 'aborted','invalid-response'
+
+WORKER = f"STAGES={STAGES!r};ERRORS={ERRORS!r}\n"+"""
 import sys,os,json,tempfile,subprocess,socket,base64,signal,time
 from pathlib import Path
 def check():
@@ -62,6 +76,20 @@ for alias in expected['aliases']:
             while chunk:=src.read(1048576): digest.update(chunk)
         actual[str(f.relative_to(base))]=[digest.hexdigest(),stat.S_IMODE(f.stat().st_mode)]
 if actual!=expected['files']: raise SystemExit(2)
+def report(d,rc,forced=None):
+    stage,reason='setup','exception'
+    try:
+        fd=os.open(d+'/.loop-stage',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                fields=os.read(fd,65).decode('ascii').split()
+                if len(fields)==2 and fields[0] in STAGES and fields[1] in ERRORS:
+                    stage,reason=fields
+        finally: os.close(fd)
+    except (OSError,UnicodeError): pass
+    if forced: reason=forced
+    if reason in ('unsafe','timeout'): rc=2
+    return str(rc)+' '+stage+' '+reason
 print('ready',flush=True)
 for line in sys.stdin:
     check()
@@ -75,13 +103,20 @@ for line in sys.stdin:
                 env=dict(HOME=d,TMPDIR=d,PATH='/usr/bin:/bin',LANG='C.UTF-8'),
                 stdin=subprocess.DEVNULL,stdout=null,stderr=null)
             try: rc=child.wait(timeout=limit)
-            except subprocess.TimeoutExpired: raise SystemExit(3)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(child.pid,signal.SIGKILL)
+                except ProcessLookupError: pass
+                print(report(d,2,'timeout'),flush=True)
+                raise SystemExit(3)
             try: os.killpg(child.pid,0)
             except ProcessLookupError: pass
-            else: raise SystemExit(4)
+            else:
+                print(report(d,2,'unsafe'),flush=True)
+                raise SystemExit(4)
+            outcome='0' if rc==0 else report(d,rc)
     check()
-    print(rc,flush=True)
-    if rc!=1: break
+    print(outcome,flush=True)
+    if not outcome.startswith('1 '): break
 """
 
 def command(window, mounts=()):
@@ -123,10 +158,11 @@ def serve(p,root,entry,server,proc,audit):
             print(i,digest,'started',file=audit,flush=True)
             proc.stdin.write(payload+'\n')
             proc.stdin.flush()
-            result=proc.stdout.readline().strip()
-            status={'0':'passed','1':'failed'}.get(result,'aborted')
+            status,detail=decode_result(proc.stdout.readline(96))
+            if detail: print(i,digest,detail,file=audit,flush=True)
+            label=(detail+' ') if detail else ''
             print(i,digest,status,file=audit,flush=True)
-            conn.sendall(f'{i} {status}\n'.encode())
+            conn.sendall(f'{i} {label}{status}\n'.encode())
             if status!='failed': break
 
 def main():
