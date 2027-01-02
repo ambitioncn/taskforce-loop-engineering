@@ -12,7 +12,9 @@ def load(file):
     raw = file.read_bytes()
     p = json.loads(raw)
     assets_api['validate'](p.get('assets',{}))
-    require(set(p)-{'assets'} == {'project','entry','files','rounds','seconds','window'})
+    if 'chromeSha256' in p:
+        require('chrome' in p.get('assets',{}) and re.fullmatch('[a-f0-9]{64}',p['chromeSha256']))
+    require(set(p)-{'assets','chromeSha256'} == {'project','entry','files','rounds','seconds','window'})
     for k, cap in [('rounds',12),('seconds',300),('window',7200)]:
         require(type(p[k]) is int and 0 < p[k] <= cap)
     require(p['seconds'] <= p['window'])
@@ -65,7 +67,7 @@ expected=json.loads(sys.stdin.readline())
 base=Path('/opt/loop-assets')
 actual={}
 for alias in expected['aliases']:
-    tree=base/alias
+    tree=Path('/opt/google/chrome') if alias=='chrome' and expected.get('chrome') else base/alias
     if not os.statvfs(tree).f_flag & os.ST_RDONLY: raise SystemExit(2)
     for f in tree.rglob('*'):
         if f.is_symlink(): raise SystemExit(2)
@@ -74,7 +76,7 @@ for alias in expected['aliases']:
         digest=hashlib.sha256()
         with f.open('rb') as src:
             while chunk:=src.read(1048576): digest.update(chunk)
-        actual[str(f.relative_to(base))]=[digest.hexdigest(),stat.S_IMODE(f.stat().st_mode)]
+        actual[alias+'/'+str(f.relative_to(tree))]=[digest.hexdigest(),stat.S_IMODE(f.stat().st_mode)]
 if actual!=expected['files']: raise SystemExit(2)
 def report(d,rc,forced=None):
     stage,reason='setup','exception'
@@ -119,7 +121,13 @@ for line in sys.stdin:
     if not outcome.startswith('1 '): break
 """
 
-def command(window, mounts=()):
+def check_chrome(p, hashes):
+    if 'chromeSha256' not in p:
+        return False
+    require(hashes.get('chrome/chrome')==(p['chromeSha256'],0o555))
+    return True
+
+def command(window, mounts=(),chrome=False):
     props=['DynamicUser=yes','PrivateNetwork=yes','PrivateTmp=yes','PrivateDevices=yes',
            'ProtectHome=yes','ProtectSystem=strict','NoNewPrivileges=yes','UMask=0077',
            'RestrictSUIDSGID=yes','CapabilityBoundingSet=','TasksMax=256','MemoryMax=2G',
@@ -129,7 +137,8 @@ def command(window, mounts=()):
         props.append('TemporaryFileSystem=/opt:ro')
         for folder in mounts:
             require(re.fullmatch(r'/tmp/loop-assets-[a-z0-9_]+/[a-z][a-z0-9_-]{0,31}',str(folder)))
-            props.append('BindReadOnlyPaths='+str(folder)+':/opt/loop-assets/'+folder.name)
+            destination='/opt/google/chrome' if chrome and folder.name=='chrome' else '/opt/loop-assets/'+folder.name
+            props.append('BindReadOnlyPaths='+str(folder)+':'+destination)
     return ['/usr/bin/sudo','-k','--','/usr/bin/systemd-run','--quiet','--wait','--pipe','--collect',
             '--working-directory=/tmp',*['--property='+v for v in props],'/usr/bin/python3','-ISBu','-c',WORKER]
 
@@ -231,7 +240,11 @@ def controller(tmp):
     addr=str(directory/('loop-'+key+'.sock'))
     with socket.socket(socket.AF_UNIX) as sock:
         if args.action in ('run','stop','status'):
-            sock.connect(addr)
+            try:
+                sock.connect(addr)
+            except (FileNotFoundError,ConnectionRefusedError):
+                print('no active session')
+                return 1
             sock.sendall({'run':b'R','status':b'Q','stop':b'S'}[args.action])
             with sock.makefile('rb') as stream:
                 reply=stream.readline(512)
@@ -243,7 +256,8 @@ def controller(tmp):
         print(json.dumps(p), 'fixed entry SHA256:',hashlib.sha256(base64.b64decode(entry[p['entry']])).hexdigest())
         assets=p.get('assets',{})
         hashes=assets_api['stage'](root,assets,tmp)
-        meta=json.dumps(dict(aliases=sorted(assets),files=hashes),sort_keys=True)
+        chrome=check_chrome(p,hashes)
+        meta=json.dumps(dict(aliases=sorted(assets),files=hashes,chrome=chrome),sort_keys=True)
         digest=hashlib.sha256(meta.encode()).hexdigest()
         print('asset files:',len(hashes),'SHA256:',digest)
         if args.action=='plan': return 0
@@ -255,7 +269,7 @@ def controller(tmp):
             with tempfile.NamedTemporaryFile(mode='w',dir=root,prefix='.loop-audit-',delete=False) as audit:
                 print('audit:',audit.name,flush=True)
                 print(json.dumps(p),digest,hashlib.sha256(json.dumps(entry).encode()).hexdigest(),file=audit,flush=True)
-                with subprocess.Popen(command(p['window'],[tmp/name for name in assets]),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+                with subprocess.Popen(command(p['window'],[tmp/name for name in assets],chrome),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
                     proc.stdin.write(meta+chr(10))
                     proc.stdin.flush()
                     try: serve(p,root,entry,sock,proc,audit)

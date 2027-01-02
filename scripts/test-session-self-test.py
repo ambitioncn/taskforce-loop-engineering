@@ -130,4 +130,14 @@ class Tests(unittest.TestCase):
         self.assertIn('guard:exception',audit.getvalue())
  def test_bad_request_no_charge(self):
     self.assertEqual(self.exercise('0\n',[b'X',b'Q',b'R']).count('started'),1)
+ def test_chrome_pin(self):
+    p=self.checkPlan(assets={'chrome':'browser'},chromeSha256='a'*64)
+    for item in [('a'*64,0o444),('b'*64,0o555)]:
+        with self.assertRaises(ValueError):s['check_chrome'](p,{'chrome/chrome':item})
+    self.assertTrue(s['check_chrome'](p,{'chrome/chrome':('a'*64,0o555)}))
+    self.assertFalse(s['check_chrome']({},{}))
+ def test_standard_chrome_destination(self):
+    path=Path('/tmp/loop-assets-abc/chrome')
+    self.assertIn('--property=BindReadOnlyPaths='+str(path)+':/opt/google/chrome',s['command'](10,[path],True))
+    self.assertIn('--property=BindReadOnlyPaths='+str(path)+':/opt/loop-assets/chrome',s['command'](10,[path]))
 unittest.main()

@@ -67,3 +67,11 @@ seconds remaining and last completed result. Run requests received while
 busy are rejected, never queued. A disconnected requester does not cancel
 or refund the attempt. Stop drains the current round and prevents another.
 Status is live only; consult the private audit after shutdown.
+
+For a previously authenticated, trusted Chrome distribution only, set
+`chromeSha256` to its independently verified executable digest and use
+asset alias `chrome`. This selects the standard /opt/google/chrome mount
+inside the private namespace. The executable must match and be executable.
+This check does not establish publisher identity: the operator must trust
+the entire tree and plan. Never use this option with arbitrary code or an
+unreviewed project. No AppArmor configuration is edited.
