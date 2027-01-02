@@ -4,39 +4,51 @@ from pathlib import Path
 import runpy
 assets_api = runpy.run_path(str(Path(__file__).with_name('test_session_assets.py')))
 
-def require(ok):
+def require(ok, problem):
     if not ok:
-        raise ValueError("invalid plan, input or session")
+        raise ValueError(problem)
 
 def load(file):
-    raw = file.read_bytes()
-    p = json.loads(raw)
+    p = json.loads(file.read_bytes())
+    require(isinstance(p,dict), 'plan: expected a JSON object')
+    keys = {'project','entry','files','rounds','seconds','window'}
+    require(keys <= set(p), 'plan: missing '+', '.join(sorted(keys-set(p))))
+    extra = set(p)-keys-{'assets','chromeSha256'}
+    require(not extra, 'plan: unknown key '+', '.join(sorted(extra)))
     assets_api['validate'](p.get('assets',{}))
     if 'chromeSha256' in p:
-        require('chrome' in p.get('assets',{}) and re.fullmatch('[a-f0-9]{64}',p['chromeSha256']))
-    require(set(p)-{'assets','chromeSha256'} == {'project','entry','files','rounds','seconds','window'})
+        require('chrome' in p.get('assets',{}), 'plan: chromeSha256 needs an asset named chrome')
+        require(matches('[a-f0-9]{64}',p['chromeSha256']), 'plan: chromeSha256 must be a lowercase SHA256')
     for k, cap in [('rounds',12),('seconds',300),('window',7200)]:
-        require(type(p[k]) is int and 0 < p[k] <= cap)
-    require(p['seconds'] <= p['window'])
-    require(re.fullmatch('[a-zA-Z0-9_-]{1,64}',p['project']))
+        require(type(p[k]) is int and 0 < p[k] <= cap, f'plan: {k} must be a whole number from 1 to {cap}')
+    require(p['seconds'] <= p['window'], 'plan: seconds must not exceed window')
+    require(matches('[a-zA-Z0-9_-]{1,64}',p['project']), 'plan: project must be 1-64 letters, digits, _ or -')
     names = p['files']
-    require(isinstance(names,list) and 0 < len(names) <= 256 and len(set(names)) == len(names))
+    require(isinstance(names,list) and 0 < len(names) <= 256, 'plan: files must list 1 to 256 names')
     for n in names+[p['entry']]:
-        require(re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,119}',n))
-    require(p['entry'] not in names and p['entry'].endswith('.py'))
+        require(matches(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,119}',n), f'plan: {n!r} is not a flat file name')
+    require(len(set(names)) == len(names), 'plan: files has duplicates')
+    require(p['entry'] not in names and p['entry'].endswith('.py'), 'plan: entry must be a .py file that is not in files')
     return p
+
+def matches(pattern, value):
+    return isinstance(value,str) and re.fullmatch(pattern,value) is not None
 
 def snapshot(root, names):
     out = {}
     budget = 8*1024*1024
     for name in names:
         with os.fdopen(os.open(root/name, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
-            require(stat.S_ISREG(os.fstat(f.fileno()).st_mode))
+            require(stat.S_ISREG(os.fstat(f.fileno()).st_mode), f'{name}: not a regular file')
             data = f.read(budget+1)
             budget -= len(data)
-            require(budget >= 0)
+            require(budget >= 0, 'input files exceed 8 MiB')
             out[name] = base64.b64encode(data).decode()
     return out
+
+def sha256(encoded):
+    # Plain file digest, comparable with sha256sum.
+    return hashlib.sha256(base64.b64decode(encoded)).hexdigest()
 
 # Launched as a dynamic user, never as root. No host input directory mounted.
 STAGES = 'setup isolation dependencies launch context page sandbox session arm content guard focus ready login capture input clipboard revoke disconnect cleanup'.split()
@@ -136,7 +148,7 @@ for line in sys.stdin:
 def check_chrome(p, hashes):
     if 'chromeSha256' not in p:
         return False
-    require(hashes.get('chrome/chrome')==(p['chromeSha256'],0o555))
+    require(hashes.get('chrome/chrome')==(p['chromeSha256'],0o555), 'chrome: executable missing, not executable or not the pinned SHA256')
     return True
 
 def command(window, mounts=(),chrome=False):
@@ -148,7 +160,7 @@ def command(window, mounts=(),chrome=False):
     if mounts:
         props.append('TemporaryFileSystem=/opt:ro')
         for folder in mounts:
-            require(re.fullmatch(r'/tmp/loop-assets-[a-z0-9_]+/[a-z][a-z0-9_-]{0,31}',str(folder)))
+            require(re.fullmatch(r'/tmp/loop-assets-[a-z0-9_]+/[a-z][a-z0-9_-]{0,31}',str(folder)), 'unexpected asset snapshot path')
             destination='/opt/google/chrome' if chrome and folder.name=='chrome' else '/opt/loop-assets/'+folder.name
             props.append('BindReadOnlyPaths='+str(folder)+':'+destination)
     return ['/usr/bin/sudo','-k','--','/usr/bin/systemd-run','--quiet','--wait','--pipe','--collect',
@@ -158,7 +170,7 @@ def serve(p,root,entry,server,proc,audit):
     import select
     from concurrent.futures import ThreadPoolExecutor
     end=time.monotonic()+p['window']
-    require(proc.stdout.readline()=='ready\n')
+    require(proc.stdout.readline()=='ready\n', 'session did not start: sudo authentication failed or the isolated unit was refused')
     print('open',flush=True)
     used=0
     stopping=False
@@ -231,6 +243,8 @@ def serve(p,root,entry,server,proc,audit):
                     digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
                     used+=1
                     print(used,digest,'started',file=audit,flush=True)
+                    for name in sorted(data):
+                        print(used,'file',sha256(data[name]),name,file=audit,flush=True)
                     request=conn
                     pending=pool.submit(execute,payload)
         except BaseException:
@@ -242,13 +256,17 @@ def serve(p,root,entry,server,proc,audit):
                 print(used,digest,'interrupted',file=audit,flush=True)
                 reply(request,f'{used} interrupted aborted')
             raise
+    return last
 
 class Interrupted(BaseException):
     pass
 
-def interrupt(signum,frame):
-    # Repeated signals must not cut the cleanup short.
+def ignore_signals():
+    # A signal must not cut the cleanup short.
     for s in SIGNALS: signal.signal(s,signal.SIG_IGN)
+
+def interrupt(signum,frame):
+    ignore_signals()
     raise Interrupted(signum)
 
 SIGNALS=(signal.SIGINT,signal.SIGTERM,signal.SIGHUP)
@@ -258,9 +276,12 @@ def main():
     try:
         return run()
     except Interrupted as e:
-        try: print('interrupted; session closed',file=sys.stderr,flush=True)
+        try: print('interrupted; session closed' if sys.argv[1:2]==['open'] else 'interrupted; an open session keeps running',file=sys.stderr,flush=True)
         except OSError: pass  # The terminal may be gone.
         return 128+e.args[0]
+    except (ValueError,OSError,EOFError) as e:
+        print('test-session:',e or 'no input',file=sys.stderr)
+        return 1
 
 def claim(addr):
     # Held for the whole session. The kernel drops it however the controller
@@ -276,7 +297,10 @@ def claim(addr):
 
 def run():
     with tempfile.TemporaryDirectory(prefix='loop-assets-',dir='/tmp') as tmp:
-        return controller(Path(tmp))
+        try:
+            return controller(Path(tmp))
+        finally:
+            ignore_signals()
 
 def controller(tmp):
     parser=argparse.ArgumentParser(description=__doc__)
@@ -284,7 +308,7 @@ def controller(tmp):
     parser.add_argument('file',type=Path)
     args=parser.parse_args()
     os.umask(0o077)
-    require(os.getuid()!=0)
+    require(os.getuid()!=0, 'run as a normal user, not root')
     file=args.file.resolve(strict=True)
     p=load(file)
     root=file.parent
@@ -301,12 +325,12 @@ def controller(tmp):
             sock.sendall({'run':b'R','status':b'Q','stop':b'S'}[args.action])
             with sock.makefile('rb') as stream:
                 reply=stream.readline(512)
-            require(reply)
+            require(reply, 'the session ended without an answer; check its audit file')
             print(reply.decode().strip())
             return 0 if args.action=="status" or reply.endswith((b' passed\n',b'stopping\n')) else 1
         entry=snapshot(root,[p['entry']])
         snapshot(root,p['files'])
-        print(json.dumps(p), 'fixed entry SHA256:',hashlib.sha256(base64.b64decode(entry[p['entry']])).hexdigest())
+        print(json.dumps(p), 'fixed entry SHA256:',sha256(entry[p['entry']]))
         assets=p.get('assets',{})
         hashes=assets_api['stage'](root,assets,tmp)
         chrome=check_chrome(p,hashes)
@@ -314,22 +338,25 @@ def controller(tmp):
         digest=hashlib.sha256(meta.encode()).hexdigest()
         print('asset files:',len(hashes),'SHA256:',digest)
         if args.action=='plan': return 0
-        require(directory.stat().st_uid==os.getuid() and not directory.stat().st_mode&0o077)
-        require(os.isatty(0) and input('Allow mutable local test inputs only. Type project name: ')==p['project'])
+        require(directory.stat().st_uid==os.getuid() and not directory.stat().st_mode&0o077, f'{directory} must be private to you')
+        require(os.isatty(0), 'open needs an interactive terminal')
+        require(input('Allow mutable local test inputs only. Type project name: ')==p['project'], 'project name does not match; nothing was opened')
         lock=claim(addr)
         try:
             sock.bind(addr)
             sock.listen(16)
             with tempfile.NamedTemporaryFile(mode='w',dir=root,prefix='.loop-audit-',delete=False) as audit:
                 print('audit:',audit.name,flush=True)
-                print(json.dumps(p),digest,hashlib.sha256(json.dumps(entry).encode()).hexdigest(),file=audit,flush=True)
+                print(json.dumps(p),digest,sha256(entry[p['entry']]),file=audit,flush=True)
                 with subprocess.Popen(command(p['window'],[tmp/name for name in assets],chrome),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
                     proc.stdin.write(meta+chr(10))
                     proc.stdin.flush()
-                    try: serve(p,root,entry,sock,proc,audit)
+                    try: last=serve(p,root,entry,sock,proc,audit)
                     finally: proc.stdin.close()
-                require(proc.returncode==0)
+                require(last!='aborted', 'session closed after an aborted round; see the audit file')
+                require(proc.returncode==0, f'the isolated unit ended with status {proc.returncode}')
         finally:
+            ignore_signals()
             Path(addr).unlink(missing_ok=True)
             lock.close()
     return 0

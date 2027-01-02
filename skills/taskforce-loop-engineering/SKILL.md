@@ -21,7 +21,7 @@ Prepare a private plan directory. Example: {"project":"demo","entry":"check.py",
 
 1. Run plan and check hashes and scope. Explain host, privileges, files, time and round limits, isolation, cleanup and stop conditions together. Only the operator runs open interactively and keeps the terminal open. Never request a password in chat or grant persistent sudo.
 2. After open, query status; verify project, idle state, remaining time and attempts. Only within authorization, run one round with run. On ordinary failure inspect the sanitized stage, fix listed files and repeat. Do not queue duplicate attempts. On uncertain outcome check status and private audit; never replay blindly. Stop on unsafe conditions, timeout, exhausted budget or scope changes. Use stop to drain early.
-3. Verify audit digest and passed result against the tested files, and confirm session closure. Record evidence through the normal Loop process. Session success is not project acceptance, permission to deploy or a substitute for mandatory gates.
+3. In the audit, find the passed round, compare its "ROUND file SHA256 NAME" lines with sha256sum of the tested files, and confirm session closure. Record evidence through the normal Loop process. Session success is not project acceptance, permission to deploy or a substitute for mandatory gates.
 
 ## Distribution and CLI Installation
 
