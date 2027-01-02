@@ -1,6 +1,8 @@
 """Operator-opened, short-lived Linux test window. Never a queue approval."""
 import argparse, base64, hashlib, json, os, re, socket, stat, subprocess, tempfile, time
 from pathlib import Path
+import runpy
+assets_api = runpy.run_path(str(Path(__file__).with_name('test_session_assets.py')))
 
 def require(ok):
     if not ok:
@@ -9,7 +11,8 @@ def require(ok):
 def load(file):
     raw = file.read_bytes()
     p = json.loads(raw)
-    require(set(p) == {'project','entry','files','rounds','seconds','window'})
+    assets_api['validate'](p.get('assets',{}))
+    require(set(p)-{'assets'} == {'project','entry','files','rounds','seconds','window'})
     for k, cap in [('rounds',12),('seconds',300),('window',7200)]:
         require(type(p[k]) is int and 0 < p[k] <= cap)
     require(p['seconds'] <= p['window'])
@@ -43,6 +46,22 @@ def check():
     if os.access('/home',os.R_OK|os.X_OK) or 'NoNewPrivs:\\t1' not in Path('/proc/self/status').read_text():
         raise SystemExit(2)
 check()
+import hashlib,stat
+expected=json.loads(sys.stdin.readline())
+base=Path('/opt/loop-assets')
+actual={}
+for alias in expected['aliases']:
+    tree=base/alias
+    if not os.statvfs(tree).f_flag & os.ST_RDONLY: raise SystemExit(2)
+    for f in tree.rglob('*'):
+        if f.is_symlink(): raise SystemExit(2)
+        if f.is_dir(): continue
+        if not f.is_file(): raise SystemExit(2)
+        digest=hashlib.sha256()
+        with f.open('rb') as src:
+            while chunk:=src.read(1048576): digest.update(chunk)
+        actual[str(f.relative_to(base))]=[digest.hexdigest(),stat.S_IMODE(f.stat().st_mode)]
+if actual!=expected['files']: raise SystemExit(2)
 print('ready',flush=True)
 for line in sys.stdin:
     check()
@@ -65,12 +84,17 @@ for line in sys.stdin:
     if rc!=1: break
 """
 
-def command(window):
+def command(window, mounts=()):
     props=['DynamicUser=yes','PrivateNetwork=yes','PrivateTmp=yes','PrivateDevices=yes',
            'ProtectHome=yes','ProtectSystem=strict','NoNewPrivileges=yes','UMask=0077',
            'RestrictSUIDSGID=yes','CapabilityBoundingSet=','TasksMax=256','MemoryMax=2G',
            'ProtectControlGroups=yes','ProtectKernelTunables=yes','ProtectKernelModules=yes',
            'KillMode=control-group','TimeoutStopSec=5','RuntimeMaxSec='+str(window)]
+    if mounts:
+        props.append('TemporaryFileSystem=/opt:ro')
+        for folder in mounts:
+            require(re.fullmatch(r'/tmp/loop-assets-[a-z0-9_]+/[a-z][a-z0-9_-]{0,31}',str(folder)))
+            props.append('BindReadOnlyPaths='+str(folder)+':/opt/loop-assets/'+folder.name)
     return ['/usr/bin/sudo','-k','--','/usr/bin/systemd-run','--quiet','--wait','--pipe','--collect',
             '--working-directory=/tmp',*['--property='+v for v in props],'/usr/bin/python3','-ISBu','-c',WORKER]
 
@@ -106,6 +130,10 @@ def serve(p,root,entry,server,proc,audit):
             if status!='failed': break
 
 def main():
+    with tempfile.TemporaryDirectory(prefix='loop-assets-',dir='/tmp') as tmp:
+        return controller(Path(tmp))
+
+def controller(tmp):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['plan','open','run','stop'])
     parser.add_argument('file',type=Path)
@@ -129,6 +157,11 @@ def main():
         entry=snapshot(root,[p['entry']])
         snapshot(root,p['files'])
         print(json.dumps(p), 'fixed entry SHA256:',hashlib.sha256(base64.b64decode(entry[p['entry']])).hexdigest())
+        assets=p.get('assets',{})
+        hashes=assets_api['stage'](root,assets,tmp)
+        meta=json.dumps(dict(aliases=sorted(assets),files=hashes),sort_keys=True)
+        digest=hashlib.sha256(meta.encode()).hexdigest()
+        print('asset files:',len(hashes),'SHA256:',digest)
         if args.action=='plan': return 0
         require(directory.stat().st_uid==os.getuid() and not directory.stat().st_mode&0o077)
         require(os.isatty(0) and input('Allow mutable local test inputs only. Type project name: ')==p['project'])
@@ -137,8 +170,10 @@ def main():
             sock.listen(1)
             with tempfile.NamedTemporaryFile(mode='w',dir=root,prefix='.loop-audit-',delete=False) as audit:
                 print('audit:',audit.name,flush=True)
-                print(json.dumps(p),hashlib.sha256(json.dumps(entry).encode()).hexdigest(),file=audit,flush=True)
-                with subprocess.Popen(command(p['window']),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+                print(json.dumps(p),digest,hashlib.sha256(json.dumps(entry).encode()).hexdigest(),file=audit,flush=True)
+                with subprocess.Popen(command(p['window'],[tmp/name for name in assets]),stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+                    proc.stdin.write(meta+chr(10))
+                    proc.stdin.flush()
                     try: serve(p,root,entry,sock,proc,audit)
                     finally: proc.stdin.close()
                 require(proc.returncode==0)

@@ -51,4 +51,26 @@ class Tests(unittest.TestCase):
  def test_stop(self):self.assertEqual('',self.exercise('',[b'S']))
  def test_abort(self):self.assertIn('aborted',self.exercise('',[b'R']))
  def test_cap(self):self.assertEqual(2,self.exercise('1\n1\n',[b'R',b'R']).count('failed'))
+ def test_bad_assets(self):
+    for a in [{'../bad':'ok'},{'bin':'../private'},{'bin':'/etc'},{'bin':'a//b'}]:
+        with self.assertRaises(ValueError):self.checkPlan(assets=a)
+ def test_snapshot(self):
+    source=self.root/'bundle';source.mkdir()
+    exe=source/'node';exe.write_bytes(b'A');exe.chmod(0o755)
+    stage=self.root/'stage';stage.mkdir()
+    h=s['assets_api']['stage'](self.root,{'app':'bundle'},stage)
+    exe.write_bytes(b'B')
+    self.assertEqual((stage/'app/node').read_bytes(),b'A')
+    self.assertEqual(h['app/node'][1],0o555)
+ def test_escape(self):
+    (self.root/'dir').symlink_to(self.root)
+    with self.assertRaises(OSError):s['assets_api']['stage'](self.root,{'app':'dir'},self.root)
+ def test_fifo(self):
+    import os
+    src=self.root/'src';src.mkdir();os.mkfifo(src/'pipe')
+    with self.assertRaises(ValueError):s['assets_api']['stage'](self.root,{'app':'src'},self.root)
+ def test_mount(self):
+    with self.assertRaises(ValueError):s['command'](5,[Path('/home/test')])
+    args=s['command'](5,[Path('/tmp/loop-assets-abc/app')])
+    self.assertIn('--property=BindReadOnlyPaths=/tmp/loop-assets-abc/app:/opt/loop-assets/app',args)
 unittest.main()

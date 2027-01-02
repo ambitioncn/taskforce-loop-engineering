@@ -13,7 +13,7 @@ Review the fixed entry (a standalone Python test) and explicitly listed
 mutable files. Only flat regular files are supported, no symlinks, up to
 256 candidates, 8 MiB per input group. Python runs with -ISB; explicitly
 read candidate files relative to cwd. Dependencies must already be available.
-No browser provisioning, runtime mounts or network access. Treat changes to
+No browser provisioning or network access. Treat changes to
 candidate code as delegated execution within the service, not data-only edits.
 
     loop-engineering test-session plan plan.json
@@ -39,3 +39,15 @@ Rounds share a dynamic UID and unit. Use trusted tests that close descendants
 and keep profiles in the per-round working directory. Not an adversarial
 sandbox; no isolation guarantee between rounds. A new session requires a
 new operator action. Validate platform behavior before use.
+
+Optional plan key: `"assets":{"app":"vendor/app","chrome":"browser"}`.
+These are dedicated, trusted, non-secret dependency directories relative to
+the plan. Review their contents before opening. No absolute paths, symlinks,
+hardlinked files, hidden entries or special files. Up to eight trees, 20,000
+entries and 2 GiB combined. The unprivileged controller copies each tree
+under a private temporary directory, normalizes modes to 0444/0555 for
+files and 0755 for directories, and displays a combined inventory digest.
+Only the snapshots bind read-only at /opt/loop-assets/ALIAS, with /opt
+covered by a temporary filesystem. The dynamic user rehashes the files
+before readiness. Changing dependencies requires opening a new session.
+A successful plan validates staging only, not live mounts or sandbox support.
