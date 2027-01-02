@@ -7,7 +7,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { projectRelayResume, queueHumanDecision, queueRevisionNext, routeLoopMessage, runQueueOnce } from '../lib/core.mjs';
+import { execFileSync } from 'node:child_process';
+import { projectRelayAdvice, projectRelayResume, queueHumanDecision, queueRevisionNext, routeLoopMessage, runQueueOnce } from '../lib/core.mjs';
 
 const cli = fileURLToPath(new URL('../bin/loop-engineering.mjs', import.meta.url));
 const roots = [];
@@ -36,7 +37,7 @@ writeFileSync(path.join(process.env.LOOP_CHECKPOINTS_DIR, schema.checkpoint_id +
 }));`;
 
 // Item A, done in a revision that a person has to approve, is accepted.
-async function acceptedItem(spec) {
+async function acceptedItem(spec, request = 'Fix the export.') {
   const root = await mkdtemp(path.join(tmpdir(), 'approved-relay-'));
   roots.push(root);
   const put = async (file, value) => {
@@ -46,7 +47,7 @@ async function acceptedItem(spec) {
   const local = { status: 'ready', autoRun: true, scope: 'local_only', externalActionsAllowed: false, humanGateRequired: false };
   await put('worker.mjs', worker);
   await put('configs/loops/projects/p.json', { schemaVersion: 1, project: 'p', type: 'web_app', goal: 'g', queues: [{ queue: 'q', kind: 'standard', autostart: true }], backlogSource: 'backlog.json', acceptanceLedger: 'ledger.json', relayStatusReconciliation: true, ...spec });
-  await put('backlog.json', { items: [{ ...local, id: 'A', title: 'Export', task: 'Fix the export.' }, { ...local, id: 'B', title: 'Notes', task: 'Describe the result.', dependsOn: ['A'] }] });
+  await put('backlog.json', { items: [{ ...local, id: 'A', title: 'Export', task: request }, { ...local, id: 'B', title: 'Notes', task: 'Describe the result.', dependsOn: ['A'] }] });
   await put('ledger.json', { status: 'in_progress', unmet: ['A', 'B'] });
   const run = async () => (await runQueueOnce(root, { queue: 'q', dispatcher: 'node worker.mjs', checkpointPollMs: 0, progressHeartbeatMs: 0 }));
   await routeLoopMessage(root, { queue: 'q', route: true, confirmExecute: true, message: '走 loop：继续项目 p', sourceChannel: 'feishu', sourceTarget: 'chat:1', sourceAccount: 'main', sourceMessageId: 'm1' });
@@ -60,7 +61,9 @@ async function acceptedItem(spec) {
   assert.equal((await json(path.join(root, 'backlog.json'))).items[0].status, 'accepted');
   const resume = async () => (await projectRelayResume(root, { queue: 'q', project: 'p' }))?.itemId ?? null;
   assert.equal(await resume(), null, 'nobody approved yet');
-  return { root, put, resume, approve: (options) => queueHumanDecision(root, 'q', second.run.taskId, { decision: 'approve', ...options }) };
+  // What doctor says about the project: one warning, or none.
+  const advice = async () => { const all = await projectRelayAdvice(root); assert.ok(all.length < 2, JSON.stringify(all)); return all[0] ?? null; };
+  return { root, put, resume, advice, approve: (options) => queueHumanDecision(root, 'q', second.run.taskId, { decision: 'approve', ...options }) };
 }
 
 test('after an approval the next local item starts, once', async () => {
@@ -88,4 +91,31 @@ test('an item changed after the approval stops the relay', async () => {
   }
   await put('backlog.json', backlog);
   assert.equal(await resume(), 'B');
+});
+
+test('doctor says what the relay waits for, and nothing when it goes on', async () => {
+  const on = { relayAfterQueueApproval: true };
+  for (const [spec, options, request, reason] of [
+    [{}, {}, undefined, /does not set "relayAfterQueueApproval": true in configs\/loops\/projects\/p\.json/],
+    [on, { force: true }, undefined, /approved with --force/],
+    [on, {}, 'Fix the export.\nRequired-File: evidence.txt', /required files/]
+  ]) {
+    const { root, resume, advice, approve } = await acceptedItem(spec, request);
+    const waiting = await advice();
+    assert.deepEqual([waiting.code, waiting.item], ['relay_waits_for_approval', 'A']);
+    assert.match(waiting.command, /queue-human-decision .* --task-id /);
+    await approve(options);
+    assert.equal(await resume(), null);
+    const held = await advice();
+    assert.equal(held.code, 'relay_waits_for_approval');
+    assert.match(held.detail, reason);
+    assert.equal(held.message, '走 loop：继续项目 p');
+    const shown = execFileSync(process.execPath, [cli, 'queue-status', '--queue', 'q', '--root', root], { encoding: 'utf8' });
+    assert.match(shown, /warning: project p: Item A was approved.*\n.*send in the project's conversation: 走 loop：继续项目 p/);
+  }
+  const { resume, advice, approve } = await acceptedItem(on);
+  await approve();
+  assert.equal(await advice(), null, 'the next tick starts it');
+  assert.equal(await resume(), 'B');
+  assert.equal(await advice(), null);
 });

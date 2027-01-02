@@ -34,5 +34,17 @@ edit(parse,parse+'\n        if (!scopeExt.gateAllowed(queue,taskId,runtimeDir,ch
 for(const [call,before,n] of [['observeWork(work, options.fence.progress, options.fence.sourceBefore)','options.fence.sourceBefore',2],['observeWork(worktree?.path ?? root, options.progress ?? null, sourceBefore)','sourceBefore',1]]){
 edit('await '+call,'await scopeExt.observed('+before+',()=>'+call+')',n);
 }
+ const first='const task = (await orderedInboxEntries(root, queue))[0]?.task;';
+ edit(first,"const task = (await orderedInboxEntries(root, queue)).find(e=>queue!=='agent-tasks'||(!stage.waiting(root,e.task)))?.task;");
+ const skip='if (entry.task?.verificationWait && await registeredVerificationWait(root, entry.task, { receipt: entry.task.verificationWait.receipt })) continue;';
+ edit(skip,"if(queue==='agent-tasks' && (stage.waiting(root,entry.task))) continue;"+skip);
+ edit('let handoffProgressFingerprint = null;', 'let handoffProgressFingerprint = null, stageChange = null;');
+ const stageGuard='if (!handoffProgressFingerprint || (task.contextHandoffProgress ?? []).includes(handoffProgressFingerprint)';
+ edit(stageGuard,`if (handoffProgressFingerprint && unboundLimit===null && maxHandoffs>0 && !(task.contextHandoffProgress??[]).includes(handoffProgressFingerprint)) stageChange=stage.fromProof(root,task,handoff);
+                ${stageGuard}`);
+ edit('|| unboundLimit !== null || Number(task.contextHandoffCount ?? 0) >= maxHandoffs)', '|| unboundLimit !== null || (!stageChange && Number(task.contextHandoffCount ?? 0) >= maxHandoffs))');
+ edit('completedTask.contextHandoffCount = Number(task.contextHandoffCount ?? 0) + 1;',`completedTask.contextHandoffCount = stageChange?.count ?? (Number(task.contextHandoffCount ?? 0) + 1);
+        if(stageChange) completedTask.reviewStage=stageChange.stage;
+        else if(task.reviewStage) completedTask.reviewStage={...task.reviewStage,wait:null};`);
 adaptCore(installed,{edits,uses:['validVerification'],
- imports:'import * as scopeExt from '+JSON.stringify(new URL('./observe.mjs',import.meta.url).href)+';'});
+ imports:'import * as stage from '+JSON.stringify(new URL('./review-stage.mjs',import.meta.url).href)+';import * as scopeExt from '+JSON.stringify(new URL('./observe.mjs',import.meta.url).href)+';'});

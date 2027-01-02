@@ -122,13 +122,13 @@ contains instructions and reference documents licensed under
 Review the [security guide](skills/taskforce-loop-engineering/references/security.md) for npm provenance, permissions and removal before installing from npm.
 
 ```bash
-npm install -g taskforce-loop-engineering@0.16.50
+npm install -g taskforce-loop-engineering@0.16.51
 ```
 
 Or run without installing:
 
 ```bash
-npx -p taskforce-loop-engineering@0.16.50 loop-engineering --help
+npx -p taskforce-loop-engineering@0.16.51 loop-engineering --help
 ```
 
 ### Upgrading while loops run
@@ -141,7 +141,7 @@ already running finishes.
 
 ```bash
 loop-engineering queue-pause --queue <name> --reason upgrade --wait
-npm install -g taskforce-loop-engineering@0.16.50
+npm install -g taskforce-loop-engineering@0.16.51
 loop-engineering queue-resume --queue <name>
 ```
 
@@ -696,6 +696,7 @@ Any other reviewed file can be passed with `--backlog <file>` instead.
 
 - `relay_off`: relay is not set up;
 - `relay_stalled`: relay is on, but no item can start and nothing of the project is queued or running;
+- `relay_waits_for_approval`: the next item could start, but the last one waits for a person's approval, or its approval does not carry relay on; the warning says why;
 - `unbound_project_task`: tasks bound to no item are working on the project.
 
 Each warning gives the command or message that fixes it. Projects planned with `--no-relay` get no warnings.

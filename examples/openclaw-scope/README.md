@@ -1,7 +1,7 @@
 # OpenClaw scoped Loop extension
 
 Standalone Linux example for Node 24 and the published taskforce-loop-engineering
-0.16.38 through 0.16.50 packages. It does not change the default runtime. Content
+0.16.38 through 0.16.51 packages. It does not change the default runtime. Content
 monitoring is not a sandbox.
 
 Run the five CI checks from the repository root. Each numbered check installs
@@ -103,3 +103,28 @@ excluded. A task whose own records are damaged is reported and skipped. An
 unreadable task file elsewhere in the queue stops revisions until it is
 repaired, because it could be an existing revision. The wrapper does not sweep
 historical failures or modify timers.
+
+## Waiting for item reviews
+
+A broad task of the shared queue can submit several project items and then wait
+for their independent reviews without holding the writer or using up its
+handoffs. It submits each item with `project-item-submit` and its own `--queue`
+and `--task-id`, lists the item ids in `review_wait` of its in-progress
+checkpoint, and hands off:
+
+```json
+{ "status": "in_progress", "review_wait": ["task-01", "OPS-2"] }
+```
+
+The task is skipped while one of these reviews is open, so the review tasks
+run, and it goes on when they end, when one is rejected, replaced or amended, or
+after six hours. A newly accepted item also resets the handoff count, at most
+three times. Each review can be waited for once.
+
+- Only for a task with a `projectId` and no `backlogItemId`, in a project whose
+  relay does not run on this queue: there the runner stops broad tasks earlier.
+- When `review_wait` does not apply, the normal handoff limits do, and the
+  runner's log says `review_wait ignored:` with the reason.
+- Keep the project's backlog and acceptance files under
+  `runtime/loops/projects/`, where `project-plan` puts them. An accepted review
+  updates them, and elsewhere the review task would have to declare that change.
