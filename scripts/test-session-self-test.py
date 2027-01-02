@@ -46,7 +46,8 @@ class Tests(unittest.TestCase):
     return audit.getvalue()
  def test_retry_success(self):
     lines=self.exercise('1\n0\n',[b'R',b'R']).splitlines()
-    self.assertNotEqual(lines[0].split()[1],lines[2].split()[1])
+    started=[l.split()[1] for l in lines if l.endswith('started')]
+    self.assertEqual(len(set(started)),2)
     self.assertTrue(lines[-1].endswith('passed'))
  def test_first_pass(self):self.assertIn('passed',self.exercise('0\n',[b'R']))
  def test_stop(self):self.assertEqual('',self.exercise('',[b'S']))
@@ -195,4 +196,39 @@ class Tests(unittest.TestCase):
     self.assertTrue(Path(addr).exists())
     lock.close()
     s['claim'](addr).close()
+ def test_audit_has_plain_file_digests(self):
+    import hashlib
+    audit=self.exercise('1\n0\n',[b'R',b'R'])
+    for used,content in [(1,b'0'),(2,b'1')]:
+        self.assertIn(f"{used} file {hashlib.sha256(content).hexdigest()} candidate.py\n",audit)
+        self.assertIn(f"{used} file {hashlib.sha256(b'a').hexdigest()} test.py\n",audit)
+ def script(self,body,*args):
+    code="import os,runpy,signal,sys\ns=runpy.run_path(sys.argv.pop(1))\ng=s['run'].__globals__\n"+body+"\nraise SystemExit(s['main']())"
+    return subprocess.run([sys.executable,'-c',code,str(Path(__file__).with_name('test-session.py')),*args],capture_output=True,text=True,timeout=20)
+ def test_signal_during_teardown_keeps_cleanup(self):
+    # The terminal may close while an ended session removes its snapshot.
+    body="""
+def controller(tmp):
+    print(tmp,flush=True)
+    for i in range(20):(tmp/str(i)).mkdir()
+    return 0
+g['controller']=controller
+real,calls=os.rmdir,[]
+def rmdir(*a,**k):
+    calls.append(1)
+    if len(calls)==5:os.kill(os.getpid(),signal.SIGHUP)
+    return real(*a,**k)
+os.rmdir=rmdir"""
+    done=self.script(body)
+    self.assertEqual(done.returncode,0,done.stderr)
+    self.assertFalse(Path(done.stdout.strip()).exists())
+ def test_problems_are_named(self):
+    for overrides,text in [(dict(rounds=13),'rounds must be'),(dict(files=[1]),'not a flat file name'),(dict(files=[['a']]),'not a flat file name'),
+        (dict(project=1),'project must be'),(dict(extra=1),'unknown key extra'),(dict(assets={'chrome':'b'},chromeSha256=5),'chromeSha256 must be')]:
+        with self.assertRaisesRegex(ValueError,text):self.checkPlan(**overrides)
+    self.file.write_text('[]')
+    with self.assertRaisesRegex(ValueError,'JSON object'):s['load'](self.file)
+    self.file.write_text(json.dumps({**self.plan,'window':0}))
+    done=self.script("os.getuid=lambda:12345",'plan',str(self.file))
+    self.assertEqual((done.returncode,done.stderr),(1,'test-session: plan: window must be a whole number from 1 to 7200\n'))
 unittest.main()

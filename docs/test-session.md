@@ -38,6 +38,10 @@ stays in /tmp/loop-assets-* until you remove it.
 The overall systemd timer includes idle time. The foreground process reports
 session cleanup, not a test verdict; use run results and audit. A private
 .loop-audit-* records plan, digests and statuses; no test stdout is returned.
+Its first line ends with the asset inventory digest and the SHA256 of the
+entry, both as printed by plan. Each round then lists every file it ran as
+`ROUND file SHA256 NAME`. Compare those with `sha256sum NAME`. The digest on
+the status lines only tells rounds apart; it is not a file checksum.
 No queue state, independent review or deployment gate is changed.
 
 Rounds share a dynamic UID and unit. Use trusted tests that close descendants
